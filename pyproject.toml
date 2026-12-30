@@ -6,16 +6,12 @@ members = ["modules/*"]
 [tool.uv.sources]
 kubed-config = { workspace = true }
 kubed-core = { workspace = true }
+kubed-devtools = { workspace = true }
+kubed-mcp = { workspace = true }
 
 [dependency-groups]
 dev = [
-  "pytest",
-  "pytest-asyncio",
-  "pytest-xdist",
-  # Shuffles the order on every run, so a test that leans on another one fails.
-  "pytest-randomly",
-  # A new minor can change the formatting: move this pin and lint.yml's together.
-  "ruff>=0.17.8,<0.18",
+  "kubed-devtools",
   # modules/mcp validates every OpenAPI document it builds.
   "openapi-spec-validator",
 ]

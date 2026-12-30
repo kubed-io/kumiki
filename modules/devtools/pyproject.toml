@@ -1,0 +1,69 @@
+[project]
+name = "kubed-devtools"
+description = "The dev tools for Kumiki, and an MCP server whose skills teach an agent to build on it."
+readme = "README.md"
+dynamic = ["version"]
+requires-python = ">=3.11"
+keywords = ["devtools", "mcp", "mcp-server", "agent-skills", "claude-plugins", "framework"]
+license = "MIT"
+license-files = ["LICENSE"]
+# One entry per interpreter .github/workflows/test.yml sweeps.
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Software Development",
+  "Typing :: Typed",
+]
+authors = [{ name = "kubed-io" }]
+maintainers = [{ name = "kubed-io" }]
+dependencies = [
+  # The server is built on it, and it brings FastMCP's client for tests.
+  "kubed-mcp>=0.1.dev0",
+  "pytest",
+  "pytest-asyncio",
+  "pytest-xdist",
+  # Shuffles the order on every run, so a test that leans on another one fails.
+  "pytest-randomly",
+  # A new minor can change the formatting: move this pin and lint.yml's together.
+  "ruff>=0.17.8,<0.18",
+]
+
+[project.scripts]
+kubed-devtools = "kubed.devtools.app:cli"
+
+[build-system]
+requires = ["setuptools>=77.0.3", "setuptools_scm[toml]>=8"]
+build-backend = "setuptools.build_meta"
+
+[project.urls]
+Homepage = "https://github.com/kubed-io/kumiki"
+Documentation = "https://github.com/kubed-io/kumiki/wiki"
+Repository = "https://github.com/kubed-io/kumiki"
+Issues = "https://github.com/kubed-io/kumiki/issues"
+Changelog = "https://github.com/kubed-io/kumiki/blob/main/modules/devtools/CHANGELOG.md"
+
+# The version is the module's own tag, devtools/v1.2.3; nothing in the tree states it.
+[tool.setuptools_scm]
+root = "../.."
+tag_regex = "^devtools/v(?P<version>.+)$"
+git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "devtools/v*"]
+
+[tool.setuptools]
+# The module's folder is the package, so nothing sits between it and the code. Each folder of
+# code is listed: setuptools implies none. `kubed` itself is a namespace, and never listed.
+package-dir = { "kubed.devtools" = "." }
+packages = ["kubed.devtools"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+# plugin is a symlink to the repository's plugin folder, and the wheel holds its files. A `*`
+# skips dot names, so the manifest has its own pattern.
+"kubed.devtools" = ["py.typed", "plugin/**/*", "plugin/.claude-plugin/*"]
