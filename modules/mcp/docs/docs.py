@@ -19,13 +19,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote, urlsplit
 
-from .components.builtins import ServerSettings
+from ..components.builtins import ServerSettings
 from .generate import _first, _load_app, _settle, _Unusable
 
 if TYPE_CHECKING:
     from fastmcp.tools import Tool
 
-    from .app import QuickMCP
+    from ..app import QuickMCP
 
 _PAGES = ("Tools.md", "Configuration.md", "Endpoints.md")
 _RESOURCE_TOOLS = ("list_resources", "read_resource")
@@ -484,8 +484,8 @@ def _endpoints_page(document: dict[str, Any], port: int) -> str:
 def _resources_page(mcp: QuickMCP) -> str:
     """Every library's nodes as declared: a page documents, it does not list, so an
     unlisted special shows, marked. The docstring is the class's own, never a base's."""
-    from .resources.libraries import _listed_mime, _listed_template
-    from .resources.resources import describe
+    from ..resources.libraries import _listed_mime, _listed_template
+    from ..resources.resources import describe
 
     libraries = []
     for cls in mcp.libraries:
@@ -538,7 +538,7 @@ def _anchor(scheme: str) -> str:
 
 async def _pages(mcp: QuickMCP, app: str) -> dict[str, str]:
     """The pages, by file name: Resources only for a server with a library."""
-    from .openapi import OpenAPI
+    from ..serving.openapi import OpenAPI
 
     api = OpenAPI(mcp)
     bodies = {
@@ -607,7 +607,7 @@ async def _written(
     pages = await _pages(mcp, app)
     if not writers:
         return pages
-    from .openapi import OpenAPI
+    from ..serving.openapi import OpenAPI
 
     document = await OpenAPI(mcp).written()
     taken = {name.casefold() for name in pages}

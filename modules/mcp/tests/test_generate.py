@@ -11,8 +11,8 @@ import yaml
 from openapi_spec_validator import validate
 
 from kubed.mcp import QuickMCP, config_schema
-from kubed.mcp import openapi as openapi_module
-from kubed.mcp.generate import _settle, main
+from kubed.mcp.docs.generate import _settle, main
+from kubed.mcp.serving import openapi as openapi_module
 
 pytestmark = pytest.mark.unit
 

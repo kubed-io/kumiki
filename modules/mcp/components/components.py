@@ -23,7 +23,7 @@ from kubed.http.answers import Readiness
 
 if TYPE_CHECKING:
     from ..app import QuickMCP
-    from ..cli import Command
+    from ..cli.cli import Command
 
 log = logging.getLogger("kubed.mcp.components")
 

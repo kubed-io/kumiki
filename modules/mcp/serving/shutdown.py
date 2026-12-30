@@ -27,7 +27,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from kubed.server.stop import Stop as _Stop
 from kubed.server.stop import stop_hook as _stop_hook  # noqa: F401  (app's)
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("kubed.mcp._shutdown")
 
 _LISTEN = b"subscriptions/listen"
 _DISCONNECT: Message = {"type": "http.disconnect"}

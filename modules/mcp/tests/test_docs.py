@@ -15,7 +15,7 @@ from library_server import Jobs
 from plugin_server import DEMO
 
 from kubed.mcp import QuickMCP
-from kubed.mcp.docs import _PAGES, _pages
+from kubed.mcp.docs.docs import _PAGES, _pages
 from kubed.mcp.openapi import OpenAPI
 
 pytestmark = pytest.mark.unit
@@ -335,7 +335,7 @@ def test_a_stale_resources_page_is_listed(tmp_path, capsys):
 
 
 def test_an_anchor_keeps_no_punctuation_of_a_scheme():
-    from kubed.mcp.docs import _anchor
+    from kubed.mcp.docs.docs import _anchor
 
     assert _anchor("a+b.c") == "abc"
 

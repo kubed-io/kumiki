@@ -65,8 +65,8 @@ if TYPE_CHECKING:
 
     from kubed.core import Container, Group
 
-    from .._shutdown import _Stop
     from ..plugins.plugins import Plugins
+    from ..serving.shutdown import _Stop
 
 # The seam #179 reads: a server's libraries, keyed by the server. The key is weak, but
 # its value holds the container, which reaches the server, so today the entry lives as

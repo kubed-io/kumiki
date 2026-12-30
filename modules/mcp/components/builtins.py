@@ -226,7 +226,7 @@ class _OpenAPIComponent(Component):
         self._owned: list[Any] = []
 
     def register(self, mcp: QuickMCP, section: BaseModel | None) -> None:
-        from ..openapi import OpenAPI, _declare, _yaml
+        from ..serving.openapi import OpenAPI, _declare, _yaml
 
         self._mcp = mcp
         mcp.singleton(OpenAPI, lambda: OpenAPI(mcp))
@@ -286,7 +286,7 @@ class _OpenAPIComponent(Component):
     async def start(self, section: BaseModel | None) -> None:
         if self._mcp is None or not self._on:
             return
-        from ..openapi import _refuse_served_twice, _unlisted
+        from ..serving.openapi import _refuse_served_twice, _unlisted
 
         _refuse_served_twice(
             self._mcp,
@@ -400,7 +400,7 @@ def _builtin_components(
 
     ``health`` is the server's own ``HealthComponent``, which takes the built-in's
     place; None makes the default."""
-    from ..health import HealthComponent
+    from ..serving.health import HealthComponent
 
     return (
         _ServerComponent(),

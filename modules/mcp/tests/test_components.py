@@ -527,7 +527,7 @@ def test_run_reads_host_and_port_from_environ(ran) -> None:
         path="/mcp"
     )
     [middleware] = ran[0].pop("middleware")
-    assert middleware.cls.__module__ == "kubed.mcp._shutdown"
+    assert middleware.cls.__module__ == "kubed.mcp.serving.shutdown"
     assert ran == [
         {
             "transport": "http",
@@ -583,7 +583,7 @@ def test_the_listen_ender_comes_ahead_of_the_callers_middleware(ran) -> None:
     own = Middleware(Own)
     QuickMCP("t", environ={"TRANSPORT": "http"}).run(middleware=[own])
     first, *rest = ran[0]["middleware"]
-    assert first.cls.__module__ == "kubed.mcp._shutdown"
+    assert first.cls.__module__ == "kubed.mcp.serving.shutdown"
     assert rest == [own]
 
 

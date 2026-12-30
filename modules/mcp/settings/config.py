@@ -181,7 +181,7 @@ def _checked_components(components: Iterable[Component]) -> tuple[Component, ...
     checked = _components(components)
     if checked:
         # Imported only here: the probes need anyio, which a bare load must not load.
-        from ..health import HealthComponent
+        from ..serving.health import HealthComponent
 
         held = sum(isinstance(c, HealthComponent) for c in checked)
         if held > 1:

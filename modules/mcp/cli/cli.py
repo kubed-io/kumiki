@@ -32,9 +32,9 @@ from kubed.config.masking.values import _json, _masked
 from kubed.config.sections.items import _is_hooked
 from kubed.config.sections.names import _RESERVED
 
-from .components.components import Component, _components
-from .logs import LOGS, LoggingSettings
-from .settings.config import (
+from ..components.components import Component, _components
+from ..logs import LOGS, LoggingSettings
+from ..settings.config import (
     LoadedConfig,
     _check_hook_mapping,
     _checked_components,
@@ -44,7 +44,7 @@ from .settings.config import (
 )
 
 if TYPE_CHECKING:
-    from .app import QuickMCP
+    from ..app import QuickMCP
 
 __all__ = ["Cli", "Command", "ConfigError", "Invocation", "Refused"]
 
@@ -469,7 +469,7 @@ class Cli:
                 replace_root=True,
             )
             mcp = self._build(loaded)
-            from .app import QuickMCP
+            from ..app import QuickMCP
 
             if not isinstance(mcp, QuickMCP) or mcp.config is not loaded.config:
                 raise TypeError(

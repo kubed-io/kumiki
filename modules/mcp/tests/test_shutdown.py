@@ -417,13 +417,13 @@ class Wire:
 
 
 def _ender(app, stop):
-    from kubed.mcp._shutdown import _EndListens
+    from kubed.mcp.serving.shutdown import _EndListens
 
     return _EndListens(app, stop)
 
 
 def _stop():
-    from kubed.mcp._shutdown import _Stop
+    from kubed.mcp.serving.shutdown import _Stop
 
     return _Stop()
 

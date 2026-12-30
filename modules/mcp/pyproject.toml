@@ -102,11 +102,14 @@ package-dir = { "kubed.mcp" = "." }
 packages = [
   "kubed.mcp",
   "kubed.mcp.auth",
+  "kubed.mcp.cli",
   "kubed.mcp.components",
   "kubed.mcp.container",
   "kubed.mcp.delivery",
+  "kubed.mcp.docs",
   "kubed.mcp.plugins",
   "kubed.mcp.resources",
+  "kubed.mcp.serving",
   "kubed.mcp.settings",
   "kubed.mcp.tasks",
 ]

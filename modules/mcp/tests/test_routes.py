@@ -12,7 +12,7 @@ from starlette.responses import JSONResponse
 from starlette.websockets import WebSocket
 
 from kubed.mcp import QuickMCP
-from kubed.mcp.openapi import Param, _ToolSchema, _unlisted, tool
+from kubed.mcp.serving.openapi import Param, _ToolSchema, _unlisted, tool
 
 pytestmark = pytest.mark.unit
 

@@ -537,7 +537,7 @@ async def test_the_written_forms():
 
     import yaml
 
-    from kubed.mcp.openapi import _json, _yaml
+    from kubed.mcp.serving.openapi import _json, _yaml
 
     doc = await built(flows_server())
     assert yaml.safe_load(_yaml(doc)) == doc

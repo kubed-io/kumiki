@@ -27,7 +27,7 @@ from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 
 from ..container.container import SERVING
 from ..container.inject import _locate
-from ..openapi import Error
+from ..serving.openapi import Error
 from ..tasks.carry import SIGNED_IN, _Carry
 from .auth import Principal
 

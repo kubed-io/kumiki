@@ -61,7 +61,7 @@ if TYPE_CHECKING:
     from kubed.core import Connection, ConnectionProvider, Connections
 
     from .app import QuickMCP
-    from .cli import Cli, Command, Refused
+    from .cli.cli import Cli, Command, Refused
     from .container.inject import Inject, lookup
     from .delivery.delivery import Delivery
 

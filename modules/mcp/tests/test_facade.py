@@ -431,7 +431,7 @@ def test_a_submodule_still_imports_from_the_package() -> None:
         ),
         ("kubed.mcp.redis", {"kubed.store"}, set()),
         (
-            "kubed.mcp.cli",
+            "kubed.mcp.cli.cli",
             {"kubed.config"},
             {"settings.config", "logs", "components.components"},
         ),
