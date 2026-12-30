@@ -2,9 +2,20 @@
 
 Agent context for Kumiki. Read this before working in this repository.
 
-Kumiki is a Python framework for kubed-io apps. It is being designed: there is no code, and nothing is
-approved to build. Don't start on [the plan](docs/superpowers/plans/2026-12-29-kumiki.md)'s next steps
-unless the maintainer asks.
+Kumiki is a Python framework for kubed-io apps. It is being designed: the modules are scaffolding and
+a copy of quick-mcp, and nothing of the framework is approved to build. Don't start on
+[the plan](docs/superpowers/plans/2026-12-29-kumiki.md)'s next steps unless the maintainer asks.
+
+## The modules
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to run the tests, how a module is laid out and how to add
+one.
+
+| Module | Import | Holds |
+| --- | --- | --- |
+| `modules/config` | `kubed.config` | nothing yet but its folders |
+| `modules/core` | `kubed.core` | nothing yet but its folders |
+| `modules/mcp` | `kubed.mcp` | [quick-mcp](https://github.com/kubed-io/quick-mcp), as it was copied |
 
 ## Read first
 
@@ -18,9 +29,10 @@ unless the maintainer asks.
 
 ## The docs
 
-`docs/` is the wiki, a repository of its own, as a submodule. Commit there first, then commit the new
-pointer here. A wiki is flat: a page is served by its file name, whatever folder it is in, so every
-name must be unique. Pages link each other by page name.
+`docs/` is the wiki, a repository of its own, as a submodule. Commit there first, on a wiki branch
+named after yours, push that branch, then commit the new pointer here. Never push the wiki's `master`:
+the wiki workflow publishes it after a merge to `main`. A wiki is flat: a page is served by its file
+name, whatever folder it is in, so every name must be unique. Pages link each other by page name.
 
 | Folder | Holds |
 | --- | --- |

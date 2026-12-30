@@ -8,8 +8,9 @@ Kumiki is Japanese joinery in which wooden pieces lock together without nails or
 idea for [Python][] apps: write your logic once, install the pieces you need, and let the container
 join them.
 
-**Kumiki is being designed.** There is no code yet and nothing to install.
-[The wiki][wiki] is the design, and [issues][] are open for what you think of it.
+**Kumiki is being designed, and there is nothing to install yet.** [The wiki][wiki] is the design,
+[issues][] are open for what you think of it, and [CONTRIBUTING.md][contributing] says how to run
+what is here.
 
 ![The parts of Kumiki: apps depend on the core, and so does each library](https://raw.githubusercontent.com/wiki/kubed-io/kumiki/assets/kumiki-overview.png)
 
@@ -25,6 +26,7 @@ join them.
 [MIT](https://github.com/kubed-io/kumiki/blob/main/LICENSE)
 
 [1Password]: https://1password.com/
+[contributing]: https://github.com/kubed-io/kumiki/blob/main/CONTRIBUTING.md
 [issues]: https://github.com/kubed-io/kumiki/issues
 [looks]: https://github.com/kubed-io/kumiki/wiki/What-It-Looks-Like
 [plan]: https://github.com/kubed-io/kumiki/wiki/2026-12-29-kumiki
