@@ -34,7 +34,15 @@ from pydantic import BaseModel
 from starlette.middleware import Middleware as RouteMiddleware
 from starlette.routing import WebSocketRoute
 
-from kubed.core import SESSION, SINGLETON, TRANSIENT, Container, Recipe
+from kubed.core import (
+    SESSION,
+    SINGLETON,
+    TRANSIENT,
+    Container,
+    Group,
+    Implementations,
+    Recipe,
+)
 from kubed.core.container.container import _CALL, _Call
 
 from ._builtins import (
@@ -63,7 +71,6 @@ from .delivery import (
     _Resolver,
     _ResolveScope,
 )
-from .entrypoints import Group, Implementations
 from .gateway import _TakeThePrefix
 from .health import HealthComponent
 from .logs import LOGS, LoggingSettings, Logs

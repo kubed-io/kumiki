@@ -21,7 +21,8 @@ import unicodedata
 from collections.abc import Iterable
 from typing import Any
 
-from .entrypoints import Implementations
+from kubed.core import Implementations
+
 from .store import Engine, _check_engine, _dump, _ex, _guarded
 
 __all__ = ["Inbox"]

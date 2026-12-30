@@ -12,9 +12,11 @@ import threading
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Protocol
 
+from kubed.core import Group
+from kubed.core.extensions.groups import _dist
+
 from ._config import ConfigError, _userinfo_masked
 from ._references import PREFIXES, SCHEME, Resolver, _read_opened, _ReadFailed
-from .entrypoints import Group, _dist
 
 if TYPE_CHECKING:
     from kubed.core import Container

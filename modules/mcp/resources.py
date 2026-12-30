@@ -19,7 +19,7 @@ from itertools import count
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
-from .entrypoints import Group
+from kubed.core import Group
 
 if TYPE_CHECKING:
     from mcp_types import Annotations, Implementation, ResourceLink, TextContent

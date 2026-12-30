@@ -67,6 +67,7 @@ from mcp_types import INTERNAL_ERROR, INVALID_PARAMS, ElicitRequest, TextContent
 from opentelemetry import trace
 from pydantic import PrivateAttr
 
+from kubed.core import Group
 from mcp.shared.exceptions import MCPError
 
 from . import _include, gateway, skills
@@ -94,7 +95,6 @@ from .agents import (
 from .agents import _strings as _names
 from .agents import usable_name as _usable
 from .delivery import BinaryPointer, Resolved, SkillCount, _resolved
-from .entrypoints import Group
 from .prompts import _survives_json, index_meta, read_command
 from .protocol import AdvertiseLegacyExtensions
 from .request import _warn_once

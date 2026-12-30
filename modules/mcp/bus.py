@@ -22,7 +22,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
-from .entrypoints import Implementations
+from kubed.core import Implementations
+
 from .store import (
     Engine,
     StoreUnavailable,

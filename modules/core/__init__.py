@@ -19,6 +19,7 @@ if TYPE_CHECKING:
         Recipe,
         name_of,
     )
+    from .extensions import Group, Implementations
 
 __version__ = version("kubed-core")
 
@@ -27,12 +28,17 @@ __all__ = [
     "SINGLETON",
     "TRANSIENT",
     "Container",
+    "Group",
+    "Implementations",
     "Recipe",
     "name_of",
 ]
 
 # The folder each name is in.
-_HOMES = dict.fromkeys(__all__, "container")
+_HOMES = {
+    **dict.fromkeys(__all__, "container"),
+    **dict.fromkeys(("Group", "Implementations"), "extensions"),
+}
 
 
 def __getattr__(name: str):

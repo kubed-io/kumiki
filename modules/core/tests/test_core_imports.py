@@ -22,3 +22,12 @@ def test_importing_core_loads_no_mcp_library() -> None:
         "bad = [m for m in ('fastmcp', 'mcp', 'kubed.mcp') if m in sys.modules]\n"
         "assert not bad, bad"
     )
+
+
+def test_importing_the_extension_points_loads_no_dependency() -> None:
+    _run(
+        "import sys\n"
+        "from kubed.core import Group, Implementations\n"
+        "bad = [m for m in ('anyio', 'pydantic') if m in sys.modules]\n"
+        "assert not bad, bad"
+    )

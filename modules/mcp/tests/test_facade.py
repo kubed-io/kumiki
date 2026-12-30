@@ -448,6 +448,8 @@ def test_the_config_modules_import_only_pydantic_and_the_standard_library(
             if isinstance(node, ast.Import):
                 tops.update(a.name.split(".")[0] for a in node.names)
             elif isinstance(node, ast.ImportFrom):
+                if (node.module or "").split(".")[:2] == ["kubed", "core"]:
+                    continue  # kubed.core imports no server library
                 if node.level:
                     relative.append(node.module or "")
                 else:

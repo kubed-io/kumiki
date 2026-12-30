@@ -21,8 +21,9 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from typing import Any, ClassVar
 
+from kubed.core import Group, Implementations
+
 from ._builtins import StoreSettings
-from .entrypoints import Group, Implementations
 from .redis import Redis
 
 __all__ = [

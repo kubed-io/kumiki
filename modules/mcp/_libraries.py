@@ -63,10 +63,9 @@ if TYPE_CHECKING:
     from fastmcp import FastMCP
     from fastmcp.server.extensions import MethodBinding
 
-    from kubed.core import Container
+    from kubed.core import Container, Group
 
     from ._shutdown import _Stop
-    from .entrypoints import Group
     from .plugins import Plugins
 
 # The seam #179 reads: a server's libraries, keyed by the server. The key is weak, but
