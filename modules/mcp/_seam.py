@@ -31,7 +31,9 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
-from .container import _CALL, Container, _Call
+from kubed.core import Container
+from kubed.core.container.container import _CALL, _Call
+
 from .delivery import _RESOLVED, _resolve_at_the_seam, _Resolver
 from .gateway import _schemes_of, _taken
 from .plugins import Plugins, _pinned_around

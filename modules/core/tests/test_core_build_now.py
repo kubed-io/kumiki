@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from kubed.mcp.container import SESSION, SINGLETON, TRANSIENT, Container, Recipe
+from kubed.core import SESSION, SINGLETON, TRANSIENT, Container, Recipe
 
 pytestmark = pytest.mark.unit
 

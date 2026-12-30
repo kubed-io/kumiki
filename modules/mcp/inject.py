@@ -17,7 +17,10 @@ from typing import TYPE_CHECKING, Annotated, Any, TypeVar
 from fastmcp.dependencies import Depends
 from fastmcp.server.dependencies import get_context
 
-from .container import _CALL, SERVING, WORKER, Container, name_of
+from kubed.core import Container, name_of
+from kubed.core.container.container import _CALL
+
+from .container import SERVING, WORKER
 
 T = TypeVar("T")
 

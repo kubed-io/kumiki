@@ -23,10 +23,10 @@ from fastmcp.utilities.versions import VersionSpec
 from mcp_types import INTERNAL_ERROR
 from pydantic import PrivateAttr
 
+from kubed.core import SINGLETON, Recipe
 from mcp.shared.exceptions import MCPError
 
 from ._wait import WAIT_SOURCE, duration, unshared, until, wait_value
-from .container import SINGLETON, Recipe
 from .delivery import _client_info, _resolved
 from .gateway import _schemes_of, _take, _write
 from .plugins import _own_resource, _own_tool, _serves_itself
@@ -63,8 +63,9 @@ if TYPE_CHECKING:
     from fastmcp import FastMCP
     from fastmcp.server.extensions import MethodBinding
 
+    from kubed.core import Container
+
     from ._shutdown import _Stop
-    from .container import Container
     from .entrypoints import Group
     from .plugins import Plugins
 

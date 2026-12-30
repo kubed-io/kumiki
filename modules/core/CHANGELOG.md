@@ -10,3 +10,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 -->
 
 ## [Unreleased]
+
+### Added
+
+- Build what you ask for, and what it needs, with `Container`: singleton, session and transient lifetimes.

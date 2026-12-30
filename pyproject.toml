@@ -3,6 +3,9 @@
 [tool.uv.workspace]
 members = ["modules/*"]
 
+[tool.uv.sources]
+kubed-core = { workspace = true }
+
 [dependency-groups]
 dev = [
   "pytest",

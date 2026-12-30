@@ -21,10 +21,12 @@ from typing import TYPE_CHECKING, Any, cast
 
 from pydantic import BaseModel, SecretStr
 
+from kubed.core import SINGLETON, Recipe, name_of
+
 from ._builtins import StoreSettings
 from ._carry import _Carry
 from .components import Component
-from .container import SINGLETON, WORKER, Recipe, name_of
+from .container import WORKER
 from .redis import RedisSettings
 
 if TYPE_CHECKING:

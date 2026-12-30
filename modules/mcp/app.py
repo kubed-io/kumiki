@@ -34,6 +34,9 @@ from pydantic import BaseModel
 from starlette.middleware import Middleware as RouteMiddleware
 from starlette.routing import WebSocketRoute
 
+from kubed.core import SESSION, SINGLETON, TRANSIENT, Container, Recipe
+from kubed.core.container.container import _CALL, _Call
+
 from ._builtins import (
     DeliverySettings,
     ServerSettings,
@@ -50,16 +53,7 @@ from ._shutdown import _listen_ender, _Stop, _stop_hook
 from ._tools import Words, _Words
 from .client import Client, current
 from .components import Component, _start_all, _stop_all, _what
-from .container import (
-    _CALL,
-    SERVING,
-    SESSION,
-    SINGLETON,
-    TRANSIENT,
-    Container,
-    Recipe,
-    _Call,
-)
+from .container import _HINTS, SERVING
 from .delivery import (
     _RESOLVERS,
     BinaryPointer,
@@ -449,7 +443,9 @@ class QuickMCP:
             fastmcp_options["version"] = _installed(distribution) or "0.0.0"
         # Before the components register, so a route they declare is recorded.
         self._routes = _Routes()
-        self._container = Container()
+        self._container = Container(
+            name="QuickMCP", hints=_HINTS, resolver="mcp.resolve()"
+        )
         self._groups: dict[type, Group] = {}
         self._config = loaded_config.config
         self._config_sources = loaded_config.sources

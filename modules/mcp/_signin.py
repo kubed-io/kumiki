@@ -36,9 +36,10 @@ if TYPE_CHECKING:
     from starlette.responses import Response
     from starlette.types import ASGIApp, Receive, Scope, Send
 
+    from kubed.core import Container
+
     from .app import QuickMCP
     from .components import Component
-    from .container import Container
 
 log = logging.getLogger("kubed.mcp.auth")
 

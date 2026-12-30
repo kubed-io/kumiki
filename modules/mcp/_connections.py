@@ -17,7 +17,7 @@ from ._references import PREFIXES, SCHEME, Resolver, _read_opened, _ReadFailed
 from .entrypoints import Group, _dist
 
 if TYPE_CHECKING:
-    from .container import Container
+    from kubed.core import Container
 
 # ENT-14: no base, as ConnectionProvider is a protocol, and no scheme_attr, as a
 # provider is picked by name.

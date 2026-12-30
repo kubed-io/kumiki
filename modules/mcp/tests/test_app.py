@@ -17,7 +17,7 @@ from starlette.responses import JSONResponse
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocket
 
-import kubed.mcp.container
+from kubed.core.container import container as core_container
 from kubed.mcp import Context, Inject, QuickMCP, ServerSettings, lookup
 
 BUILT: dict[str, int] = {}
@@ -280,31 +280,6 @@ async def test_a_partial_over_a_callable_instance_builds() -> None:
     assert isinstance(await mcp._container.resolve(Caller), Caller)
 
 
-def test_a_wrapper_loop_is_an_error_not_a_hang() -> None:
-    import functools
-    import threading
-
-    def g() -> None: ...
-
-    loop = functools.partial(g)
-    g.__wrapped__ = loop  # type: ignore[attr-defined]
-    raised: list[BaseException] = []
-
-    def run() -> None:
-        try:
-            kubed.mcp.container._globals_of(loop)
-        except BaseException as error:  # noqa: BLE001
-            raised.append(error)
-
-    worker = threading.Thread(target=run, daemon=True)
-    worker.start()
-    worker.join(timeout=2)
-    assert not worker.is_alive(), "_globals_of never returned"
-    assert len(raised) == 1
-    assert isinstance(raised[0], ValueError)
-    assert "wrapper loop when unwrapping" in str(raised[0])
-
-
 async def test_a_class_reads_the_method_its_signature_does() -> None:
     namespace: dict[str, object] = {"Marker": Grid}  # no Grid here, no Caller
     exec(
@@ -320,7 +295,7 @@ async def test_a_class_reads_the_method_its_signature_does() -> None:
     mcp = QuickMCP("t", environ={})
     mcp.singleton(Grid, Grid)
     mcp.singleton(Sub, Sub)
-    assert [p.annotation for p in kubed.mcp.container._parameters(Sub)] == [Grid]
+    assert [p.annotation for p in core_container._parameters(Sub)] == [Grid]
 
 
 async def test_a_parameter_annotation_that_names_nothing_is_a_name_error() -> None:
@@ -369,7 +344,7 @@ async def test_a_session_is_rebuilt_after_end_session() -> None:
 
 async def test_a_session_is_rebuilt_after_its_ttl(monkeypatch) -> None:
     now = [1000.0]
-    monkeypatch.setattr(kubed.mcp.container, "monotonic", lambda: now[0])
+    monkeypatch.setattr(core_container, "monotonic", lambda: now[0])
     async with Client(server().server) as client:
         first = (await client.call_tool("origins", {})).data
         now[0] += 59
@@ -877,7 +852,3 @@ async def test_resolve_of_an_unknown_key_names_it() -> None:
         LookupError, match="Counter is not registered with this QuickMCP"
     ):
         await mcp.resolve(Counter)
-
-
-def test_a_name_of_a_subscripted_key_names_its_argument():
-    assert kubed.mcp.container.name_of(list[int]) == "list[int]"
