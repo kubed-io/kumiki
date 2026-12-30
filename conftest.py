@@ -1,0 +1,16 @@
+"""Collect a module's folder as a plain directory.
+
+A module's folder is also its package. pytest would import its __init__.py a
+second time, under the folder's name, with modules/ on sys.path, where modules/mcp
+hides the SDK.
+"""
+
+from pathlib import Path
+
+import pytest
+
+
+def pytest_collect_directory(path: Path, parent: pytest.Collector) -> pytest.Dir | None:
+    if (path / "pyproject.toml").is_file():
+        return pytest.Dir.from_parent(parent, path=path)
+    return None

@@ -1,0 +1,61 @@
+[project]
+name = "kubed-core"
+description = "A Python container that builds only what you ask for, and the interfaces plugins are written to."
+readme = "README.md"
+dynamic = ["version"]
+requires-python = ">=3.11"
+keywords = ["dependency-injection", "ioc-container", "plugins", "entry-points", "framework"]
+license = "MIT"
+license-files = ["LICENSE"]
+# One entry per interpreter .github/workflows/test.yml sweeps.
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Software Development :: Libraries :: Application Frameworks",
+  "Typing :: Typed",
+]
+authors = [{ name = "kubed-io" }]
+maintainers = [{ name = "kubed-io" }]
+dependencies = []
+
+[build-system]
+requires = ["setuptools>=77.0.3", "setuptools_scm[toml]>=8"]
+build-backend = "setuptools.build_meta"
+
+[project.urls]
+Homepage = "https://github.com/kubed-io/kumiki"
+Documentation = "https://github.com/kubed-io/kumiki/wiki"
+Repository = "https://github.com/kubed-io/kumiki"
+Issues = "https://github.com/kubed-io/kumiki/issues"
+Changelog = "https://github.com/kubed-io/kumiki/blob/main/modules/core/CHANGELOG.md"
+
+# The version is the module's own tag, core/v1.2.3; nothing in the tree states it.
+[tool.setuptools_scm]
+root = "../.."
+tag_regex = "^core/v(?P<version>.+)$"
+git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "core/v*"]
+
+[tool.setuptools]
+# The module's folder is the package, so nothing sits between it and the code. Each folder of
+# code is listed: setuptools implies none. `kubed` itself is a namespace, and never listed.
+package-dir = { "kubed.core" = "." }
+packages = [
+  "kubed.core",
+  "kubed.core.interfaces",
+  "kubed.core.container",
+  "kubed.core.extensions",
+  "kubed.core.resources",
+  "kubed.core.parsers",
+]
+include-package-data = false
+
+[tool.setuptools.package-data]
+"kubed.core" = ["py.typed"]

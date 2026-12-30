@@ -1,0 +1,68 @@
+# Never published. It joins the modules for development and holds the settings they share.
+
+[tool.uv.workspace]
+members = ["modules/*"]
+
+[dependency-groups]
+dev = [
+  "pytest",
+  "pytest-asyncio",
+  "pytest-xdist",
+  # Shuffles the order on every run, so a test that leans on another one fails.
+  "pytest-randomly",
+  # A new minor can change the formatting: move this pin and lint.yml's together.
+  "ruff>=0.17.8,<0.18",
+  # modules/mcp validates every OpenAPI document it builds.
+  "openapi-spec-validator",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["modules"]
+markers = [
+  "unit: mark a test as a unit test",
+  "integration: mark a test as an integration test",
+  "real_initialize: let the test run OpenTelemetry's real initialize() in-process",
+  "probe: let the test start the real Pyroscope probe",
+]
+
+[tool.ruff]
+# The oldest interpreter supported, so ruff flags what would break there.
+target-version = "py311"
+
+[tool.ruff.format]
+# Python only: keep ruff from reformatting code blocks in Markdown and the wiki.
+exclude = ["*.md", "docs/**"]
+
+[tool.ruff.lint]
+select = [
+  "E", "W",   # pycodestyle
+  "F",        # pyflakes
+  "I",        # import sorting
+  "UP",       # constructs a newer supported Python does better
+  "B",        # bugbear
+  "SIM",      # simplifications
+  "C4",       # comprehensions
+  "PIE",      # small dead weight
+  "PTH",      # pathlib over os.path
+  "RET",      # return-flow noise
+  "RUF",      # ruff's own, incl. RUF100 for noqas that stopped applying
+  "BLE",      # blind except: each one must log it, or carry a noqa saying why
+  "TID251",   # banned APIs, listed below
+]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+# On 3.11, wait_for can drop a cancel that lands as its inner wait ends.
+"asyncio.wait_for".msg = "on 3.11 it can drop a cancel; use asyncio.timeout"
+
+[tool.ruff.lint.per-file-ignores]
+# A long, specific assertion message is the point of a test, and a test may time itself out.
+"modules/*/tests/*" = ["E501", "TID251"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["kubed"]
+
+[tool.pyright]
+# An editor can't follow the editable installs. .links/kubed/<module> points at each module.
+extraPaths = [".links"]

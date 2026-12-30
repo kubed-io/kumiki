@@ -41,3 +41,4 @@ out.yaml
 
 # The issue agents' per-run context and scratch (kubed-io/actions issue-agent, pr-checks)
 .issue/
+uv.lock

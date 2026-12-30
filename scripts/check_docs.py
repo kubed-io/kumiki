@@ -2,8 +2,8 @@
 
     python3 scripts/check_docs.py <path to check.py>
 
-A wiki page links another by its name, with no folder and no .md. check.py wants files, so it
-reads a copy whose links are rewritten.
+A wiki page links another by its name, with no folder and no .md. check.py wants files,
+so it reads a copy whose links are rewritten.
 """
 
 import re
@@ -17,7 +17,7 @@ LINK = re.compile(r"(?<!!)\]\(([^)\s:#]*)(#[^)\s]*)?\)")
 
 
 def anchors(text: str) -> set[str]:
-    heads = re.findall(r"^#+ (.+)$", text, re.M)
+    heads = re.findall(r"^#+ (.+)$", text, re.MULTILINE)
     return {re.sub(r"[^\w\- ]", "", head.lower()).replace(" ", "-") for head in heads}
 
 
@@ -31,7 +31,9 @@ def main(checker: str) -> int:
     with tempfile.TemporaryDirectory() as copy:
         for name, page in pages.items():
 
-            def to_file(link: re.Match[str]) -> str:
+            def to_file(
+                link: re.Match[str], name: str = name, page: Path = page
+            ) -> str:
                 target, anchor = link[1] or name, link[2] or ""
                 if target not in pages:
                     problems.append(f"{page}: no page {target}")
@@ -45,7 +47,8 @@ def main(checker: str) -> int:
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(LINK.sub(to_file, texts[name]))
         drawing = docs / "diagrams" / "kumiki.drawio"
-        command = [sys.executable, checker, "superpowers/specs", "--diagram", str(drawing)]
+        command = [sys.executable, checker, "superpowers/specs"]
+        command += ["--diagram", str(drawing)]
         command += ["--cite", "superpowers/plans", "Home.md", "What-It-Looks-Like.md"]
         spec = subprocess.run(command, cwd=copy, check=False)
     print("\n".join(problems) or "links ok")
