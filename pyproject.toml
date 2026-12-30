@@ -1,7 +1,7 @@
 # Never published. It joins the modules for development and holds the settings they share.
 
 [tool.uv.workspace]
-members = ["modules/*"]
+members = ["modules/*", "examples/*"]
 
 [tool.uv.sources]
 kubed-config = { workspace = true }
@@ -19,7 +19,7 @@ dev = [
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-testpaths = ["modules"]
+testpaths = ["modules", "examples"]
 # What core's and mcp's tests share: entrypoint_dists and vault_provider.
 pythonpath = ["modules/core/tests"]
 markers = [

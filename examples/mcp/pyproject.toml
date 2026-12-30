@@ -1,0 +1,37 @@
+# An example: run by the tests, never published.
+
+[project]
+name = "kubed-example-mcp"
+version = "0.0.0"
+description = "A hello-world MCP server built on kubed-mcp."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+classifiers = ["Private :: Do Not Upload"]
+dependencies = ["kubed-mcp[store,tasks]"]
+
+[project.scripts]
+kubed-example-mcp = "example_mcp.app:cli"
+
+[project.entry-points."greeters.example_mcp.kubed.io"]
+polite = "example_mcp.app:Polite"
+shouty = "example_mcp.app:Shouty"
+
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+# The folder is the package, as a module's is.
+[tool.setuptools]
+package-dir = { "example_mcp" = "." }
+packages = ["example_mcp"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+example_mcp = [
+  "plugin/.claude-plugin/*",
+  "plugin/agents/*",
+  "plugin/commands/*",
+  "plugin/rules/*",
+  "plugin/skills/hello/*",
+]
