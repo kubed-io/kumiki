@@ -15,7 +15,7 @@ from store_fixtures import (  # noqa: F401 - fixtures, taken by name
     store,
 )
 
-from kubed.mcp import request
+from kubed.mcp.delivery import request
 from kubed.mcp.settings.config import _REMOVED_ENV, _compose
 
 

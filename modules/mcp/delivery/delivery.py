@@ -26,9 +26,9 @@ from fastmcp import FastMCP
 from fastmcp.server.middleware import Middleware
 from mcp_types import Implementation
 
-from kubed.mcp.client import Client, _Clients
 from kubed.mcp.components.builtins import DeliverySettings
-from kubed.mcp.request import (
+from kubed.mcp.delivery.client import Client, _Clients
+from kubed.mcp.delivery.request import (
     Values,
     _warn_once,
     get_context,
@@ -36,7 +36,7 @@ from kubed.mcp.request import (
     request_values,
 )
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("kubed.mcp.delivery")
 
 __all__ = [
     "BinaryPointer",

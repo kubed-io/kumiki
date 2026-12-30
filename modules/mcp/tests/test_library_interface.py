@@ -6,8 +6,7 @@ import dataclasses
 
 import pytest
 
-from kubed.mcp import gateway
-from kubed.mcp.delivery import Resolved
+from kubed.mcp.delivery import Resolved, gateway
 from kubed.mcp.entrypoints import Group
 from kubed.mcp.resources import (
     RESERVED_SCHEMES,

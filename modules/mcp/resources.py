@@ -24,7 +24,7 @@ from kubed.core import Group
 if TYPE_CHECKING:
     from mcp_types import Annotations, Implementation, ResourceLink, TextContent
 
-    from .delivery import Resolved
+    from .delivery.delivery import Resolved
 
 __all__ = [
     "RESERVED_SCHEMES",
@@ -530,7 +530,7 @@ def resource_link(
     # Imported here: this module imports no server library (FAC-11).
     import mcp_types
 
-    from . import gateway
+    from .delivery import gateway
 
     prefix = gateway.prefix()
     written = gateway.prefixed(uri, prefix)

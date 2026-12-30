@@ -15,8 +15,9 @@ from pydantic import TypeAdapter
 from skill_server import ExtensionParams
 from test_delivery_inputs import config, seen, server, warnings
 
-from kubed.mcp import Middleware, delivery
-from kubed.mcp.delivery import _Partial
+from kubed.mcp import Middleware
+from kubed.mcp.delivery import delivery
+from kubed.mcp.delivery.delivery import _Partial
 
 pytestmark = pytest.mark.unit
 

@@ -19,7 +19,7 @@ from plugin_server import write
 from skill_server import DIRECTORY, request
 
 from kubed.mcp import QuickMCP
-from kubed.mcp.gateway import (
+from kubed.mcp.delivery.gateway import (
     SCHEMES,
     _as_sent,
     _plain,

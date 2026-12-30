@@ -11,7 +11,7 @@ from gateway_server import kit, over_http
 from plugin_server import copy
 
 from kubed.mcp import DeliverySettings, Middleware, QuickMCP
-from kubed.mcp import delivery as delivery_module
+from kubed.mcp.delivery import delivery as delivery_module
 
 pytestmark = pytest.mark.unit
 

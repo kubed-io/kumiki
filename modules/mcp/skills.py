@@ -65,7 +65,7 @@ from pydantic import Field, ValidationError
 from mcp.shared.exceptions import MCPError
 
 from . import _media
-from .delivery import _delivered
+from .delivery.delivery import _delivered
 from .protocol import AdvertiseLegacyExtensions
 from .resources import NotFound
 

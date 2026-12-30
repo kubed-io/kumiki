@@ -48,13 +48,10 @@ from kubed.core import (
 )
 from kubed.core.container.container import _CALL, _Call
 
-from ._handshake import _Describe, _instructions_for
 from ._libraries import _LIBRARIES, Libraries
 from ._seam import _SEAM_CALL, _open_the_seam, _ReadScopes
-from ._show import _Show
 from ._shutdown import _listen_ender, _Stop, _stop_hook
 from ._tools import Words, _Words
-from .client import Client, current
 from .components.builtins import (
     DeliverySettings,
     ServerSettings,
@@ -63,7 +60,8 @@ from .components.builtins import (
 )
 from .components.components import Component, _start_all, _stop_all, _what
 from .container.container import _HINTS, SERVING
-from .delivery import (
+from .delivery.client import Client, current
+from .delivery.delivery import (
     _RESOLVERS,
     BinaryPointer,
     DeliveryDefault,
@@ -72,7 +70,9 @@ from .delivery import (
     _Resolver,
     _ResolveScope,
 )
-from .gateway import _TakeThePrefix
+from .delivery.gateway import _TakeThePrefix
+from .delivery.handshake import _Describe, _instructions_for
+from .delivery.show import _Show
 from .health import HealthComponent
 from .logs import LOGS, LoggingSettings, Logs
 from .openapi import Param, Shape, _declare, _Routes

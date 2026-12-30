@@ -13,7 +13,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from test_delivery_inputs import seen, server, warnings
 
-from kubed.mcp import QuickMCP, gateway
+from kubed.mcp import QuickMCP
+from kubed.mcp.delivery import gateway
 
 pytestmark = pytest.mark.unit
 

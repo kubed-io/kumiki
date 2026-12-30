@@ -21,8 +21,9 @@ from skill_server import request
 from test_handshake import MODES
 
 import kubed.mcp.plugins
-from kubed.mcp import QuickMCP, gateway
-from kubed.mcp.gateway import (
+from kubed.mcp import QuickMCP
+from kubed.mcp.delivery import gateway
+from kubed.mcp.delivery.gateway import (
     SCHEMES,
     _current_server,
     _schemes_of,

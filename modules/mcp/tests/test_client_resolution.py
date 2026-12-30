@@ -17,8 +17,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from kubed.mcp import Inject, QuickMCP
-from kubed.mcp.client import Client, _Clients, current
 from kubed.mcp.delivery import Resolved
+from kubed.mcp.delivery.client import Client, _Clients, current
 from kubed.mcp.tasks import TasksComponent
 
 pytestmark = pytest.mark.unit

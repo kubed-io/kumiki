@@ -9,8 +9,9 @@ from opentelemetry.trace import SpanKind
 from plugin_server import DEMO
 from test_telemetry import duration_points, served
 
-from kubed.mcp import QuickMCP, delivery
+from kubed.mcp import QuickMCP
 from kubed.mcp.components.builtins import TelemetrySettings
+from kubed.mcp.delivery import delivery
 
 pytestmark = pytest.mark.unit
 

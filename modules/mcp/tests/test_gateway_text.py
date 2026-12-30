@@ -16,7 +16,7 @@ from plugin_server import write
 from skill_server import BOTH, request
 
 from kubed.mcp import QuickMCP
-from kubed.mcp.gateway import SCHEMES, _write, prefixed
+from kubed.mcp.delivery.gateway import SCHEMES, _write, prefixed
 from kubed.mcp.protocol import MCPError
 
 pytestmark = pytest.mark.unit

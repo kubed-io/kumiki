@@ -37,7 +37,7 @@ from fastmcp.server.middleware import Middleware
 from fastmcp.server.middleware.usage import UsageMiddleware
 from fastmcp.utilities.versions import VersionSpec
 
-from .gateway import _TakeThePrefix
+from .delivery.gateway import _TakeThePrefix
 from .skills import _ASKED, _Asked
 
 if TYPE_CHECKING:

@@ -1286,7 +1286,7 @@ def test_call_metrics_are_outermost_with_otel_on() -> None:
 
     from kubed.mcp._metrics import _CallMetrics, _ReadObserver
     from kubed.mcp.app import _CallScope
-    from kubed.mcp.gateway import _TakeThePrefix
+    from kubed.mcp.delivery.gateway import _TakeThePrefix
 
     class Given(Middleware):
         pass

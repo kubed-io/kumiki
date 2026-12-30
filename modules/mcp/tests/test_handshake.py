@@ -11,7 +11,7 @@ from mcp.client import advertise
 from mcp_types import Implementation
 
 from kubed.mcp import Middleware, QuickMCP
-from kubed.mcp.delivery import Resolved, _resolved
+from kubed.mcp.delivery.delivery import Resolved, _resolved
 
 pytestmark = pytest.mark.unit
 

@@ -28,9 +28,9 @@ from mcp.shared.exceptions import MCPError
 
 from . import skills
 from ._media import media_type
-from .delivery import _HIDES_INSTRUCTIONS, BinaryPointer, Resolved, _resolved
-from .gateway import prefixed
-from .request import get_context
+from .delivery.delivery import _HIDES_INSTRUCTIONS, BinaryPointer, Resolved, _resolved
+from .delivery.gateway import prefixed
+from .delivery.request import get_context
 
 log = logging.getLogger("kubed.mcp.delivery")
 

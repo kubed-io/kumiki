@@ -70,7 +70,7 @@ from pydantic import PrivateAttr
 from kubed.core import Group
 from mcp.shared.exceptions import MCPError
 
-from . import _include, gateway, skills
+from . import _include, skills
 from ._media import text_of
 from ._rewrite import (
     Kind,
@@ -94,10 +94,11 @@ from .agents import (
 )
 from .agents import _strings as _names
 from .agents import usable_name as _usable
-from .delivery import BinaryPointer, Resolved, SkillCount, _resolved
+from .delivery import gateway
+from .delivery.delivery import BinaryPointer, Resolved, SkillCount, _resolved
+from .delivery.request import _warn_once
 from .prompts import _survives_json, index_meta, read_command
 from .protocol import AdvertiseLegacyExtensions
-from .request import _warn_once
 from .rules import EXTENSION_ID as RULES_ID
 from .rules import Rule, RulesExtension, parse_rule, rule_meta
 from .rules import entry as rule_entry

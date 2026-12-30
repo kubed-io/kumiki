@@ -10,8 +10,8 @@ from fastmcp import Client, Context
 from gateway_server import over_http
 
 from kubed.mcp import DeliverySettings, Middleware, QuickMCP
-from kubed.mcp import request as request_module
-from kubed.mcp.delivery import _resolved
+from kubed.mcp.delivery import request as request_module
+from kubed.mcp.delivery.delivery import _resolved
 
 pytestmark = pytest.mark.unit
 
@@ -305,7 +305,7 @@ def test_via_and_listed_out_of_line_fail_at_startup(monkeypatch):
     """An explicit check, not an assert, so python -O keeps it (DLV-9)."""
     from dataclasses import replace
 
-    from kubed.mcp import delivery
+    from kubed.mcp.delivery import delivery
 
     inputs = dict(delivery._INPUTS)
     inputs["Listed"] = replace(inputs["Listed"], attr=None)

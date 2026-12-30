@@ -19,8 +19,8 @@ from typing import TYPE_CHECKING, Any
 
 from fastmcp.server.middleware import Middleware
 
-from kubed.mcp.delivery import Instructions, Resolved, _echo, _resolved
-from kubed.mcp.gateway import prefixed
+from kubed.mcp.delivery.delivery import Instructions, Resolved, _echo, _resolved
+from kubed.mcp.delivery.gateway import prefixed
 
 if TYPE_CHECKING:
     from kubed.mcp.plugins import Plugins

@@ -442,7 +442,7 @@ def test_a_submodule_still_imports_from_the_package() -> None:
         ("kubed.mcp.queue", {"kubed.store"}, set()),
         ("kubed.mcp.entrypoints", set(), set()),
         ("kubed.mcp.resources", set(), {"entrypoints"}),
-        ("kubed.mcp.client", set(), set()),
+        ("kubed.mcp.delivery.client", set(), set()),
     ],
 )
 def test_the_config_modules_import_only_pydantic_and_the_standard_library(

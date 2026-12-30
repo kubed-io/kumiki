@@ -63,7 +63,7 @@ if TYPE_CHECKING:
     from .app import QuickMCP
     from .cli import Cli, Command, Refused
     from .container.inject import Inject, lookup
-    from .delivery import Delivery
+    from .delivery.delivery import Delivery
 
 __version__ = version("kubed-mcp")
 

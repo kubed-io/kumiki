@@ -34,8 +34,8 @@ from pydantic import BaseModel
 from kubed.core import Container
 from kubed.core.container.container import _CALL, _Call
 
-from .delivery import _RESOLVED, _resolve_at_the_seam, _Resolver
-from .gateway import _schemes_of, _taken
+from .delivery.delivery import _RESOLVED, _resolve_at_the_seam, _Resolver
+from .delivery.gateway import _schemes_of, _taken
 from .plugins import Plugins, _pinned_around
 
 if TYPE_CHECKING:

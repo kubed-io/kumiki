@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from kubed.mcp.client import Client, _Clients
+from kubed.mcp.delivery.client import Client, _Clients
 
 pytestmark = pytest.mark.unit
 

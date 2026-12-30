@@ -27,11 +27,11 @@ from kubed.core import SINGLETON, Recipe
 from mcp.shared.exceptions import MCPError
 
 from ._wait import WAIT_SOURCE, duration, unshared, until, wait_value
-from .delivery import _client_info, _resolved
-from .gateway import _schemes_of, _take, _write
+from .delivery.delivery import _client_info, _resolved
+from .delivery.gateway import _schemes_of, _take, _write
+from .delivery.request import _warn_once, request_values
 from .plugins import _own_resource, _own_tool, _serves_itself
 from .protocol import AdvertiseLegacyExtensions
-from .request import _warn_once, request_values
 from .resources import (
     _KUBED_NAMES,
     _VARIABLE,
