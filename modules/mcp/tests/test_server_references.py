@@ -14,8 +14,8 @@ from pydantic import Field as PydanticField
 from test_connections import Vault
 
 from kubed.config import Config, Field, config
+from kubed.core.resources.connections import PROVIDERS
 from kubed.mcp import Component, ConfigError, TelemetrySettings, load_config
-from kubed.mcp._connections import PROVIDERS
 
 pytestmark = pytest.mark.unit
 

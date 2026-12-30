@@ -20,6 +20,7 @@ if TYPE_CHECKING:
         name_of,
     )
     from .extensions import Group, Implementations
+    from .resources import Connection, ConnectionProvider, Connections
 
 __version__ = version("kubed-core")
 
@@ -27,6 +28,9 @@ __all__ = [
     "SESSION",
     "SINGLETON",
     "TRANSIENT",
+    "Connection",
+    "ConnectionProvider",
+    "Connections",
     "Container",
     "Group",
     "Implementations",
@@ -38,6 +42,7 @@ __all__ = [
 _HOMES = {
     **dict.fromkeys(__all__, "container"),
     **dict.fromkeys(("Group", "Implementations"), "extensions"),
+    **dict.fromkeys(("Connection", "ConnectionProvider", "Connections"), "resources"),
 }
 
 

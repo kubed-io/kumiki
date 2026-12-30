@@ -14,3 +14,4 @@ All notable changes to `kubed-core` are listed here, in the format of
 ### Added
 
 - Build what you ask for, and what it needs, with `Container` (singleton, session and transient lifetimes), and load installed plugins with `Group`.
+- Register backends by URL prefix and read from them with `Connections`, through providers installed beside your code.

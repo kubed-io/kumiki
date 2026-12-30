@@ -39,6 +39,8 @@ from kubed.core import (
     SESSION,
     SINGLETON,
     TRANSIENT,
+    Connection,
+    Connections,
     Container,
     Group,
     Implementations,
@@ -53,7 +55,6 @@ from ._builtins import (
     _builtin_components,
 )
 from ._config import LoadedConfig, _Top, load_config
-from ._connections import Connection, Connections
 from ._handshake import _Describe, _instructions_for
 from ._libraries import _LIBRARIES, Libraries
 from ._seam import _SEAM_CALL, _open_the_seam, _ReadScopes
@@ -514,7 +515,12 @@ class QuickMCP:
             self._container.provide(key, value)
         # Before the components register, so one may add a connection (CON-3), and
         # bound to the load's resolver, so a held reference reads through it (CON-6).
-        self._connections = Connections(loaded_config.resolver, self._container)
+        self._connections = Connections(
+            loaded_config.resolver,
+            self._container,
+            name="kubed-mcp",
+            adder="mcp.add_connection",
+        )
         loaded_config.resolver.connections = self._connections
         self._container.provide(Connections, self._connections)
         # FastMCP's own, unchanged.

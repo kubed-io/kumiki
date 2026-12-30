@@ -15,6 +15,7 @@ import pytest
 from entrypoint_dists import dist, fake_modules, installed  # noqa: F401
 from fastmcp import Client
 
+from kubed.core.resources.connections import PROVIDERS
 from kubed.mcp import (
     Config,
     ConfigError,
@@ -24,7 +25,6 @@ from kubed.mcp import (
     QuickMCP,
     load_config,
 )
-from kubed.mcp._connections import PROVIDERS
 from kubed.mcp.store import Store
 
 pytestmark = pytest.mark.unit

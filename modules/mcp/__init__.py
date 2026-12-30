@@ -58,7 +58,8 @@ if TYPE_CHECKING:
     from fastmcp.utilities.types import Image
     from mcp_types import TextContent
 
-    from ._connections import Connection, ConnectionProvider, Connections
+    from kubed.core import Connection, ConnectionProvider, Connections
+
     from .app import QuickMCP
     from .cli import Cli, Command, Refused
     from .delivery import Delivery
@@ -119,9 +120,9 @@ __all__ = [
 _LAZY: dict[str, str] = {
     "Cli": ".cli",
     "Command": ".cli",
-    "Connection": "._connections",
-    "ConnectionProvider": "._connections",
-    "Connections": "._connections",
+    "Connection": "kubed.core",
+    "ConnectionProvider": "kubed.core",
+    "Connections": "kubed.core",
     "Delivery": ".delivery",
     "Context": "fastmcp.server.context",
     "Depends": "fastmcp.dependencies",

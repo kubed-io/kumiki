@@ -1,8 +1,5 @@
 """Connections: a server's backends, each under the URL prefix it answers, and the group
 of providers that read through them (CON-1 to CON-10).
-
-Private: ``kubed.mcp`` exports ``Connections``, ``Connection`` and
-``ConnectionProvider``. It imports no FastMCP (FAC-11).
 """
 
 from __future__ import annotations
@@ -17,11 +14,12 @@ from kubed.config.masking.urls import _userinfo_masked
 from kubed.config.references.opened import _read_opened
 from kubed.config.references.readers import _ReadFailed
 from kubed.config.references.resolver import PREFIXES, SCHEME, Resolver
-from kubed.core import Group
-from kubed.core.extensions.groups import _dist
+
+from ..extensions import Group
+from ..extensions.groups import _dist
 
 if TYPE_CHECKING:
-    from kubed.core import Container
+    from ..container import Container
 
 # ENT-14: no base, as ConnectionProvider is a protocol, and no scheme_attr, as a
 # provider is picked by name.
@@ -31,7 +29,7 @@ PROVIDERS = Group("providers.mcp.kubed.io")
 @dataclasses.dataclass(frozen=True)
 class Connection:
     """One link to one backend: the prefix it answers, the server's settings for it,
-    which kubed-mcp never looks inside, and its provider's name, or ``None`` for one
+    which nothing here looks inside, and its provider's name, or ``None`` for one
     that carries its settings and answers no value (CON-4)."""
 
     prefix: str
@@ -64,9 +62,20 @@ def _form(text: str) -> str:
 
 class Connections:
     """The server's connections, by prefix (CON-2): ``env://`` and ``file://`` from the
-    start, then each one the server registers. Injectable, and ``mcp.connections``."""
+    start, then each one the server registers. Injectable."""
 
-    def __init__(self, resolver: Resolver, container: Container) -> None:
+    def __init__(
+        self,
+        resolver: Resolver,
+        container: Container,
+        *,
+        name: str = "kubed-core",
+        adder: str = "add_connection",
+    ) -> None:
+        """``name`` and ``adder`` are what messages call the owner of these connections
+        and its way to add one."""
+        self._name = name
+        self._adder = adder
         self._resolver = resolver
         self._container = container
         self._by_form: dict[str, Connection] = {
@@ -104,7 +113,7 @@ class Connections:
         if self._fixed:
             raise RuntimeError(
                 "connections are fixed once the server has started: call "
-                "mcp.add_connection before run()"
+                f"{self._adder} before run()"
             )
         shown = _userinfo_masked(prefix)
         form = _form(prefix)
@@ -116,7 +125,7 @@ class Connections:
             raise ValueError(f"{shown}: a connection's prefix ends in /")
         if form.startswith(PREFIXES):
             raise ValueError(
-                f"{shown}: env:// and file:// are kubed-mcp's own connections"
+                f"{shown}: env:// and file:// are {self._name}'s own connections"
             )
         other = self._by_form.get(form)
         if other is not None:
