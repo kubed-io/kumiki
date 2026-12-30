@@ -3,12 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import base64
-import http.client
-import http.server
 import importlib
 import inspect
-import io
 import json
 import logging
 import logging.handlers
@@ -16,14 +12,9 @@ import os
 import queue
 import re
 import socket
-import ssl
 import subprocess
 import sys
-import threading
-import time
 import types
-import urllib.error
-import urllib.request
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -32,8 +23,15 @@ import pytest
 from fastmcp import Client, FastMCP
 from gateway_server import KIT_TREE, over_http
 from plugin_server import write
-from pydantic import BaseModel, ValidationError
 from skill_server import BOTH, request
+from telemetry_fixtures import (
+    ADDRESS,
+    EVENTS,
+    _added,
+    _raise_secret,
+    assert_safe,
+    gc_monitors,
+)
 
 import kubed.mcp
 import kubed.telemetry.signals.signals
@@ -41,82 +39,11 @@ from kubed.mcp import Component, Inject, QuickMCP, TelemetrySettings, config
 from kubed.mcp._builtins import _TelemetryComponent
 from kubed.mcp.app import _with_teardown
 from kubed.mcp.container import Container
-from kubed.telemetry.otel.otel import _TraceText
-from kubed.telemetry.signals.signals import _kind, _Probe, _start_signals
 
-ADDRESS = "http://pyroscope.example.com:4040"
+pytestmark = pytest.mark.usefixtures("otel_reset", "no_stray_initialize")
 CHILD = Path(__file__).with_name("otel_child.py")
-EVENTS: list[str | tuple[str, str]] = []
 # Every provider initialize() sets, as _Otel's owned names them.
 EVERY_KIND = frozenset({"tracer", "meter", "logger"})
-
-
-def _reset_otel() -> None:
-    if (otel := sys.modules.get("kubed.telemetry.otel.otel")) is not None:
-        otel._stopped = False
-
-
-@pytest.fixture(autouse=True)
-def _clean(monkeypatch) -> Iterator[None]:
-    EVENTS.clear()
-    monkeypatch.setattr(kubed.telemetry.signals.signals, "_running", None)
-    for name in [n for n in os.environ if n.startswith("OTEL_")]:
-        monkeypatch.delenv(name)
-    for name in ("POD_NAMESPACE", "POD_NAME", "SERVICE_REPOSITORY", "SERVICE_GIT_REF"):
-        monkeypatch.delenv(name, raising=False)
-    # _set_defaults writes os.environ directly, so the whole of it is put back.
-    environ = dict(os.environ)
-    # A start whose stop the test never runs leaves its trace-text factory set.
-    factory = logging.getLogRecordFactory()
-    _reset_otel()
-    yield
-    _reset_otel()
-    logging.setLogRecordFactory(factory)
-    for name in [n for n in os.environ if n not in environ]:
-        del os.environ[name]
-    for name, value in environ.items():
-        if os.environ.get(name) != value:
-            os.environ[name] = value
-
-
-@pytest.fixture(autouse=True)
-def _no_stray_initialize(request, monkeypatch) -> Iterator[None]:
-    """Fail a test that ran the real initialize() in-process without saying so.
-
-    Inside ``start`` a failed initialize() is caught and logged, so the test would pass.
-    """
-    if request.node.get_closest_marker("real_initialize"):
-        yield
-        return
-    try:
-        otel = importlib.import_module("kubed.telemetry.otel.otel")
-    except ImportError:
-        yield
-        return
-    calls: list[dict] = []
-    monkeypatch.setattr(otel, "initialize", lambda **kwargs: calls.append(kwargs))
-    yield
-    if calls:
-        pytest.fail(f"initialize() ran in-process, unmarked: {calls}")
-
-
-@pytest.fixture
-def pyroscope(monkeypatch) -> list[dict]:
-    """A fake pyroscope module; the fixture is the list of configure() calls."""
-    calls: list[dict] = []
-    module = types.ModuleType("pyroscope")
-
-    def configure(**kwargs) -> None:
-        calls.append(kwargs)
-        EVENTS.append("profiles started")
-
-    def shutdown() -> None:
-        EVENTS.append("profiles stopped")
-
-    module.configure = configure
-    module.shutdown = shutdown
-    monkeypatch.setitem(sys.modules, "pyroscope", module)
-    return calls
 
 
 class Monitor:
@@ -138,15 +65,6 @@ def served(name: str, telemetry: object, **options) -> QuickMCP:
         return "pong"
 
     return mcp
-
-
-def assert_safe(records: list[logging.LogRecord], secret: str) -> None:
-    """No record carries a traceback, and none shows ``secret``."""
-    formatter = logging.Formatter("%(message)s")
-    for record in records:
-        assert record.exc_info is None
-        assert record.exc_text is None
-        assert secret not in formatter.format(record)
 
 
 def _json_objects(text: str) -> list[dict]:
@@ -190,35 +108,6 @@ def _child(mode: str, **env: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_settings_default_to_every_signal_off() -> None:
-    settings = TelemetrySettings()
-    assert settings.profiles is None
-    assert settings.profile_cpu is True
-    assert settings.profile_memory is True
-    assert settings.otel is False
-    assert settings.tags == {}
-
-
-def test_settings_embed_as_a_configs_telemetry_section() -> None:
-    class Section(BaseModel):
-        telemetry: TelemetrySettings = TelemetrySettings()
-
-    config = Section.model_validate(
-        {
-            "telemetry": {
-                "profiles": "http://pyroscope.example.com:4040",
-                "tags": {"team": "a"},
-            }
-        }
-    )
-    assert (
-        config.telemetry.profiles.get_secret_value()
-        == "http://pyroscope.example.com:4040"
-    )
-    assert config.telemetry.tags == {"team": "a"}
-    assert Section().telemetry.tags is not Section().telemetry.tags
-
-
 def test_profiles_is_kept_as_written() -> None:  # TEL-2: its value is itself a URL
     from kubed.mcp import load_config
 
@@ -226,27 +115,6 @@ def test_profiles_is_kept_as_written() -> None:  # TEL-2: its value is itself a 
     assert (
         loaded.config.telemetry.profiles.get_secret_value() == "file://pyroscope:4040"
     )
-
-
-def test_every_setting_is_described_in_one_short_sentence() -> None:
-    for name, field in TelemetrySettings.model_fields.items():
-        assert field.description, name
-        assert len(field.description) <= 100, name
-        assert field.description.endswith("."), name
-
-
-def test_a_typo_in_the_section_stops_the_boot() -> None:
-    with pytest.raises(ValidationError, match="profile_cpus"):
-        TelemetrySettings.model_validate({"profile_cpus": False})
-
-
-def test_a_server_can_subclass_the_section() -> None:
-    class Section(TelemetrySettings):
-        exporter_port: int = 9464
-
-    assert Section(exporter_port=1).exporter_port == 1
-    with pytest.raises(ValidationError):
-        Section.model_validate({"tag": {}})
 
 
 async def test_profiles_start_before_the_lifespan_and_stop_before_the_container(
@@ -592,14 +460,6 @@ async def test_no_build_variables_add_no_labels(pyroscope) -> None:
     assert pyroscope[0]["tags"] == {}
 
 
-def test_the_build_is_not_on_traces(monkeypatch) -> None:
-    from kubed.telemetry.otel.otel import _resource_attributes
-
-    monkeypatch.setenv("SERVICE_REPOSITORY", REPOSITORY)
-    monkeypatch.setenv("SERVICE_GIT_REF", COMMIT)
-    assert _resource_attributes("", {}) == ""
-
-
 @pytest.mark.parametrize(("cpu", "memory"), [(True, False), (False, True)])
 async def test_cpu_and_memory_switch_independently(pyroscope, cpu, memory) -> None:
     settings = TelemetrySettings(
@@ -633,91 +493,6 @@ async def test_every_keyword_passed_is_one_configure_takes(request) -> None:
         "tags",
         "upload_interval",
     }
-
-
-# OpenTelemetry. The real configuration runs in tests/otel_child.py: its providers are
-# set once per process, and pytest's must stay unconfigured for the tests after it.
-
-
-def test_resource_attributes_merge_and_encode(monkeypatch) -> None:
-    from kubed.telemetry.otel.otel import _resource_attributes
-
-    monkeypatch.setenv("POD_NAMESPACE", "tools")
-    monkeypatch.setenv("POD_NAME", "sf-0")
-    merged = _resource_attributes(
-        "team=preset", {"team": "a", "tier": "x y,z", "k8s.pod.name": "pinned"}
-    )
-    pairs = dict(p.split("=", 1) for p in merged.split(","))
-    assert pairs == {
-        "team": "preset",
-        "k8s.namespace.name": "tools",
-        "k8s.pod.name": "pinned",
-        "tier": "x%20y%2Cz",
-    }
-
-
-def test_a_tag_key_the_sdk_would_split_is_left_off(monkeypatch, caplog) -> None:
-    from kubed.telemetry.otel.otel import _resource_attributes
-
-    tags = {
-        "a,team=x": "1",
-        "b=c": "2",
-        " team ": "3",
-        " tier ": "4",
-        "": "5",
-        "  ": "6",
-    }
-    merged = _resource_attributes("team=preset", tags)
-    # A key with spaces is the stripped key: it loses to one already there.
-    assert merged == "team=preset,tier=4"
-    records = [r for r in caplog.records if r.name.startswith("kubed.mcp")]
-    assert [(r.levelno, r.getMessage()) for r in records] == [
-        (
-            logging.WARNING,
-            "Tag left off traces: a resource attribute key can't hold ',' or '=': "
-            + repr(key),
-        )
-        for key in ("a,team=x", "b=c", "", "  ")
-    ]
-
-
-def test_resource_attributes_add_nothing_when_there_is_nothing(monkeypatch) -> None:
-    from kubed.telemetry.otel.otel import _resource_attributes, _set_defaults
-
-    monkeypatch.setenv("POD_NAMESPACE", "")
-    assert _resource_attributes("", {}) == ""
-    _set_defaults("named", {})
-    assert "OTEL_RESOURCE_ATTRIBUTES" not in os.environ
-
-
-def test_defaults_fill_only_what_is_unset(monkeypatch) -> None:
-    from kubed.telemetry.otel.otel import _set_defaults
-
-    defaults = {
-        "OTEL_SERVICE_NAME": "named",
-        "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
-        "OTEL_LOGS_EXPORTER": "none",
-        "OTEL_PYTHON_LOG_CORRELATION": "true",
-    }
-    for variable in defaults:
-        monkeypatch.delenv(variable, raising=False)
-    _set_defaults("named", {})
-    assert {v: os.environ[v] for v in defaults} == defaults
-    preset = {
-        "OTEL_SERVICE_NAME": "mine",
-        "OTEL_EXPORTER_OTLP_PROTOCOL": "grpc",
-        "OTEL_LOGS_EXPORTER": "otlp",
-        "OTEL_PYTHON_LOG_CORRELATION": "false",
-    }
-    for variable, value in preset.items():
-        monkeypatch.setenv(variable, value)
-    _set_defaults("named", {})
-    assert {v: os.environ[v] for v in defaults} == preset
-    # Set but empty counts as unset, as _service_name reads it for profiles.
-    for variable in defaults:
-        monkeypatch.setenv(variable, "")
-    _set_defaults("named", {})
-    assert {v: os.environ[v] for v in defaults} == defaults
 
 
 def test_the_real_configuration_exports_a_named_tagged_span() -> None:
@@ -784,10 +559,6 @@ def test_otel_leaves_a_bare_root_logger_bare(mode) -> None:
 def test_otel_off_imports_no_sdk() -> None:
     out = _child("off")
     assert json.loads(out.stdout.strip().splitlines()[-1]) == []
-
-
-def _raise_secret(*args, **kwargs) -> None:
-    raise RuntimeError("https://user:s3cret@otlp.example.com")
 
 
 @pytest.mark.real_initialize
@@ -872,40 +643,6 @@ async def test_distro_missing_is_one_warning_and_the_server_serves(
     assert calls == []
 
 
-def test_the_handler_that_sends_records_is_the_instrumentors() -> None:
-    from opentelemetry.instrumentation.logging.handler import LoggingHandler
-
-    assert (LoggingHandler,) == kubed.telemetry.otel.otel._OTEL_HANDLERS
-
-
-def test_importing_otel_raises_none_of_our_own_deprecation_warnings(
-    monkeypatch,
-) -> None:
-    import warnings
-
-    import opentelemetry
-    import opentelemetry.sdk
-
-    # The aliases warn once, on first import: forget them so a re-import warns again.
-    monkeypatch.delitem(sys.modules, "opentelemetry._logs", raising=False)
-    monkeypatch.delitem(sys.modules, "opentelemetry.sdk._logs", raising=False)
-    # A from-import takes the parent's attribute first, without importing.
-    monkeypatch.delattr(opentelemetry, "_logs", raising=False)
-    monkeypatch.delattr(opentelemetry.sdk, "_logs", raising=False)
-    monkeypatch.delitem(sys.modules, "kubed.telemetry.otel.otel", raising=False)
-    monkeypatch.delattr(kubed.telemetry.otel, "otel", raising=False)
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        importlib.import_module("kubed.telemetry.otel.otel")
-    ours = [
-        w
-        for w in caught
-        if issubclass(w.category, DeprecationWarning)
-        and w.filename == sys.modules["kubed.telemetry.otel.otel"].__file__
-    ]
-    assert ours == []
-
-
 def test_otel_on_starts_opentelemetry_and_the_server_serves() -> None:
     # A process of its own: initialize() sets the providers once, for good.
     out = _child("started", OTEL_TRACES_EXPORTER="none", OTEL_METRICS_EXPORTER="none")
@@ -926,25 +663,6 @@ async def test_a_broken_opentelemetry_install_is_one_error_not_a_missing_extra(
     assert "kubed-mcp[telemetry]" not in records[0].getMessage()
 
 
-@pytest.mark.parametrize(
-    ("missing", "not_installed"),
-    [
-        ("opentelemetry", True),
-        ("opentelemetry.sdk", True),
-        ("opentelemetry.distro", True),
-        ("opentelemetry.instrumentation", True),
-        ("opentelemetry.exporter.otlp.proto.http", True),
-        ("opentelemetry.logs._internal", False),
-        ("opentelemetry._logs._internal", False),
-        ("opentelemetry.sdk._logs", False),
-        ("opentelemetry.sdk.trace", False),
-        ("pyroscope", False),
-    ],
-)
-def test_only_a_missing_extra_package_is_not_installed(missing, not_installed) -> None:
-    assert kubed.telemetry.signals.signals._is_extra_missing(missing) is not_installed
-
-
 async def test_otel_after_the_owner_stopped_is_one_warning(monkeypatch, caplog) -> None:
     import kubed.telemetry.otel.otel
 
@@ -954,93 +672,6 @@ async def test_otel_after_the_owner_stopped_is_one_warning(monkeypatch, caplog) 
     records = [r for r in caplog.records if r.name.startswith("kubed.mcp")]
     assert [r.levelno for r in records] == [logging.WARNING]
     assert "once per process" in records[0].getMessage()
-
-
-def test_a_provider_that_hangs_on_shutdown_is_left_behind(monkeypatch, caplog) -> None:
-    from opentelemetry import logs, metrics, trace
-
-    import kubed.telemetry.otel.otel
-    from kubed.telemetry.otel.otel import _Otel
-
-    release = threading.Event()
-    stopped: list[object] = []
-
-    class Hanging:
-        def shutdown(self) -> None:
-            release.wait(10)
-
-    class Meter:
-        def shutdown(self, timeout_millis: float = 30_000) -> None:
-            stopped.append(timeout_millis)
-
-    class Logger:
-        def shutdown(self) -> None:
-            stopped.append("logger")
-
-    monkeypatch.setattr(kubed.telemetry.otel.otel, "_SHUTDOWN_SECONDS", 0.1)
-    monkeypatch.setattr(trace, "get_tracer_provider", Hanging)
-    monkeypatch.setattr(metrics, "get_meter_provider", Meter)
-    monkeypatch.setattr(logs, "get_logger_provider", Logger)
-    began = time.monotonic()
-    try:
-        _Otel(owned=EVERY_KIND, logging_instrumented=False).stop()
-        assert time.monotonic() - began < 2
-    finally:
-        release.set()
-    records = [r for r in caplog.records if r.name.startswith("kubed.mcp")]
-    assert [(r.levelno, r.getMessage()) for r in records] == [
-        (logging.WARNING, "OpenTelemetry did not stop in time: tracer")
-    ]
-    assert stopped == [100, "logger"]
-    assert kubed.telemetry.otel.otel._stopped is True
-
-
-def test_a_provider_that_fails_to_stop_is_logged_by_type(monkeypatch, caplog) -> None:
-    from opentelemetry import logs, metrics, trace
-
-    import kubed.telemetry.otel.otel
-    from kubed.telemetry.otel.otel import _Otel
-
-    class Failing:
-        def shutdown(self, **kwargs) -> None:
-            raise RuntimeError("https://user:s3cret@otlp.example.com")
-
-    for module, getter in (
-        (trace, "get_tracer_provider"),
-        (metrics, "get_meter_provider"),
-        (logs, "get_logger_provider"),
-    ):
-        monkeypatch.setattr(module, getter, Failing)
-    _Otel(owned=EVERY_KIND, logging_instrumented=False).stop()
-    records = [r for r in caplog.records if r.name.startswith("kubed.mcp")]
-    assert [r.getMessage() for r in records] == [
-        "OpenTelemetry did not stop cleanly: RuntimeError"
-    ] * 3
-    assert_safe(caplog.records, "s3cret")
-    assert kubed.telemetry.otel.otel._stopped is True
-
-
-def test_every_package_the_extra_names_is_installed() -> None:
-    # A real import: CI installs the extra, so there it must not skip.
-    def real(name: str) -> types.ModuleType:
-        if os.environ.get("CI"):
-            return importlib.import_module(name)
-        return pytest.importorskip(name)
-
-    auto = real("opentelemetry.instrumentation.auto_instrumentation")
-    assert "swallow_exceptions" in inspect.signature(auto.initialize).parameters
-    real("opentelemetry.distro")
-    real("opentelemetry.exporter.otlp.proto.http.trace_exporter")
-    real("opentelemetry.instrumentation.logging")
-    sdk_trace = real("opentelemetry.sdk.trace")
-    pyroscope_otel = real("pyroscope.otel")
-    assert issubclass(pyroscope_otel.PyroscopeSpanProcessor, sdk_trace.SpanProcessor)
-    pyroscope = real("pyroscope")
-    for tag in (pyroscope.add_thread_tag, pyroscope.remove_thread_tag):
-        assert list(inspect.signature(tag).parameters) == ["key", "value"]
-    prometheus = real("opentelemetry.exporter.prometheus")
-    assert hasattr(prometheus, "PrometheusMetricReader")
-    real("prometheus_client")
 
 
 def test_prometheus_serves_the_call_metrics_on_a_port_of_its_own() -> None:
@@ -1066,184 +697,10 @@ def test_prometheus_serves_the_call_metrics_on_a_port_of_its_own() -> None:
     )
 
 
-def _fake_providers(monkeypatch) -> list[str]:
-    """Fake global tracer, meter and logger providers; the list of those shut down."""
-    from opentelemetry import logs, metrics, trace
-
-    stopped: list[str] = []
-
-    def provider(kind: str) -> object:
-        def shutdown(**kwargs) -> None:
-            stopped.append(kind)
-
-        return types.SimpleNamespace(shutdown=shutdown)
-
-    for module, getter, kind in (
-        (trace, "get_tracer_provider", "tracer"),
-        (metrics, "get_meter_provider", "meter"),
-        (logs, "get_logger_provider", "logger"),
-    ):
-        monkeypatch.setattr(module, getter, lambda kind=kind: provider(kind))
-    return stopped
-
-
-def _stand_in_providers(
-    monkeypatch, kept: frozenset[str] = frozenset()
-) -> tuple[list[str], types.FunctionType]:
-    """Global providers that count their shutdowns, and what sets them.
-
-    The kinds in ``kept`` are set from the start. The rest are OpenTelemetry's proxies
-    until the function returned is called, as initialize() sets them. The list is the
-    kinds shut down, in order.
-    """
-    from opentelemetry import logs, metrics, trace
-    from opentelemetry.logs._internal import ProxyLoggerProvider
-    from opentelemetry.metrics._internal import _ProxyMeterProvider
-
-    stopped: list[str] = []
-
-    class Provider:
-        def __init__(self, kind: str) -> None:
-            self.kind = kind
-
-        def shutdown(self, **kwargs) -> None:
-            stopped.append(self.kind)
-
-    proxies = {
-        "tracer": trace.ProxyTracerProvider(),
-        "meter": _ProxyMeterProvider(),
-        "logger": ProxyLoggerProvider(),
-    }
-    current = {
-        kind: Provider(kind) if kind in kept else proxy
-        for kind, proxy in proxies.items()
-    }
-
-    def install() -> None:
-        for kind in EVERY_KIND - kept:
-            current[kind] = Provider(kind)
-
-    for module, getter, kind in (
-        (trace, "get_tracer_provider", "tracer"),
-        (metrics, "get_meter_provider", "meter"),
-        (logs, "get_logger_provider", "logger"),
-    ):
-        monkeypatch.setattr(module, getter, lambda kind=kind: current[kind])
-    return stopped, install
-
-
-def test_a_configure_that_fails_halfway_shuts_its_providers_down(
-    monkeypatch, caplog
-) -> None:
-    import kubed.telemetry.otel.otel
-
-    # Unset before initialize(), set by it before it raised.
-    stopped, install = _stand_in_providers(monkeypatch)
-
-    def initialize(**kwargs) -> None:
-        install()
-        _raise_secret()
-
-    # Replaces the guard's recorder: this test means initialize() to run, and raise.
-    monkeypatch.setattr(kubed.telemetry.otel.otel, "initialize", initialize)
-    otel = kubed.telemetry.otel.otel.start("half", TelemetrySettings(otel=True), None)
-    assert otel is None
-    assert stopped == ["tracer", "meter", "logger"]
-    assert kubed.telemetry.otel.otel._stopped is True
-    records = [r for r in caplog.records if r.name.startswith("kubed.mcp")]
-    assert [(r.levelno, r.getMessage()) for r in records] == [
-        (logging.ERROR, "OpenTelemetry did not start; serving without it: RuntimeError")
-    ]
-    assert_safe(caplog.records, "s3cret")
-
-
-def test_a_meter_provider_already_set_is_kept_and_never_owned(monkeypatch) -> None:
-    import kubed.telemetry.otel.otel
-
-    stopped, install = _stand_in_providers(monkeypatch, kept=frozenset({"meter"}))
-    initialized: list[dict] = []
-
-    def initialize(**kwargs) -> None:
-        initialized.append(kwargs)
-        install()
-
-    monkeypatch.setattr(kubed.telemetry.otel.otel, "initialize", initialize)
-    otel = kubed.telemetry.otel.otel.start("kept", TelemetrySettings(otel=True), None)
-    # No tracer provider was set, so initialize() ran: it set the tracer and the logger.
-    assert initialized == [{"swallow_exceptions": False}]
-    assert otel._owned == frozenset({"tracer", "logger"})
-    otel.stop()
-    assert stopped == ["tracer", "logger"]
-    assert kubed.telemetry.otel.otel._stopped is True
-
-
-def test_a_configure_that_fails_halfway_keeps_a_provider_already_set(
-    monkeypatch,
-) -> None:
-    import kubed.telemetry.otel.otel
-
-    stopped, install = _stand_in_providers(monkeypatch, kept=frozenset({"meter"}))
-
-    def initialize(**kwargs) -> None:
-        install()
-        _raise_secret()
-
-    monkeypatch.setattr(kubed.telemetry.otel.otel, "initialize", initialize)
-    assert (
-        kubed.telemetry.otel.otel.start("half", TelemetrySettings(otel=True), None)
-        is None
-    )
-    assert stopped == ["tracer", "logger"]
-
-
-@pytest.mark.parametrize("exporter", [None, "prometheus"])
-def test_a_kept_providers_exporter_is_off_for_initialize_and_put_back(
-    monkeypatch, exporter
-) -> None:
-    import kubed.telemetry.otel.otel
-
-    if exporter is not None:
-        monkeypatch.setenv("OTEL_METRICS_EXPORTER", exporter)
-    monkeypatch.setenv("OTEL_TRACES_EXPORTER", "console")
-    _, install = _stand_in_providers(monkeypatch, kept=frozenset({"meter"}))
-    seen: list[tuple[str | None, str | None]] = []
-
-    def initialize(**kwargs) -> None:
-        seen.append(
-            (
-                os.environ.get("OTEL_METRICS_EXPORTER"),
-                os.environ.get("OTEL_TRACES_EXPORTER"),
-            )
-        )
-        install()
-
-    monkeypatch.setattr(kubed.telemetry.otel.otel, "initialize", initialize)
-    otel = kubed.telemetry.otel.otel.start("kept", TelemetrySettings(otel=True), None)
-    assert otel is not None
-    # The kept meter's exporter is off; the tracer, which initialize() sets, keeps its own.
-    assert seen == [("none", "console")]
-    assert os.environ.get("OTEL_METRICS_EXPORTER") == exporter
-    assert os.environ["OTEL_TRACES_EXPORTER"] == "console"
-
-
 def test_a_meter_provider_the_process_set_is_kept_and_records_the_calls() -> None:
     out = _child("own_meter")
     result = json.loads(out.stdout.splitlines()[-1])
     assert result == {"kept": True, "points": 1, "tracer_is_sdk": True}
-
-
-def test_an_initialize_that_sets_no_provider_owns_nothing(monkeypatch) -> None:
-    import kubed.telemetry.otel.otel
-
-    monkeypatch.setattr(kubed.telemetry.otel.otel, "_sdk_configured", lambda: False)
-    monkeypatch.setattr(kubed.telemetry.otel.otel, "initialize", lambda **kwargs: None)
-    otel = kubed.telemetry.otel.otel.start("empty", TelemetrySettings(otel=True), None)
-    assert otel is not None
-    stopped = _fake_providers(monkeypatch)
-    otel.stop()
-    # Nothing of ours to shut down, so a later server may still configure it.
-    assert stopped == []
-    assert kubed.telemetry.otel.otel._stopped is False
 
 
 @pytest.fixture
@@ -1517,59 +974,6 @@ async def test_a_queue_handler_shows_the_ids_once(traced, spans) -> None:
     assert "ValueError" in text
 
 
-def test_remove_puts_the_previous_factory_back(traced) -> None:
-    before = logging.getLogRecordFactory()
-    text = _TraceText()
-    text.install()
-    try:
-        assert logging.getLogRecordFactory() is not before
-    finally:
-        text.remove()
-    assert logging.getLogRecordFactory() is before
-
-
-def test_remove_after_another_factory_leaves_it_and_goes_quiet(traced) -> None:
-    provider, _ = traced
-    before = logging.getLogRecordFactory()
-    text = _TraceText()
-    text.install()
-    ours = logging.getLogRecordFactory()
-    other = lambda *a, **kw: ours(*a, **kw)  # noqa: E731
-    logging.setLogRecordFactory(other)
-    try:
-        text.remove()
-        assert logging.getLogRecordFactory() is other
-        with provider.get_tracer("t").start_as_current_span("quiet"):
-            record = logging.getLogger("tests").makeRecord(
-                "tests", logging.INFO, "f", 1, "m", (), None
-            )
-        assert record.getMessage() == "m"
-    finally:
-        logging.setLogRecordFactory(before)
-
-
-class Special(logging.LogRecord):
-    """A record class some other library makes."""
-
-
-def test_a_record_of_another_class_is_left_alone(traced) -> None:
-    provider, _ = traced
-    before = logging.getLogRecordFactory()
-    logging.setLogRecordFactory(Special)
-    text = _TraceText()
-    text.install()
-    try:
-        with provider.get_tracer("t").start_as_current_span("special"):
-            record = logging.getLogger("tests").makeRecord(
-                "tests", logging.INFO, "f", 1, "m", (), None
-            )
-        assert type(record) is Special
-        assert record.getMessage() == "m"
-    finally:
-        text.remove()
-        logging.setLogRecordFactory(before)
-
-
 async def test_otel_off_installs_no_factory(traced) -> None:
     provider, _ = traced
     before = logging.getLogRecordFactory()
@@ -1589,52 +993,6 @@ async def test_otel_off_installs_no_factory(traced) -> None:
     async with Client(mcp.server) as client:
         await client.call_tool("look", {})
     assert seen == [before, "m"]
-
-
-# Span profiles (TEL-14): with both signals on, each root span tags the profile samples
-# taken while it runs. The SDK can't remove a processor, so every link a test adds stays
-# on the session's provider, closed: none of these tests may see one an earlier test left.
-
-
-@pytest.fixture
-def span_profiles(pyroscope, monkeypatch) -> types.ModuleType:
-    """A fake pyroscope.otel, whose processor records each root span's start and end."""
-    from opentelemetry.sdk.trace import SpanProcessor
-
-    module = types.ModuleType("pyroscope.otel")
-
-    class PyroscopeSpanProcessor(SpanProcessor):
-        # The real one's test: only a root span tags the thread. Recording every span
-        # would hide which spans are roots: in-process both the client's span and the
-        # server's are, the server's by its remote parent from the request's _meta.
-        @staticmethod
-        def _root(span) -> bool:
-            return span.parent is None or span.parent.is_remote
-
-        def on_start(self, span, parent_context=None) -> None:
-            if self._root(span):
-                EVENTS.append(("start", span.name))
-
-        def on_end(self, span) -> None:
-            if self._root(span):
-                EVENTS.append(("end", span.name))
-
-    module.PyroscopeSpanProcessor = PyroscopeSpanProcessor
-    monkeypatch.setitem(sys.modules, "pyroscope.otel", module)
-    return module
-
-
-def _added(monkeypatch, provider) -> list[object]:
-    """Each span processor added to ``provider`` from now on, then added as asked."""
-    added: list[object] = []
-    add = provider.add_span_processor
-
-    def record(processor) -> None:
-        added.append(processor)
-        add(processor)
-
-    monkeypatch.setattr(provider, "add_span_processor", record)
-    return added
 
 
 async def test_profiles_and_otel_link_each_root_span(
@@ -1766,93 +1124,6 @@ async def test_pyroscope_otel_missing_is_one_warning(
     ]
     assert server_spans(spans) == ["tools/call ping"]
     assert added == []
-
-
-def test_the_initialize_path_links_the_provider_it_set(
-    pyroscope, span_profiles, monkeypatch
-) -> None:
-    from opentelemetry import trace
-    from opentelemetry.sdk.trace import TracerProvider
-
-    import kubed.telemetry.otel.otel
-    from kubed.telemetry.otel.otel import _ProfileLink
-
-    configured = TracerProvider()
-    added = _added(monkeypatch, configured)
-    initialized: list[dict] = []
-    unset = trace.ProxyTracerProvider()
-    # Unconfigured until initialize() runs, which sets this provider: a link added any
-    # earlier would find no SDK provider to add to.
-    monkeypatch.setattr(
-        kubed.telemetry.otel.otel,
-        "initialize",
-        lambda **kwargs: initialized.append(kwargs),
-    )
-    monkeypatch.setattr(
-        trace, "get_tracer_provider", lambda: configured if initialized else unset
-    )
-    settings = TelemetrySettings(profiles=ADDRESS, otel=True)
-    otel = kubed.telemetry.otel.otel.start(
-        "initialized", settings, sys.modules["pyroscope"]
-    )
-    assert otel is not None
-    assert initialized == [{"swallow_exceptions": False}]
-    assert [type(p) for p in added] == [_ProfileLink]
-    with configured.get_tracer("t").start_as_current_span("during"):
-        pass
-    assert EVENTS == [("start", "during"), ("end", "during")]
-    _fake_providers(monkeypatch)
-    otel.stop()
-    EVENTS.clear()
-    with configured.get_tracer("t").start_as_current_span("after"):
-        pass
-    assert EVENTS == []
-
-
-@pytest.fixture
-def pyroscope_tags(monkeypatch) -> dict[str, str]:
-    """The thread's tags, live, as the real pyroscope.otel adds and removes them."""
-    pyroscope_otel = importlib.import_module("pyroscope.otel")
-    tags: dict[str, str] = {}
-
-    def add(key: str, value: str) -> None:
-        tags[key] = value
-
-    def remove(key: str, value: str) -> None:
-        # As pyroscope does: only the pair that was added goes.
-        if tags.get(key) == value:
-            del tags[key]
-
-    # The module object the real processor calls, bound when pyroscope.otel was imported.
-    monkeypatch.setattr(pyroscope_otel.pyroscope, "add_thread_tag", add)
-    monkeypatch.setattr(pyroscope_otel.pyroscope, "remove_thread_tag", remove)
-    return tags
-
-
-def test_a_renamed_span_leaves_no_tag_behind(pyroscope_tags) -> None:
-    from opentelemetry.context import Context
-    from opentelemetry.sdk.trace import TracerProvider
-    from pyroscope import otel as pyroscope_otel
-
-    from kubed.telemetry.otel.otel import _ProfileLink
-
-    provider = TracerProvider()
-    link = _ProfileLink(
-        pyroscope_otel.PyroscopeSpanProcessor(), pyroscope_otel.pyroscope
-    )
-    provider.add_span_processor(link)
-    # As FastMCP's server span: started as tools/call, renamed once the tool is known.
-    span = provider.get_tracer("t").start_span("tools/call", context=Context())
-    assert pyroscope_tags["span_name"] == "tools/call"
-    span.update_name("tools/call ping")
-    span.end()
-    assert pyroscope_tags == {}
-    # An unrenamed span is the inner processor's alone to untag.
-    span = provider.get_tracer("t").start_span("tools/list", context=Context())
-    assert set(pyroscope_tags) == {"span_id", "span_name", "trace_id"}
-    span.end()
-    assert pyroscope_tags == {}
-    link.close()
 
 
 # -- call metrics -------------------------------------------------------------
@@ -3124,116 +2395,6 @@ async def test_the_start_line_names_otels_exporters(
     ]
 
 
-def otel_line() -> str:
-    signals = kubed.telemetry.signals.signals._Signals(None, otel=object())
-    return kubed.telemetry.signals.signals._start_line(signals, None)
-
-
-def test_the_start_line_shows_default_with_no_endpoint() -> None:
-    assert (
-        otel_line()
-        == "telemetry: otel → traces otlp (default), metrics otlp (default), logs none"
-    )
-
-
-def test_the_start_line_names_the_shared_endpoint(monkeypatch) -> None:
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.example:4318")
-    assert otel_line() == (
-        "telemetry: otel → traces otlp (collector.example:4318), "
-        "metrics otlp (collector.example:4318), logs none"
-    )
-
-
-def test_a_per_signal_endpoint_beats_the_shared_one(monkeypatch) -> None:
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://shared.example:4318")
-    monkeypatch.setenv(
-        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "https://traces.example:443/v1/traces"
-    )
-    monkeypatch.setenv(
-        "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", ""
-    )  # empty counts as unset
-    assert otel_line() == (
-        "telemetry: otel → traces otlp (traces.example:443), "
-        "metrics otlp (shared.example:4318), logs none"
-    )
-
-
-def test_an_endpoint_never_shows_its_credentials(monkeypatch) -> None:
-    monkeypatch.setenv(
-        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-        "https://user:s3cret@collector.example:4318/v1/traces?x=s3cret",
-    )
-    line = otel_line()
-    assert line.startswith(
-        "telemetry: otel → traces otlp (collector.example:4318), metrics otlp (default)"
-    )
-    assert "s3cret" not in line and "user" not in line and "/v1" not in line
-
-
-def test_logs_over_otlp_show_their_endpoint(monkeypatch) -> None:
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "http://logs.example:4318")
-    assert otel_line().endswith(", logs none")
-    monkeypatch.setenv("OTEL_LOGS_EXPORTER", "otlp")
-    assert otel_line().endswith(", logs otlp (logs.example:4318)")
-
-
-def test_only_the_otlp_entries_of_a_list_show_an_endpoint(monkeypatch) -> None:
-    monkeypatch.setenv("OTEL_TRACES_EXPORTER", " otlp_proto_grpc , console ")
-    monkeypatch.setenv("OTEL_METRICS_EXPORTER", "prometheus")
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "collector:4317")
-    assert otel_line() == (
-        "telemetry: otel → traces otlp_proto_grpc (collector:4317),console, "
-        "metrics prometheus, logs none"
-    )
-
-
-@pytest.mark.parametrize("endpoint", ["s3cret", "   ", "http://"])
-def test_an_endpoint_with_no_host_says_so(monkeypatch, endpoint) -> None:
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint)
-    assert otel_line() == (
-        "telemetry: otel → traces otlp (an address with no host), "
-        "metrics otlp (an address with no host), logs none"
-    )
-
-
-@pytest.mark.parametrize(
-    "address, shown",
-    [
-        (
-            "https://user:s3cret@pyroscope.example:4040/push?token=s3cret",
-            "pyroscope.example:4040",
-        ),
-        ("user:s3cret@pyroscope:4040", "pyroscope:4040"),
-        ("http://[::1]:4040", "[::1]:4040"),
-        ("http://host:notaport", "host"),
-        ("http://", "an address with no host"),
-        ("s3cret", "an address with no host"),
-        ("user:s3cret", "an address with no host"),
-        ("a b c:1", "an address with no host"),
-        # A password with an unencoded "/": the host is what follows the last "@".
-        ("http://admin:4321/x@host:4040", "host:4040"),
-        ("admin:4321/x@pyroscope.example", "pyroscope.example"),
-        ("http://u:a@b@host:4040/push", "host:4040"),
-        # An "@" in the query: the text before it may be a password holding an
-        # unencoded "?", and the text after it is the query's.
-        ("http://host:4040/x?u=a@b", "an address with no host"),
-        ("http://u:s3cret?x@host:4040", "an address with no host"),
-        ("http://host:4040/x#u=s3cret@b", "an address with no host"),
-        # A Docker Compose service name.
-        ("pyro_scope:4040", "pyro_scope:4040"),
-        ("http://user:s3cret@pyro_scope:4040", "pyro_scope:4040"),
-        # An "@" spelt "%40" ends userinfo too, and is as ambiguous after a "?".
-        ("http://user%3As3cret%40pyro:4040", "pyro:4040"),
-        ("http://pyro:4040/?a=s3cret%40c", "an address with no host"),
-    ],
-)
-def test_the_start_line_never_shows_a_credential(address, shown) -> None:
-    assert (
-        kubed.telemetry.signals.signals._where(address) == shown
-        and "s3cret" not in shown
-    )
-
-
 async def test_profiles_that_fail_to_start_are_not_named(monkeypatch, caplog) -> None:
     monkeypatch.setitem(sys.modules, "pyroscope", None)  # not installed
     with caplog.at_level(logging.INFO, logger="kubed.mcp.telemetry"):
@@ -3242,405 +2403,6 @@ async def test_profiles_that_fail_to_start_are_not_named(monkeypatch, caplog) ->
         ):
             pass
     assert start_lines(caplog) == ["telemetry: off"]
-
-
-# -- the probe (TEL-19) -------------------------------------------------------
-
-
-class _Stub(http.server.ThreadingHTTPServer):
-    daemon_threads = True
-    status = 200
-    delay = 0.0
-
-    def __init__(self) -> None:
-        self.seen: list[tuple[str, str | None]] = []
-        super().__init__(("127.0.0.1", 0), _StubHandler)
-
-    @property
-    def port(self) -> int:
-        return self.server_address[1]
-
-
-class _StubHandler(http.server.BaseHTTPRequestHandler):
-    def do_GET(self) -> None:
-        self.server.seen.append((self.path, self.headers.get("Authorization")))
-        time.sleep(self.server.delay)
-        self.send_response(self.server.status)
-        if 300 <= self.server.status < 400:
-            self.send_header("Location", "/elsewhere")
-        self.send_header("Content-Length", "0")
-        self.end_headers()
-
-    def log_message(self, format, *args) -> None:
-        pass
-
-
-@pytest.fixture
-def stub() -> Iterator[_Stub]:
-    server = _Stub()
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    yield server
-    server.shutdown()
-    server.server_close()
-    thread.join(timeout=2)
-
-
-@pytest.fixture
-def refused() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
-@pytest.fixture
-def no_proxies(monkeypatch, caplog) -> None:
-    """No proxy variable, so a probe of localhost goes direct; the probe's lines are kept."""
-    for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "no_proxy"):
-        monkeypatch.delenv(name, raising=False)
-    caplog.set_level(logging.INFO, logger="kubed.mcp.telemetry")
-
-
-def probe_lines(caplog) -> list[tuple[int, str]]:
-    return [
-        (r.levelno, r.getMessage())
-        for r in caplog.records
-        if r.name == "kubed.mcp.telemetry" and "pyroscope at" in r.getMessage()
-    ]
-
-
-def probe_threads() -> list[threading.Thread]:
-    return [t for t in threading.enumerate() if t.name == "pyroscope-probe"]
-
-
-def test_a_pyroscope_down_at_boot_is_one_warning_in_the_first_interval(
-    refused, no_proxies, caplog
-) -> None:
-    probe = _Probe(f"http://127.0.0.1:{refused}", interval=0.05, timeout=1)
-    probe.start()
-    try:
-        deadline = time.monotonic() + 2
-        while not probe_lines(caplog) and time.monotonic() < deadline:
-            time.sleep(0.01)
-        time.sleep(0.2)  # several more intervals
-    finally:
-        probe.stop()
-    assert probe_lines(caplog) == [
-        (
-            logging.WARNING,
-            f"profiles: pyroscope at 127.0.0.1:{refused} unreachable: connection refused",
-        )
-    ]
-    assert probe_threads() == []
-
-
-def test_down_then_up_is_one_warning_then_one_info(stub, no_proxies, caplog) -> None:
-    probe = _Probe(f"http://127.0.0.1:{stub.port}", timeout=1)
-    stub.status = 503
-    probe.check()
-    probe.check()
-    stub.status = 200
-    probe.check()
-    probe.check()
-    host = f"127.0.0.1:{stub.port}"
-    assert probe_lines(caplog) == [
-        (
-            logging.WARNING,
-            f"profiles: pyroscope at {host} unreachable: server error (HTTP 503)",
-        ),
-        (logging.INFO, f"profiles: pyroscope at {host} reachable again"),
-    ]
-
-
-@pytest.mark.parametrize("status", [401, 403])
-def test_a_refused_login_is_an_auth_warning(stub, no_proxies, caplog, status) -> None:
-    stub.status = status
-    _Probe(f"http://127.0.0.1:{stub.port}", timeout=1).check()
-    assert probe_lines(caplog)[0][1].endswith(f"unreachable: auth (HTTP {status})")
-
-
-def test_a_404_is_reachable(stub, no_proxies, caplog) -> None:
-    stub.status = 404
-    _Probe(f"http://127.0.0.1:{stub.port}", timeout=1).check()
-    assert probe_lines(caplog) == []
-
-
-def test_a_redirect_is_reachable_and_not_followed(stub, no_proxies, caplog) -> None:
-    stub.status = 302
-    _Probe(f"http://u:s3cret@127.0.0.1:{stub.port}", timeout=1).check()
-    assert probe_lines(caplog) == []
-    assert [path for path, _ in stub.seen] == ["/ready"]
-
-
-def test_a_timeout_is_its_own_kind(stub, no_proxies, caplog) -> None:
-    stub.delay = 1
-    _Probe(f"http://127.0.0.1:{stub.port}", timeout=0.2).check()
-    assert probe_lines(caplog)[0][1].endswith("unreachable: timeout")
-
-
-def test_the_probe_sends_basic_auth_and_shows_none_of_it(
-    stub, no_proxies, caplog
-) -> None:
-    stub.status = 401
-    address = f"http://us%40er:s3cret@127.0.0.1:{stub.port}/base/?token=t0ken"
-    _Probe(address, timeout=1).check()
-    sent = "Basic " + base64.b64encode(b"us@er:s3cret").decode()
-    assert stub.seen == [("/base/ready", sent)]
-    for secret in ("s3cret", "us@er", "us%40er", "t0ken", "base"):
-        assert_safe(caplog.records, secret)
-    assert probe_lines(caplog) == [
-        (
-            logging.WARNING,
-            f"profiles: pyroscope at 127.0.0.1:{stub.port} unreachable: auth (HTTP 401)",
-        )
-    ]
-
-
-def test_a_probe_that_fails_oddly_never_raises(monkeypatch, caplog) -> None:
-    caplog.set_level(logging.INFO, logger="kubed.mcp.telemetry")
-
-    def boom(*args, **kwargs):
-        raise RuntimeError("https://u:s3cret@x")
-
-    monkeypatch.setattr(urllib.request.OpenerDirector, "open", boom)
-    _Probe("http://127.0.0.1:1", timeout=1).check()
-    assert probe_lines(caplog)[0][1].endswith("unreachable: RuntimeError")
-    assert_safe(caplog.records, "s3cret")
-
-
-def test_stop_ends_the_thread_within_the_timeout(stub, no_proxies) -> None:
-    probe = _Probe(f"http://127.0.0.1:{stub.port}", interval=60, timeout=1)
-    probe.start()
-    started = time.monotonic()
-    probe.stop()
-    assert time.monotonic() - started < 1.5
-    assert probe_threads() == []
-
-
-@pytest.mark.probe
-def test_profiles_start_the_probe_on_the_push_interval_and_stop_ends_it(
-    pyroscope, stub, no_proxies
-) -> None:
-    signals = _start_signals(
-        "t", TelemetrySettings(profiles=f"http://127.0.0.1:{stub.port}")
-    )
-    try:
-        (thread,) = probe_threads()
-        assert thread.daemon
-        assert pyroscope[0]["upload_interval"] == 10
-    finally:
-        signals.stop()
-    assert not thread.is_alive()
-
-
-@pytest.mark.probe
-def test_profiles_off_start_no_probe(monkeypatch, refused) -> None:
-    assert _start_signals("t", TelemetrySettings()) is None
-    assert probe_threads() == []
-    monkeypatch.setitem(sys.modules, "pyroscope", None)  # not installed
-    assert (
-        _start_signals("t", TelemetrySettings(profiles=f"http://127.0.0.1:{refused}"))
-        is None
-    )
-    assert probe_threads() == []
-
-
-@pytest.mark.parametrize(
-    "address", ["http://tok?en@host:4040", "http://u:p@host/?e=a@b"]
-)
-def test_an_ambiguous_userinfo_is_never_probed(monkeypatch, caplog, address) -> None:
-    caplog.set_level(logging.INFO, logger="kubed.mcp.telemetry")
-    opened: list[object] = []
-    monkeypatch.setattr(
-        urllib.request.OpenerDirector, "open", lambda *a, **kw: opened.append(a)
-    )
-    _Probe(address, timeout=1).check()
-    assert opened == []
-    assert [m for _, m in probe_lines(caplog)] == [
-        "profiles: pyroscope at an address with no host unreachable: invalid address"
-    ]
-    for secret in ("tok", "en", "u:p", "a@b", "e=a"):
-        assert_safe(caplog.records, secret)
-
-
-class Body(io.BytesIO):
-    """An error's response body that can fail to close."""
-
-    fail = False
-
-    def close(self) -> None:
-        super().close()
-        if self.fail:
-            raise OSError("s3cret")
-
-
-@pytest.mark.parametrize("fail", [False, True])
-def test_an_http_error_s_response_is_closed(
-    monkeypatch, no_proxies, caplog, fail
-) -> None:
-    body = Body()
-    body.fail = fail
-    # Held here, so the error's own finaliser can't be what closes it.
-    raised: list[urllib.error.HTTPError] = []
-
-    def answer(*args, **kwargs):
-        raised.append(urllib.error.HTTPError("http://h/ready", 503, "no", {}, body))
-        raise raised[-1]
-
-    monkeypatch.setattr(urllib.request.OpenerDirector, "open", answer)
-    _Probe("http://127.0.0.1:1", timeout=1).check()
-    assert body.closed
-    assert probe_lines(caplog)[0][1].endswith("unreachable: server error (HTTP 503)")
-    assert_safe(caplog.records, "s3cret")
-
-
-@pytest.mark.parametrize(
-    "address",
-    ["http://u:p@host:4040/t@evil.example", "http://u:p@host:4040\\t@evil.example"],
-)
-def test_a_userinfo_with_a_slash_is_never_probed(
-    monkeypatch, no_proxies, caplog, address
-) -> None:
-    # The agent ends an http host at the first / or \, so the credentials would go
-    # elsewhere.
-    opened: list[object] = []
-    monkeypatch.setattr(
-        urllib.request.OpenerDirector, "open", lambda *a, **kw: opened.append(a)
-    )
-    _Probe(address, timeout=1).check()
-    assert opened == []
-    ((_, line),) = probe_lines(caplog)
-    assert line.endswith("unreachable: invalid address")
-    assert_safe(caplog.records, "u:p")
-
-
-def test_a_userinfo_ended_by_an_encoded_at_is_never_probed(
-    monkeypatch, no_proxies, caplog
-) -> None:
-    # Its credentials could only be guessed, so none are sent anywhere.
-    address = "http://user%3As3cret%40pyro:4040"
-    with pytest.raises(ValueError, match="ambiguous userinfo"):
-        kubed.telemetry.signals.signals._ready(address)
-    opened: list[object] = []
-    monkeypatch.setattr(
-        urllib.request.OpenerDirector, "open", lambda *a, **kw: opened.append(a)
-    )
-    _Probe(address, timeout=1).check()
-    assert opened == []
-    ((_, line),) = probe_lines(caplog)
-    assert line == "profiles: pyroscope at pyro:4040 unreachable: invalid address"
-    assert_safe(caplog.records, "s3cret")
-
-
-def test_an_empty_userinfo_sends_no_authorization(stub, no_proxies, caplog) -> None:
-    _Probe(f"http://@127.0.0.1:{stub.port}", timeout=1).check()
-    assert stub.seen == [("/ready", None)]
-    assert probe_lines(caplog) == []
-
-
-def test_an_unknown_scheme_is_an_invalid_address(no_proxies, caplog) -> None:
-    _Probe("htp://127.0.0.1:1", timeout=1).check()
-    assert probe_lines(caplog)[0][1].endswith("unreachable: invalid address")
-
-
-def test_a_port_that_is_not_a_number_is_an_invalid_address(no_proxies, caplog) -> None:
-    _Probe("http://127.0.0.1:abc", timeout=1).check()
-    assert probe_lines(caplog)[0][1].endswith("unreachable: invalid address")
-
-
-def test_a_started_probe_is_stopped_when_the_start_then_fails(
-    monkeypatch, pyroscope
-) -> None:
-    stopped: list[str] = []
-
-    class Fake:
-        def stop(self) -> None:
-            stopped.append("probe")
-
-    def fail(*args, **kwargs):
-        raise RuntimeError("s3cret")
-
-    monkeypatch.setattr(
-        kubed.telemetry.signals.signals, "_start_probe", lambda address: Fake()
-    )
-    monkeypatch.setattr(kubed.telemetry.signals.signals, "_Signals", fail)
-    assert _start_signals("t", TelemetrySettings(profiles=ADDRESS)) is None
-    assert stopped == ["probe"]
-
-
-def test_the_probe_starts_after_otel(monkeypatch, pyroscope) -> None:
-    # So an OTLP log handler is attached before the probe's first warning.
-    started: list[str] = []
-
-    def otel(*args, **kwargs):
-        started.append("otel")
-
-    def probe(address):
-        started.append("probe")
-
-    monkeypatch.setattr(kubed.telemetry.signals.signals, "_start_otel", otel)
-    monkeypatch.setattr(kubed.telemetry.signals.signals, "_start_probe", probe)
-    signals = _start_signals("t", TelemetrySettings(profiles=ADDRESS))
-    try:
-        assert started == ["otel", "probe"]
-    finally:
-        signals.stop()
-
-
-@pytest.mark.parametrize(
-    ("error", "kind"),
-    [
-        (ConnectionRefusedError(), "connection refused"),
-        (socket.gaierror(), "DNS"),
-        (ssl.SSLCertVerificationError(), "TLS"),
-        (TimeoutError(), "timeout"),
-        (OSError(), "connection error"),
-        (ValueError(), "invalid address"),
-        (http.client.InvalidURL(), "invalid address"),
-        (http.client.BadStatusLine(""), "connection error"),
-        (urllib.error.URLError(socket.gaierror()), "DNS"),
-        (urllib.error.URLError("unknown url type: htp"), "invalid address"),
-        (KeyError(), "KeyError"),
-    ],
-)
-def test_the_kind_of_a_failure(error, kind) -> None:
-    assert _kind(error) == kind
-
-
-def test_an_address_without_a_scheme_is_probed_over_http(
-    stub, no_proxies, caplog
-) -> None:
-    _Probe(f"127.0.0.1:{stub.port}", timeout=1).check()
-    assert [p for p, _ in stub.seen] == ["/ready"]
-    assert probe_lines(caplog) == []
-
-
-def test_fail_recover_fail_warns_twice(stub, no_proxies, caplog) -> None:
-    probe = _Probe(f"http://127.0.0.1:{stub.port}", timeout=1)
-    for status in (503, 200, 503):
-        stub.status = status
-        probe.check()
-    assert [level for level, _ in probe_lines(caplog)] == [
-        logging.WARNING,
-        logging.INFO,
-        logging.WARNING,
-    ]
-
-
-# -- garbage collection (TEL-23) ----------------------------------------------
-
-
-def gc_monitors() -> list[object]:
-    """The GC monitors registered in ``gc.callbacks``."""
-    import gc
-
-    from kubed.telemetry.otel.gc_monitor import _GcMonitor
-
-    return [
-        callback
-        for callback in gc.callbacks
-        if isinstance(getattr(callback, "__self__", None), _GcMonitor)
-    ]
 
 
 async def test_gc_is_measured_while_serving_with_otel_on(traced, spans) -> None:
@@ -3654,58 +2416,3 @@ async def test_gc_is_not_measured_with_otel_off(traced) -> None:
     async with Client(served("gc", TelemetrySettings()).server) as client:
         assert gc_monitors() == []
         assert (await client.call_tool("ping", {})).data == "pong"
-
-
-async def test_the_initialize_path_measures_gc_and_stops_it_first(monkeypatch) -> None:
-    import kubed.telemetry.otel.otel
-    from kubed.telemetry.otel.gc_monitor import _GcMonitor
-
-    monkeypatch.setattr(kubed.telemetry.otel.otel, "_sdk_configured", lambda: False)
-    monkeypatch.setattr(kubed.telemetry.otel.otel, "initialize", lambda **kwargs: None)
-    order: list[str] = []
-    gc_stop, text_remove = _GcMonitor.stop, _TraceText.remove
-    monkeypatch.setattr(
-        _GcMonitor, "stop", lambda self: (order.append("gc"), gc_stop(self))[1]
-    )
-    monkeypatch.setattr(
-        _TraceText, "remove", lambda self: (order.append("text"), text_remove(self))[1]
-    )
-    otel = kubed.telemetry.otel.otel.start("gc", TelemetrySettings(otel=True), None)
-    assert otel is not None
-    try:
-        assert len(gc_monitors()) == 1
-    finally:
-        otel.stop()
-    assert gc_monitors() == []
-    assert order == ["gc", "text"]
-
-
-def test_with_no_running_loop_gc_is_not_measured(monkeypatch) -> None:
-    import kubed.telemetry.otel.otel
-
-    monkeypatch.setattr(kubed.telemetry.otel.otel, "_sdk_configured", lambda: False)
-    monkeypatch.setattr(kubed.telemetry.otel.otel, "initialize", lambda **kwargs: None)
-    otel = kubed.telemetry.otel.otel.start("gc", TelemetrySettings(otel=True), None)
-    assert otel is not None
-    assert gc_monitors() == []
-    otel.stop()
-
-
-async def test_a_gc_monitor_that_fails_to_start_leaves_otel_running(
-    traced, monkeypatch, caplog
-) -> None:
-    import kubed.telemetry.otel.otel
-
-    class Refuse:
-        def __init__(self, meter) -> None:
-            raise RuntimeError("s3cret")
-
-    monkeypatch.setattr(kubed.telemetry.otel.otel, "_GcMonitor", Refuse)
-    otel = kubed.telemetry.otel.otel.start("gc", TelemetrySettings(otel=True), None)
-    assert otel is not None
-    otel.stop()
-    errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
-    assert [r.getMessage() for r in errors] == [
-        "GC metrics did not start: RuntimeError"
-    ]
-    assert_safe(caplog.records, "s3cret")

@@ -9,6 +9,9 @@ from pathlib import Path
 
 import pytest
 
+# The fixtures that telemetry's and mcp's tests share.
+pytest_plugins = ["telemetry_fixtures"]
+
 
 def pytest_collect_directory(path: Path, parent: pytest.Collector) -> pytest.Dir | None:
     if (path / "pyproject.toml").is_file():
