@@ -1,0 +1,7 @@
+{
+  "name": "kumiki",
+  "description": "Skills that teach an agent to build on Kumiki, the kubed-io framework for Python apps.",
+  "author": {
+    "name": "kubed-io"
+  }
+}
