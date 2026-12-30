@@ -1,0 +1,132 @@
+name: 🔀 PR
+
+# Every gate a pull request must pass, in one run: PR Tasks here, the rest called from
+# their own workflows, and the `Checks` collector after them all. The collector gathers
+# what failed (steps, annotations, the end of the logs) into the `checks-report` artifact.
+# The scanners (quality.yml), whose findings go to code scanning, run on their own trigger.
+#
+# PR Tasks: a PR that changes a module's source must add an entry to that module's CHANGELOG,
+# because its [Unreleased] section becomes the release notes. A PR without one fails here.
+#
+# There are two escape hatches, and they cover different things:
+#
+#   the `no changelog` label   a judgement call by a human, for work a user
+#                              would not read about in release notes
+#   the Dependabot guard below unconditional, because a bump is never that work
+#
+# Dependabot also *applies* the label via .github/dependabot.yml, so the guard
+# looks redundant. It is not. Dependabot can only apply a label that already
+# EXISTS in the repository and drops any that does not, silently — and a label
+# is repository state that anyone can rename or delete, while this guard is in
+# the workflow with the rule it protects.
+
+on:
+  pull_request:
+    # main, and a sub-issue's change into its family's branch (issue-<parent>)
+    branches: [main, alpha, 'issue-*']
+    # No label events: those are pr-labels.yml's. The merge box reads only the latest run of
+    # each workflow, so a label run here, its checks skipped, hid their passes and left
+    # them Expected for good (quick-mcp #65).
+    types: [opened, synchronize, reopened, ready_for_review]
+
+# a push cancels the checks it outdates; a draft's run is apart, so a draft's payload never
+# cancels the checks ready_for_review started
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.draft && 'draft' || 'checks' }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  pr-tasks:
+    name: PR Tasks
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      # Auto-assign needs to write the assignee on the PR.
+      pull-requests: write
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+      with:
+        # the changelog step compares with the base
+        fetch-depth: 0
+        persist-credentials: false
+
+    # pr-update leaves them in the wiki where both sides changed one passage
+    - name: Conflict Markers
+      uses: kubed-io/actions/pr-checks/markers@main
+
+    # Assign the PR author to their own PR per .github/assign.yml. A bot (the
+    # App, Dependabot) can't be an assignee: GitHub answers Forbidden.
+    - name: Auto Assign
+      if: github.event.pull_request.user.type != 'Bot'
+      uses: kentaro-m/auto-assign-action@v2.0.2
+      with:
+        configuration-path: .github/assign.yml
+
+    # The labels as they are now, not as the event carried them: pr-labels.yml re-runs this
+    # job when a label changes, and a re-run replays the original payload
+    - name: Labels Now
+      id: labels
+      env:
+        GH_TOKEN: ${{ github.token }}
+        NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        names=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${NUMBER}/labels" --jq '[.[].name] | join(",")')
+        echo "names=,${names}," >> "$GITHUB_OUTPUT"
+
+    # `pull_request.user.login`, not `github.actor`: on a `labeled` event the
+    # actor is whoever applied the label, so a human touching a Dependabot PR
+    # would put the gate back. The author is what actually identifies the PR.
+    - name: Changelogs
+      if: >-
+        github.event.pull_request.user.login != 'dependabot[bot]' &&
+        !contains(steps.labels.outputs.names, ',no changelog,')
+      env:
+        BASE: ${{ github.event.pull_request.base.sha }}
+      run: bash scripts/check_changelogs.sh "$BASE"
+
+  # The checks. A draft runs none of them.
+  test:
+    name: Test
+    if: ${{ !github.event.pull_request.draft }}
+    uses: ./.github/workflows/test.yml
+    secrets: inherit
+    permissions:
+      contents: read
+
+  lint:
+    name: Lint
+    if: ${{ !github.event.pull_request.draft }}
+    uses: ./.github/workflows/lint.yml
+    secrets: inherit
+    permissions:
+      contents: read
+
+  package:
+    name: Package
+    if: ${{ !github.event.pull_request.draft }}
+    uses: ./.github/workflows/package.yml
+    secrets: inherit
+    permissions:
+      contents: read
+
+  # What failed, for whoever fixes it. It always succeeds; the checks themselves are what gate.
+  checks:
+    name: Checks
+    needs: [pr-tasks, test, lint, package]
+    if: >-
+      always() && !github.event.pull_request.draft
+    runs-on: ubuntu-26.04
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    steps:
+
+    # what failed, for the code agent: the step summary and the checks-report artifact
+    - name: Report
+      id: report
+      uses: kubed-io/actions/pr-checks/report@main
