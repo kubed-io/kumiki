@@ -10,3 +10,5 @@ All notable changes to `kubed-config` are listed here, in the format of
 -->
 
 ## [Unreleased]
+
+- Declare typed config sections with `@config` and `Field`, and write their JSON Schema with `config_schema`.

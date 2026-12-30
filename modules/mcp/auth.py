@@ -13,8 +13,9 @@ from typing import TYPE_CHECKING, Annotated, Literal, cast
 
 from pydantic import SecretStr, field_validator, model_validator
 
-from ._config import Config, Field, NoDecode, config
-from ._references import _Referenced
+from kubed.config import Config, Field, NoDecode, config
+from kubed.config.references.held import _Referenced
+
 from .components import Component
 
 if TYPE_CHECKING:

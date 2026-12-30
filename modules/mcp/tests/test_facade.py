@@ -245,12 +245,11 @@ print(json.dumps({{
 """
 
 
-# What importing kubed.mcp, or kubed.mcp.redis alone, loads: the seven modules of kubed.mcp's eager imports.
+# What importing kubed.mcp, or kubed.mcp.redis alone, loads: the six modules of kubed.mcp's eager imports.
 LIGHT = {
     "loaded": [
         "kubed.mcp._builtins",
         "kubed.mcp._config",
-        "kubed.mcp._references",
         "kubed.mcp.components",
         "kubed.mcp.logs",
         "kubed.mcp.redis",
@@ -412,17 +411,20 @@ def test_a_submodule_still_imports_from_the_package() -> None:
 @pytest.mark.parametrize(
     "module, extra, allowed",
     [
-        ("kubed.mcp.telemetry", set(), {"_config"}),
-        ("kubed.mcp.logs", set(), {"_config"}),
-        ("kubed.mcp._config", {"yaml"}, {"components", "_references"}),
-        ("kubed.mcp._references", set(), set()),
+        ("kubed.mcp.telemetry", {"kubed.config"}, set()),
+        ("kubed.mcp.logs", {"kubed.config"}, set()),
+        ("kubed.mcp._config", {"kubed.config"}, {"_builtins", "components"}),
         (
             "kubed.mcp._builtins",
-            set(),
-            {"_config", "telemetry", "components", "logs", "redis"},
+            {"kubed.config"},
+            {"telemetry", "components", "logs", "redis"},
         ),
-        ("kubed.mcp.redis", set(), {"_config"}),
-        ("kubed.mcp.cli", set(), {"_config", "logs", "components", "_builtins"}),
+        ("kubed.mcp.redis", {"kubed.config"}, set()),
+        (
+            "kubed.mcp.cli",
+            {"kubed.config"},
+            {"_config", "logs", "components", "_builtins"},
+        ),
         ("kubed.mcp.components", set(), set()),
         ("kubed.mcp.pyroscope", {"yaml"}, set()),
         ("kubed.mcp.store", set(), {"_builtins", "entrypoints", "redis"}),
@@ -440,20 +442,24 @@ def test_the_config_modules_import_only_pydantic_and_the_standard_library(
     assert spec is not None and spec.origin is not None
     tree = ast.parse(Path(spec.origin).read_text(encoding="utf-8"))
 
+    def top(name: str) -> str:
+        parts = name.split(".")
+        return ".".join(parts[: 2 if parts[0] == "kubed" else 1])
+
     tops: set[str] = set()
     relative: list[str] = []
 
     def walk(body: list[ast.stmt]) -> None:
         for node in body:
             if isinstance(node, ast.Import):
-                tops.update(a.name.split(".")[0] for a in node.names)
+                tops.update(top(a.name) for a in node.names)
             elif isinstance(node, ast.ImportFrom):
                 if (node.module or "").split(".")[:2] == ["kubed", "core"]:
                     continue  # kubed.core imports no server library
                 if node.level:
                     relative.append(node.module or "")
                 else:
-                    tops.add((node.module or "").split(".")[0])
+                    tops.add(top(node.module or ""))
             elif isinstance(node, ast.If):
                 guard = node.test
                 is_type_checking = (

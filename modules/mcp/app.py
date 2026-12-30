@@ -34,6 +34,7 @@ from pydantic import BaseModel
 from starlette.middleware import Middleware as RouteMiddleware
 from starlette.routing import WebSocketRoute
 
+from kubed.config import Config, ConfigError, Source
 from kubed.core import (
     SESSION,
     SINGLETON,
@@ -51,7 +52,7 @@ from ._builtins import (
     StoreSettings,
     _builtin_components,
 )
-from ._config import Config, ConfigError, LoadedConfig, Source, _Top, load_config
+from ._config import LoadedConfig, _Top, load_config
 from ._connections import Connection, Connections
 from ._handshake import _Describe, _instructions_for
 from ._libraries import _LIBRARIES, Libraries

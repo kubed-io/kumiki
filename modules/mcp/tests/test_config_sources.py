@@ -31,17 +31,8 @@ from pydantic import (
     model_validator,
 )
 
-from kubed.mcp._config import (
-    Config,
-    ConfigError,
-    Field,
-    NoDecode,
-    Source,
-    _compose,
-    _load,
-    config,
-    config_schema,
-)
+from kubed.config import Config, ConfigError, Field, NoDecode, Source, config
+from kubed.mcp._config import _compose, _load, config_schema
 
 # Serve (PORT, --port) and Tel (the key telemetry) would clash with the built-ins.
 pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("no_builtins")]
@@ -1445,7 +1436,7 @@ def test_the_boot_line_masks_more_credential_shapes(value, shown) -> None:
     ],
 )
 def test_what_only_looks_like_a_credential_is_kept(text) -> None:
-    from kubed.mcp._config import _userinfo_masked
+    from kubed.config.masking.urls import _userinfo_masked
 
     assert _userinfo_masked(text) == text
 
@@ -1464,7 +1455,7 @@ def test_what_only_looks_like_a_credential_is_kept(text) -> None:
 def test_masking_more_shapes_is_linear(text) -> None:
     import time
 
-    from kubed.mcp._config import _userinfo_masked
+    from kubed.config.masking.urls import _userinfo_masked
 
     started = time.perf_counter()
     _userinfo_masked(text)
@@ -1492,7 +1483,7 @@ def test_a_urls_userinfo_in_bytes_is_masked(kind) -> None:
 
 
 def test_bytes_that_are_not_text_are_left_alone() -> None:
-    from kubed.mcp._config import _masked
+    from kubed.config.masking.values import _masked
 
     assert _masked(b"\xff\xfe") == b"\xff\xfe"
 
@@ -1501,7 +1492,7 @@ def test_bytes_that_are_not_text_are_left_alone() -> None:
 def test_masking_a_long_string_is_linear(text) -> None:
     import time
 
-    from kubed.mcp._config import _userinfo_masked
+    from kubed.config.masking.urls import _userinfo_masked
 
     started = time.perf_counter()
     assert _userinfo_masked(text) == text
@@ -1522,7 +1513,7 @@ def test_masking_a_long_string_is_linear(text) -> None:
     ],
 )
 def test_userinfo_ends_at_either_spelling(text, masked) -> None:
-    from kubed.mcp._config import _userinfo_masked
+    from kubed.config.masking.urls import _userinfo_masked
 
     assert _userinfo_masked(text) == masked
 

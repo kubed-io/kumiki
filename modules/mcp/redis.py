@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 from pydantic import SecretStr
 
-from ._config import Config, Field, config
+from kubed.config import Config, Field, config
 
 if TYPE_CHECKING:
     import redis as sync_redis

@@ -15,8 +15,9 @@ import pytest
 from pydantic import ConfigDict
 
 import kubed.mcp._config
+from kubed.config import Config
 from kubed.mcp import request
-from kubed.mcp._config import _REMOVED_ENV, Config, _compose
+from kubed.mcp._config import _REMOVED_ENV, _compose
 
 
 class _NoTop(Config):

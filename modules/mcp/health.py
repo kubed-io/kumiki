@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING, Any, Literal
 import anyio
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
-from ._config import _STAMP
+from kubed.config.sections.section import _STAMP
+
 from .components import Component, Readiness
 
 if TYPE_CHECKING:

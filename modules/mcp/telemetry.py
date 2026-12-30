@@ -18,7 +18,8 @@ from urllib.parse import unquote, urlsplit
 
 from pydantic import SecretStr
 
-from ._config import _SEPARATOR, Config, Field, _last_separator, config
+from kubed.config import Config, Field, config
+from kubed.config.masking.urls import _SEPARATOR, _last_separator
 
 if TYPE_CHECKING:
     from ._metrics import _CallMetrics

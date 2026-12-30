@@ -21,22 +21,14 @@ from importlib import import_module
 from importlib.metadata import version
 from typing import TYPE_CHECKING
 
+from kubed.config import Config, ConfigError, Field, NoDecode, Source, config
+
 from ._builtins import (
     DeliverySettings,
     ServerSettings,
     StoreSettings,
 )
-from ._config import (
-    Config,
-    ConfigError,
-    Field,
-    LoadedConfig,
-    NoDecode,
-    Source,
-    config,
-    config_schema,
-    load_config,
-)
+from ._config import LoadedConfig, config_schema, load_config
 from .components import Component, Readiness
 from .logs import LoggingSettings, Logs
 from .redis import RedisSettings

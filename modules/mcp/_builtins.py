@@ -17,7 +17,8 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 from pydantic import BaseModel, field_validator
 
-from ._config import Config, Field, config
+from kubed.config import Config, Field, config
+
 from .components import Component, Readiness
 from .logs import LOGS, LoggingSettings, Logs
 from .redis import Redis, RedisSettings

@@ -1,0 +1,80 @@
+"""``Field``, which gives a config item its names, and ``NoDecode``."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import Field as _PydanticField
+
+# "No default given" for ``Field``, so ``None`` stays a usable default.
+_UNSET: Any = object()
+
+
+def Field(
+    default: Any = _UNSET,
+    *,
+    doc: str | None = None,
+    env: str | None = None,
+    arg: str | None = None,
+    sensitive: bool = False,
+    references: bool | Literal["optional"] | None = None,
+    **kwargs: Any,
+) -> Any:
+    """Pydantic's ``Field``, with the config item's metadata.
+
+    ``doc`` is the field's description. ``env`` is the environment variable and ``arg``
+    the command-line flag that set it, taken literally: nothing derives or prefixes
+    them. A sensitive item is one whose type is a secret type, ``SecretStr``,
+    ``SecretBytes`` or ``Secret[T]``: pydantic masks it in ``repr``, ``str`` and every
+    dump, ``get_secret_value()`` reads it, and the schema never writes its default.
+    ``sensitive=True`` says so, and is refused at composition on a field with no
+    secret type. ``references`` says whether the field follows references (CFG-7):
+    ``None`` takes its type's default, and ``"optional"`` follows them and lets one be
+    missing. They are written to the field's ``json_schema_extra``, and only the ones
+    given. Every other keyword goes to pydantic.
+
+    Raises:
+        TypeError: ``env`` or ``arg`` isn't a non-empty ``str``, ``references`` isn't
+            one of its four values, or ``description`` or ``json_schema_extra`` is
+            passed, which ``doc=`` and the item keywords replace.
+    """
+    for name in ("description", "json_schema_extra"):
+        if name in kwargs:
+            raise TypeError(
+                f"Field() takes doc=, env=, arg= and sensitive= in place of {name}="
+            )
+    extra: dict[str, Any] = {}
+    for name, value in (("env", env), ("arg", arg)):
+        if value is None:
+            continue
+        if not isinstance(value, str) or not value:
+            raise TypeError(
+                f"Field({name}=) must be a non-empty str, got a "
+                f"{type(value).__qualname__}"
+            )
+        extra[name] = value
+    if sensitive:
+        extra["sensitive"] = True
+    if references is not None:
+        if not (references is True or references is False or references == "optional"):
+            raise TypeError(
+                'Field(references=) takes None, True, False or "optional", got a '
+                f"{type(references).__qualname__}"
+            )
+        extra["references"] = references
+    if doc is not None:
+        kwargs["description"] = doc
+    if extra:
+        kwargs["json_schema_extra"] = extra
+    if default is _UNSET:
+        return _PydanticField(**kwargs)
+    return _PydanticField(default, **kwargs)
+
+
+class NoDecode:
+    """Marks a field whose env var or flag reaches its validators as the raw text.
+
+    Written as ``Annotated[list[str], NoDecode]``. Without it, a list, tuple, set, dict
+    or model field reads its env var or flag as JSON. With it, the text is passed as it
+    is, so the field's own ``mode="before"`` validator can split it as it likes.
+    """

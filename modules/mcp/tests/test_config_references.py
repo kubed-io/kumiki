@@ -13,8 +13,8 @@ from pydantic import BaseModel, ConfigDict, Secret, SecretBytes, SecretStr
 from pydantic import Field as PydanticField
 from test_connections import Vault
 
+from kubed.config import Config, Field, config
 from kubed.mcp import Component, ConfigError, TelemetrySettings, load_config
-from kubed.mcp._config import Config, Field, config
 from kubed.mcp._connections import PROVIDERS
 
 pytestmark = pytest.mark.unit

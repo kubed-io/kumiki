@@ -24,7 +24,12 @@ classifiers = [
 ]
 authors = [{ name = "kubed-io" }]
 maintainers = [{ name = "kubed-io" }]
-dependencies = []
+dependencies = [
+  # The sections and their schema are pydantic models.
+  "pydantic>=2.12,<3",
+  # The config file is YAML.
+  "pyyaml>=6,<7",
+]
 
 [build-system]
 requires = ["setuptools>=77.0.3", "setuptools_scm[toml]>=8"]
@@ -52,6 +57,11 @@ packages = [
   "kubed.config.sections",
   "kubed.config.sources",
   "kubed.config.schema",
+  "kubed.config.references",
+  "kubed.config.composition",
+  "kubed.config.loading",
+  "kubed.config.masking",
+  "kubed.config.errors",
 ]
 include-package-data = false
 

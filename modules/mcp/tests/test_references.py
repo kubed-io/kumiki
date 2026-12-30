@@ -12,14 +12,10 @@ import pytest
 from pydantic import BaseModel, ConfigDict, SecretBytes, SecretStr, ValidationError
 from pydantic import Field as PydanticField
 
-from kubed.mcp._config import ConfigError, Source
-from kubed.mcp._references import (
-    Held,
-    Resolver,
-    _ReadFailed,
-    _ReferencedBytes,
-    _ReferencedStr,
-)
+from kubed.config import ConfigError, Source
+from kubed.config.references.held import Held, _ReferencedBytes, _ReferencedStr
+from kubed.config.references.readers import _ReadFailed
+from kubed.config.references.resolver import Resolver
 
 # --- The resolver (CFG-26) --------------------------------------------------------
 

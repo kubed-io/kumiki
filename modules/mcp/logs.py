@@ -15,7 +15,8 @@ from typing import Any, Literal
 
 from pydantic import field_validator
 
-from ._config import Config, Field, _userinfo_masked, config
+from kubed.config import Config, Field, config
+from kubed.config.masking.urls import _userinfo_masked
 
 __all__ = ["LoggingSettings", "Logs"]
 

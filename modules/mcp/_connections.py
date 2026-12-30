@@ -12,11 +12,13 @@ import threading
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Protocol
 
+from kubed.config import ConfigError
+from kubed.config.masking.urls import _userinfo_masked
+from kubed.config.references.opened import _read_opened
+from kubed.config.references.readers import _ReadFailed
+from kubed.config.references.resolver import PREFIXES, SCHEME, Resolver
 from kubed.core import Group
 from kubed.core.extensions.groups import _dist
-
-from ._config import ConfigError, _userinfo_masked
-from ._references import PREFIXES, SCHEME, Resolver, _read_opened, _ReadFailed
 
 if TYPE_CHECKING:
     from kubed.core import Container

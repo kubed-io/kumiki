@@ -4,6 +4,7 @@
 members = ["modules/*"]
 
 [tool.uv.sources]
+kubed-config = { workspace = true }
 kubed-core = { workspace = true }
 
 [dependency-groups]

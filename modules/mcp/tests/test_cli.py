@@ -1026,11 +1026,12 @@ def test_the_entrypoint_exits_2_on_a_commands_usage_error():
 
 
 def test_kubed_mcp_exports_the_cli_names():
+    import kubed.config
     import kubed.mcp
     from kubed.mcp import LoggingSettings, Logs
 
     assert kubed.mcp.Cli is kubed.mcp.cli.Cli
     assert kubed.mcp.Command is kubed.mcp.cli.Command
     assert kubed.mcp.Refused is kubed.mcp.cli.Refused
-    assert kubed.mcp.ConfigError is kubed.mcp._config.ConfigError
+    assert kubed.mcp.ConfigError is kubed.config.ConfigError
     assert (Logs, LoggingSettings) == (kubed.mcp.Logs, kubed.mcp.LoggingSettings)

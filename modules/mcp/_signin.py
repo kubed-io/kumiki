@@ -22,10 +22,10 @@ from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse
 from starlette.websockets import WebSocket
 
+from kubed.config import ConfigError
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 
 from ._carry import SIGNED_IN, _Carry
-from ._config import ConfigError
 from .auth import Principal
 from .container import SERVING
 from .inject import _locate

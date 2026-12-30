@@ -49,6 +49,7 @@ dependencies = [
   # The container and the app import it. With 4.17.0 a stdio server doesn't begin its stop on
   # SIGTERM: test_a_second_sigterm_during_a_slow_stop_kills_at_once.
   "anyio>=4.9,<4.17",
+  "kubed-config>=0.1.dev0",
 ]
 
 [project.optional-dependencies]

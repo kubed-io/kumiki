@@ -33,8 +33,9 @@ from pydantic import Secret as PydanticSecret
 from typing_extensions import TypeAliasType, TypedDict
 
 import kubed.mcp._config
+from kubed.config import Config, Field, config
 from kubed.mcp import Inject, QuickMCP
-from kubed.mcp._config import Config, Field, _compose, _load, config, config_schema
+from kubed.mcp._config import _compose, _load, config_schema
 
 pytestmark = pytest.mark.unit
 

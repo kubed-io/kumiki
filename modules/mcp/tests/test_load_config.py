@@ -168,8 +168,10 @@ def test_a_server_built_from_a_load_reads_no_source_again(
     def boom(*args, **kwargs):
         raise AssertionError("read again")
 
-    for name in ("_load", "_compose", "_read_file", "_read_env", "_read_argv"):
+    for name in ("_load", "_compose"):
         monkeypatch.setattr(kubed.mcp._config, name, boom)
+    for name in ("_read_file", "_read_env", "_read_argv"):
+        monkeypatch.setattr(f"kubed.config.loading.load.{name}", boom)
     mcp = QuickMCP("t", loaded=loaded)
     assert mcp.config is loaded.config and mcp.config_sources is loaded.sources
     assert (mcp.config.title, mcp.config.cache.url) == ("from-file", "env://")
