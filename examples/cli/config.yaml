@@ -1,0 +1,4 @@
+greeter:
+  greeting: Howdy
+  name: partner
+  punctuation: .
