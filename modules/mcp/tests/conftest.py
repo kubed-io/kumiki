@@ -47,11 +47,11 @@ def no_config_from_the_runner(monkeypatch):
 def no_gc_pause_logs(monkeypatch):
     """A server built by a test never warns of a GC pause: a slow runner's real pause
     would land on ``kubed.mcp.telemetry`` and break tests counting its warnings.
-    ``test_gc_metrics`` builds ``_GcMonitor`` from ``kubed.mcp._gc``, threshold intact."""
+    ``test_gc_metrics`` builds ``_GcMonitor`` from ``kubed.telemetry.otel.gc_monitor``, threshold intact."""
     import functools
     import math
 
-    from kubed.mcp import _otel
+    from kubed.telemetry.otel import otel as _otel
 
     monkeypatch.setattr(
         _otel, "_GcMonitor", functools.partial(_otel._GcMonitor, threshold=math.inf)
@@ -67,7 +67,9 @@ def no_probe(request, monkeypatch):
     """
     if request.node.get_closest_marker("probe"):
         return
-    monkeypatch.setattr("kubed.mcp.telemetry._start_probe", lambda address: None)
+    monkeypatch.setattr(
+        "kubed.telemetry.signals.signals._start_probe", lambda address: None
+    )
 
 
 @pytest.fixture

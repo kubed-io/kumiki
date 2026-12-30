@@ -15,8 +15,8 @@ from typing import Any
 import pytest
 import yaml
 
-import kubed.mcp.pyroscope as source_map
-from kubed.mcp.pyroscope import (
+import kubed.telemetry.source_links.source_links as source_map
+from kubed.telemetry.source_links.source_links import (
     _commit,
     _github,
     _Mapping,

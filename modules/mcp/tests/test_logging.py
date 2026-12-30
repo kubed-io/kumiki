@@ -16,7 +16,6 @@ from kubed.mcp import (
     Logs,
     QuickMCP,
     ServerSettings,
-    _otel,
     config,
     load_config,
 )
@@ -28,6 +27,7 @@ from kubed.mcp.logs import (
     TRAFFIC_LOGGERS,
     LoggingSettings,
 )
+from kubed.telemetry.otel import otel as _otel
 
 pytestmark = pytest.mark.unit
 
@@ -447,7 +447,7 @@ def test_a_servers_records_never_reach_the_client(logs_kept) -> None:
 
 
 def test_a_resource_error_line_is_masked() -> None:
-    from kubed.mcp.logs import _MaskUserinfo
+    from kubed.telemetry.logs.logs import _MaskUserinfo
 
     record = logging.LogRecord(
         "fastmcp.server.server",
@@ -473,7 +473,7 @@ def _record_raising(text: str) -> logging.LogRecord:
 
 
 def test_a_masked_traceback_is_rendered_and_its_exception_dropped() -> None:
-    from kubed.mcp.logs import _MaskUserinfo
+    from kubed.telemetry.logs.logs import _MaskUserinfo
 
     record = _record_raising("test://u:hunter2@h")
     assert _MaskUserinfo().filter(record)
@@ -488,7 +488,8 @@ def test_a_masked_traceback_is_rendered_and_its_exception_dropped() -> None:
 
 
 def test_the_mask_is_on_from_import_and_added_once() -> None:
-    from kubed.mcp.logs import MASKED_LOGGERS, _MaskUserinfo
+    from kubed.mcp.logs import MASKED_LOGGERS
+    from kubed.telemetry.logs.logs import _MaskUserinfo
 
     assert MASKED_LOGGERS == (
         "fastmcp.server.server",
@@ -507,7 +508,7 @@ def test_the_mask_is_on_from_import_and_added_once() -> None:
 
 
 def _installed_mask(name: str):
-    from kubed.mcp.logs import _MaskUserinfo
+    from kubed.telemetry.logs.logs import _MaskUserinfo
 
     Logs()
     (mask,) = [

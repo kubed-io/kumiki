@@ -1,0 +1,83 @@
+[project]
+name = "kubed-telemetry"
+description = "Logging, traces, metrics and profiles for a Python daemon, each switched on by its config."
+readme = "README.md"
+dynamic = ["version"]
+requires-python = ">=3.11"
+keywords = ["logging", "opentelemetry", "pyroscope", "profiling", "observability"]
+license = "MIT"
+license-files = ["LICENSE"]
+# One entry per interpreter .github/workflows/test.yml sweeps.
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Software Development :: Libraries :: Application Frameworks",
+  "Typing :: Typed",
+]
+authors = [{ name = "kubed-io" }]
+maintainers = [{ name = "kubed-io" }]
+dependencies = [
+  # The logging and telemetry sections.
+  "kubed-config>=0.1.dev0",
+  "pydantic>=2.12,<3",
+  # The source links are a YAML file.
+  "pyyaml>=6,<7",
+]
+
+[project.optional-dependencies]
+# What the signals use (the telemetry area of the spec), installed by servers' images only.
+# pyroscope-io's floor is the first release with memory profiling (mem_enabled), 1.2.0.
+# The OpenTelemetry floors are the versions tested. The exporter is the HTTP one alone:
+# opentelemetry-distro[otlp] would pull in gRPC. otel.py imports the SDK directly, so it
+# is named, not left to the distro. The Prometheus exporter is what
+# OTEL_METRICS_EXPORTER=prometheus loads.
+telemetry = [
+  "pyroscope-io>=1.2,<3",
+  "opentelemetry-distro>=0.67b1,<1",
+  "opentelemetry-sdk>=1.46.1,<2",
+  "opentelemetry-exporter-otlp-proto-http>=1.46.1,<2",
+  "opentelemetry-exporter-prometheus>=0.67b1,<1",
+  "opentelemetry-instrumentation-logging>=0.67b1,<1",
+  "pyroscope-otel>=1.1,<2",
+]
+
+[build-system]
+requires = ["setuptools>=77.0.3", "setuptools_scm[toml]>=8"]
+build-backend = "setuptools.build_meta"
+
+[project.urls]
+Homepage = "https://github.com/kubed-io/kumiki"
+Documentation = "https://github.com/kubed-io/kumiki/wiki"
+Repository = "https://github.com/kubed-io/kumiki"
+Issues = "https://github.com/kubed-io/kumiki/issues"
+Changelog = "https://github.com/kubed-io/kumiki/blob/main/modules/telemetry/CHANGELOG.md"
+
+# The version is the module's own tag, telemetry/v1.2.3; nothing in the tree states it.
+[tool.setuptools_scm]
+root = "../.."
+tag_regex = "^telemetry/v(?P<version>.+)$"
+git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "telemetry/v*"]
+
+[tool.setuptools]
+# The module's folder is the package, so nothing sits between it and the code. Each folder of
+# code is listed: setuptools implies none. `kubed` itself is a namespace, and never listed.
+package-dir = { "kubed.telemetry" = "." }
+packages = [
+  "kubed.telemetry",
+  "kubed.telemetry.logs",
+  "kubed.telemetry.signals",
+  "kubed.telemetry.otel",
+  "kubed.telemetry.source_links",
+]
+include-package-data = false
+
+[tool.setuptools.package-data]
+"kubed.telemetry" = ["py.typed"]

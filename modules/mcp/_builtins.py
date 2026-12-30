@@ -20,19 +20,19 @@ from pydantic import BaseModel, field_validator
 from kubed.config import Config, Field, config
 from kubed.store.connection import Redis, RedisSettings
 from kubed.store.settings import StoreSettings
-
-from .components import Component, Readiness
-from .logs import LOGS, LoggingSettings, Logs
-from .telemetry import (
+from kubed.telemetry.logs.logs import LOGS, LoggingSettings, Logs
+from kubed.telemetry.signals.signals import (
     TelemetrySettings,
-    _call_metrics,
     _Signals,
     _start_line,
     _start_signals,
     log,
 )
 
+from .components import Component, Readiness
+
 if TYPE_CHECKING:
+    from ._metrics import _CallMetrics
     from .app import QuickMCP
 
 
@@ -148,6 +148,26 @@ class TelemetryHealth(BaseModel):
     """The signals that are on."""
 
     signals: list[Literal["profiles", "otel"]]
+
+
+def _call_metrics(settings: TelemetrySettings | None) -> _CallMetrics | None:
+    """FastMCP's call metrics, with resource reads, when ``settings.otel``: imported
+    only then.
+
+    Never raises.
+    """
+    try:
+        if settings is None or not settings.otel:
+            return None
+        from ._metrics import _CallMetrics
+
+        return _CallMetrics(user_id="omit")
+    except Exception as error:  # noqa: BLE001  # TEL-6: logged by type only, never its text
+        log.error(
+            "Call metrics did not start; serving without them: %s",
+            type(error).__name__,
+        )
+        return None
 
 
 class _TelemetryComponent(Component):

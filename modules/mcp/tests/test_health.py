@@ -539,7 +539,7 @@ def test_telemetry_names_the_signals_that_are_on(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from kubed.mcp import _builtins
-    from kubed.mcp.telemetry import _Signals
+    from kubed.telemetry.signals.signals import _Signals
 
     with TestClient(_server().server.http_app()) as client:
         assert client.get("/health").json()["components"]["telemetry"] == {

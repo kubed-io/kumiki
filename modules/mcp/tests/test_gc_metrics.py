@@ -15,8 +15,8 @@ from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace import TracerProvider
 
-from kubed.mcp._gc import _GcMonitor
-from kubed.mcp._otel import _TraceText
+from kubed.telemetry.otel.gc_monitor import _GcMonitor
+from kubed.telemetry.otel.otel import _TraceText
 
 BUCKETS = [0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5]
 # Never drains on its own inside a test, but for the test of the periodic drain.
@@ -335,7 +335,7 @@ def test_a_server_built_monitor_never_logs_a_pause(monkeypatch):
 
     from opentelemetry import metrics
 
-    from kubed.mcp import _otel
+    from kubed.telemetry.otel import otel as _otel
 
     monitor = _otel._GcMonitor(metrics.get_meter("kubed.mcp"))
     assert monitor._threshold == math.inf

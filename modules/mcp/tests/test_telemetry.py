@@ -36,13 +36,13 @@ from pydantic import BaseModel, ValidationError
 from skill_server import BOTH, request
 
 import kubed.mcp
-import kubed.mcp.telemetry
+import kubed.telemetry.signals.signals
 from kubed.mcp import Component, Inject, QuickMCP, TelemetrySettings, config
 from kubed.mcp._builtins import _TelemetryComponent
-from kubed.mcp._otel import _TraceText
 from kubed.mcp.app import _with_teardown
 from kubed.mcp.container import Container
-from kubed.mcp.telemetry import _kind, _Probe, _start_signals
+from kubed.telemetry.otel.otel import _TraceText
+from kubed.telemetry.signals.signals import _kind, _Probe, _start_signals
 
 ADDRESS = "http://pyroscope.example.com:4040"
 CHILD = Path(__file__).with_name("otel_child.py")
@@ -52,14 +52,14 @@ EVERY_KIND = frozenset({"tracer", "meter", "logger"})
 
 
 def _reset_otel() -> None:
-    if (otel := sys.modules.get("kubed.mcp._otel")) is not None:
+    if (otel := sys.modules.get("kubed.telemetry.otel.otel")) is not None:
         otel._stopped = False
 
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch) -> Iterator[None]:
     EVENTS.clear()
-    monkeypatch.setattr(kubed.mcp.telemetry, "_running", None)
+    monkeypatch.setattr(kubed.telemetry.signals.signals, "_running", None)
     for name in [n for n in os.environ if n.startswith("OTEL_")]:
         monkeypatch.delenv(name)
     for name in ("POD_NAMESPACE", "POD_NAME", "SERVICE_REPOSITORY", "SERVICE_GIT_REF"):
@@ -89,7 +89,7 @@ def _no_stray_initialize(request, monkeypatch) -> Iterator[None]:
         yield
         return
     try:
-        otel = importlib.import_module("kubed.mcp._otel")
+        otel = importlib.import_module("kubed.telemetry.otel.otel")
     except ImportError:
         yield
         return
@@ -315,7 +315,7 @@ async def test_two_entries_at_once_start_and_stop_the_profiles_once(pyroscope) -
         "profiles started",
         "profiles stopped",
     ]
-    assert kubed.mcp.telemetry._running is None
+    assert kubed.telemetry.signals.signals._running is None
 
 
 @pytest.mark.parametrize(
@@ -408,7 +408,7 @@ async def test_a_profiler_that_fails_to_stop_still_closes_the_container(
     assert "RuntimeError" in records[0].getMessage()
     assert_safe(caplog.records, "s3cret")
     # The slot is free, so a later start can run its own profiles.
-    assert kubed.mcp.telemetry._running is None
+    assert kubed.telemetry.signals.signals._running is None
 
 
 async def test_a_profiler_already_running_is_one_error_and_never_shut_down(
@@ -438,7 +438,7 @@ async def test_a_shutdown_that_returns_false_is_one_warning_and_the_container_cl
     assert EVENTS[-1] == "monitor stopped"
     records = [r for r in caplog.records if r.name == "kubed.mcp.telemetry"]
     assert [r.levelno for r in records] == [logging.WARNING]
-    assert kubed.mcp.telemetry._running is None
+    assert kubed.telemetry.signals.signals._running is None
 
 
 async def test_the_first_server_owns_the_profiles(pyroscope) -> None:
@@ -516,7 +516,7 @@ async def test_a_start_that_raises_is_a_logged_error_and_the_server_serves(
     def refuse(name, settings):
         raise AttributeError(f"no profiles at {secret}")
 
-    monkeypatch.setattr(kubed.mcp.telemetry, "_start_profiles", refuse)
+    monkeypatch.setattr(kubed.telemetry.signals.signals, "_start_profiles", refuse)
     mcp = served("partial", TelemetrySettings(profiles=secret))
     async with Client(mcp.server) as client:
         assert (await client.call_tool("ping", {})).data == "pong"
@@ -593,7 +593,7 @@ async def test_no_build_variables_add_no_labels(pyroscope) -> None:
 
 
 def test_the_build_is_not_on_traces(monkeypatch) -> None:
-    from kubed.mcp._otel import _resource_attributes
+    from kubed.telemetry.otel.otel import _resource_attributes
 
     monkeypatch.setenv("SERVICE_REPOSITORY", REPOSITORY)
     monkeypatch.setenv("SERVICE_GIT_REF", COMMIT)
@@ -640,7 +640,7 @@ async def test_every_keyword_passed_is_one_configure_takes(request) -> None:
 
 
 def test_resource_attributes_merge_and_encode(monkeypatch) -> None:
-    from kubed.mcp._otel import _resource_attributes
+    from kubed.telemetry.otel.otel import _resource_attributes
 
     monkeypatch.setenv("POD_NAMESPACE", "tools")
     monkeypatch.setenv("POD_NAME", "sf-0")
@@ -657,7 +657,7 @@ def test_resource_attributes_merge_and_encode(monkeypatch) -> None:
 
 
 def test_a_tag_key_the_sdk_would_split_is_left_off(monkeypatch, caplog) -> None:
-    from kubed.mcp._otel import _resource_attributes
+    from kubed.telemetry.otel.otel import _resource_attributes
 
     tags = {
         "a,team=x": "1",
@@ -682,7 +682,7 @@ def test_a_tag_key_the_sdk_would_split_is_left_off(monkeypatch, caplog) -> None:
 
 
 def test_resource_attributes_add_nothing_when_there_is_nothing(monkeypatch) -> None:
-    from kubed.mcp._otel import _resource_attributes, _set_defaults
+    from kubed.telemetry.otel.otel import _resource_attributes, _set_defaults
 
     monkeypatch.setenv("POD_NAMESPACE", "")
     assert _resource_attributes("", {}) == ""
@@ -691,7 +691,7 @@ def test_resource_attributes_add_nothing_when_there_is_nothing(monkeypatch) -> N
 
 
 def test_defaults_fill_only_what_is_unset(monkeypatch) -> None:
-    from kubed.mcp._otel import _set_defaults
+    from kubed.telemetry.otel.otel import _set_defaults
 
     defaults = {
         "OTEL_SERVICE_NAME": "named",
@@ -798,10 +798,10 @@ async def test_a_failed_configure_logs_no_traceback_from_any_logger(
     import opentelemetry.distro
     import opentelemetry.instrumentation.auto_instrumentation as auto
 
-    import kubed.mcp._otel
+    import kubed.telemetry.otel.otel
 
     # The initialize() path, whatever a test before set as the global provider.
-    monkeypatch.setattr(kubed.mcp._otel, "_sdk_configured", lambda: False)
+    monkeypatch.setattr(kubed.telemetry.otel.otel, "_sdk_configured", lambda: False)
     loggers = ["opentelemetry.instrumentation.auto_instrumentation"]
     if failing == "distro":
         # _initialize() logs it, with its traceback.
@@ -827,7 +827,7 @@ async def test_a_failed_configure_logs_no_traceback_from_any_logger(
     ]
     assert [r.levelno for r in ours] == [logging.ERROR]
     assert "RuntimeError" in ours[0].getMessage()
-    assert kubed.mcp._otel._stopped is False
+    assert kubed.telemetry.otel.otel._stopped is False
 
 
 async def test_otel_missing_is_one_warning_and_the_server_serves(
@@ -844,8 +844,8 @@ async def test_otel_missing_is_one_warning_and_the_server_serves(
     monkeypatch.delitem(sys.modules, "opentelemetry.sdk")
     monkeypatch.delitem(sys.modules, "opentelemetry.sdk.trace")
     monkeypatch.setattr(sys, "meta_path", [Uninstalled, *sys.meta_path])
-    monkeypatch.delitem(sys.modules, "kubed.mcp._otel", raising=False)
-    monkeypatch.delattr(kubed.mcp, "_otel", raising=False)
+    monkeypatch.delitem(sys.modules, "kubed.telemetry.otel.otel", raising=False)
+    monkeypatch.delattr(kubed.telemetry.otel, "otel", raising=False)
     async with Client(served("bare", TelemetrySettings(otel=True)).server) as client:
         assert (await client.call_tool("ping", {})).data == "pong"
     records = [r for r in caplog.records if r.name == "kubed.mcp.telemetry"]
@@ -862,8 +862,8 @@ async def test_distro_missing_is_one_warning_and_the_server_serves(
     calls: list[dict] = []
     monkeypatch.setattr(auto, "initialize", lambda **kwargs: calls.append(kwargs))
     monkeypatch.setitem(sys.modules, "opentelemetry.distro", None)
-    monkeypatch.delitem(sys.modules, "kubed.mcp._otel", raising=False)
-    monkeypatch.delattr(kubed.mcp, "_otel", raising=False)
+    monkeypatch.delitem(sys.modules, "kubed.telemetry.otel.otel", raising=False)
+    monkeypatch.delattr(kubed.telemetry.otel, "otel", raising=False)
     async with Client(served("bare", TelemetrySettings(otel=True)).server) as client:
         assert (await client.call_tool("ping", {})).data == "pong"
     records = [r for r in caplog.records if r.name.startswith("kubed.mcp")]
@@ -875,7 +875,7 @@ async def test_distro_missing_is_one_warning_and_the_server_serves(
 def test_the_handler_that_sends_records_is_the_instrumentors() -> None:
     from opentelemetry.instrumentation.logging.handler import LoggingHandler
 
-    assert (LoggingHandler,) == kubed.mcp._otel._OTEL_HANDLERS
+    assert (LoggingHandler,) == kubed.telemetry.otel.otel._OTEL_HANDLERS
 
 
 def test_importing_otel_raises_none_of_our_own_deprecation_warnings(
@@ -892,16 +892,16 @@ def test_importing_otel_raises_none_of_our_own_deprecation_warnings(
     # A from-import takes the parent's attribute first, without importing.
     monkeypatch.delattr(opentelemetry, "_logs", raising=False)
     monkeypatch.delattr(opentelemetry.sdk, "_logs", raising=False)
-    monkeypatch.delitem(sys.modules, "kubed.mcp._otel", raising=False)
-    monkeypatch.delattr(kubed.mcp, "_otel", raising=False)
+    monkeypatch.delitem(sys.modules, "kubed.telemetry.otel.otel", raising=False)
+    monkeypatch.delattr(kubed.telemetry.otel, "otel", raising=False)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        importlib.import_module("kubed.mcp._otel")
+        importlib.import_module("kubed.telemetry.otel.otel")
     ours = [
         w
         for w in caught
         if issubclass(w.category, DeprecationWarning)
-        and Path(w.filename).name == "_otel.py"
+        and w.filename == sys.modules["kubed.telemetry.otel.otel"].__file__
     ]
     assert ours == []
 
@@ -916,8 +916,8 @@ async def test_a_broken_opentelemetry_install_is_one_error_not_a_missing_extra(
     monkeypatch, caplog
 ) -> None:
     monkeypatch.setitem(sys.modules, "opentelemetry.logs._internal", None)
-    monkeypatch.delitem(sys.modules, "kubed.mcp._otel", raising=False)
-    monkeypatch.delattr(kubed.mcp, "_otel", raising=False)
+    monkeypatch.delitem(sys.modules, "kubed.telemetry.otel.otel", raising=False)
+    monkeypatch.delattr(kubed.telemetry.otel, "otel", raising=False)
     async with Client(served("broken", TelemetrySettings(otel=True)).server) as client:
         assert (await client.call_tool("ping", {})).data == "pong"
     records = [r for r in caplog.records if r.name.startswith("kubed.mcp")]
@@ -942,13 +942,13 @@ async def test_a_broken_opentelemetry_install_is_one_error_not_a_missing_extra(
     ],
 )
 def test_only_a_missing_extra_package_is_not_installed(missing, not_installed) -> None:
-    assert kubed.mcp.telemetry._is_extra_missing(missing) is not_installed
+    assert kubed.telemetry.signals.signals._is_extra_missing(missing) is not_installed
 
 
 async def test_otel_after_the_owner_stopped_is_one_warning(monkeypatch, caplog) -> None:
-    import kubed.mcp._otel
+    import kubed.telemetry.otel.otel
 
-    monkeypatch.setattr(kubed.mcp._otel, "_stopped", True)
+    monkeypatch.setattr(kubed.telemetry.otel.otel, "_stopped", True)
     async with Client(served("late", TelemetrySettings(otel=True)).server) as client:
         assert (await client.call_tool("ping", {})).data == "pong"
     records = [r for r in caplog.records if r.name.startswith("kubed.mcp")]
@@ -959,8 +959,8 @@ async def test_otel_after_the_owner_stopped_is_one_warning(monkeypatch, caplog) 
 def test_a_provider_that_hangs_on_shutdown_is_left_behind(monkeypatch, caplog) -> None:
     from opentelemetry import logs, metrics, trace
 
-    import kubed.mcp._otel
-    from kubed.mcp._otel import _Otel
+    import kubed.telemetry.otel.otel
+    from kubed.telemetry.otel.otel import _Otel
 
     release = threading.Event()
     stopped: list[object] = []
@@ -977,7 +977,7 @@ def test_a_provider_that_hangs_on_shutdown_is_left_behind(monkeypatch, caplog) -
         def shutdown(self) -> None:
             stopped.append("logger")
 
-    monkeypatch.setattr(kubed.mcp._otel, "_SHUTDOWN_SECONDS", 0.1)
+    monkeypatch.setattr(kubed.telemetry.otel.otel, "_SHUTDOWN_SECONDS", 0.1)
     monkeypatch.setattr(trace, "get_tracer_provider", Hanging)
     monkeypatch.setattr(metrics, "get_meter_provider", Meter)
     monkeypatch.setattr(logs, "get_logger_provider", Logger)
@@ -992,14 +992,14 @@ def test_a_provider_that_hangs_on_shutdown_is_left_behind(monkeypatch, caplog) -
         (logging.WARNING, "OpenTelemetry did not stop in time: tracer")
     ]
     assert stopped == [100, "logger"]
-    assert kubed.mcp._otel._stopped is True
+    assert kubed.telemetry.otel.otel._stopped is True
 
 
 def test_a_provider_that_fails_to_stop_is_logged_by_type(monkeypatch, caplog) -> None:
     from opentelemetry import logs, metrics, trace
 
-    import kubed.mcp._otel
-    from kubed.mcp._otel import _Otel
+    import kubed.telemetry.otel.otel
+    from kubed.telemetry.otel.otel import _Otel
 
     class Failing:
         def shutdown(self, **kwargs) -> None:
@@ -1017,7 +1017,7 @@ def test_a_provider_that_fails_to_stop_is_logged_by_type(monkeypatch, caplog) ->
         "OpenTelemetry did not stop cleanly: RuntimeError"
     ] * 3
     assert_safe(caplog.records, "s3cret")
-    assert kubed.mcp._otel._stopped is True
+    assert kubed.telemetry.otel.otel._stopped is True
 
 
 def test_every_package_the_extra_names_is_installed() -> None:
@@ -1135,7 +1135,7 @@ def _stand_in_providers(
 def test_a_configure_that_fails_halfway_shuts_its_providers_down(
     monkeypatch, caplog
 ) -> None:
-    import kubed.mcp._otel
+    import kubed.telemetry.otel.otel
 
     # Unset before initialize(), set by it before it raised.
     stopped, install = _stand_in_providers(monkeypatch)
@@ -1145,11 +1145,11 @@ def test_a_configure_that_fails_halfway_shuts_its_providers_down(
         _raise_secret()
 
     # Replaces the guard's recorder: this test means initialize() to run, and raise.
-    monkeypatch.setattr(kubed.mcp._otel, "initialize", initialize)
-    otel = kubed.mcp._otel.start("half", TelemetrySettings(otel=True), None)
+    monkeypatch.setattr(kubed.telemetry.otel.otel, "initialize", initialize)
+    otel = kubed.telemetry.otel.otel.start("half", TelemetrySettings(otel=True), None)
     assert otel is None
     assert stopped == ["tracer", "meter", "logger"]
-    assert kubed.mcp._otel._stopped is True
+    assert kubed.telemetry.otel.otel._stopped is True
     records = [r for r in caplog.records if r.name.startswith("kubed.mcp")]
     assert [(r.levelno, r.getMessage()) for r in records] == [
         (logging.ERROR, "OpenTelemetry did not start; serving without it: RuntimeError")
@@ -1158,7 +1158,7 @@ def test_a_configure_that_fails_halfway_shuts_its_providers_down(
 
 
 def test_a_meter_provider_already_set_is_kept_and_never_owned(monkeypatch) -> None:
-    import kubed.mcp._otel
+    import kubed.telemetry.otel.otel
 
     stopped, install = _stand_in_providers(monkeypatch, kept=frozenset({"meter"}))
     initialized: list[dict] = []
@@ -1167,20 +1167,20 @@ def test_a_meter_provider_already_set_is_kept_and_never_owned(monkeypatch) -> No
         initialized.append(kwargs)
         install()
 
-    monkeypatch.setattr(kubed.mcp._otel, "initialize", initialize)
-    otel = kubed.mcp._otel.start("kept", TelemetrySettings(otel=True), None)
+    monkeypatch.setattr(kubed.telemetry.otel.otel, "initialize", initialize)
+    otel = kubed.telemetry.otel.otel.start("kept", TelemetrySettings(otel=True), None)
     # No tracer provider was set, so initialize() ran: it set the tracer and the logger.
     assert initialized == [{"swallow_exceptions": False}]
     assert otel._owned == frozenset({"tracer", "logger"})
     otel.stop()
     assert stopped == ["tracer", "logger"]
-    assert kubed.mcp._otel._stopped is True
+    assert kubed.telemetry.otel.otel._stopped is True
 
 
 def test_a_configure_that_fails_halfway_keeps_a_provider_already_set(
     monkeypatch,
 ) -> None:
-    import kubed.mcp._otel
+    import kubed.telemetry.otel.otel
 
     stopped, install = _stand_in_providers(monkeypatch, kept=frozenset({"meter"}))
 
@@ -1188,8 +1188,11 @@ def test_a_configure_that_fails_halfway_keeps_a_provider_already_set(
         install()
         _raise_secret()
 
-    monkeypatch.setattr(kubed.mcp._otel, "initialize", initialize)
-    assert kubed.mcp._otel.start("half", TelemetrySettings(otel=True), None) is None
+    monkeypatch.setattr(kubed.telemetry.otel.otel, "initialize", initialize)
+    assert (
+        kubed.telemetry.otel.otel.start("half", TelemetrySettings(otel=True), None)
+        is None
+    )
     assert stopped == ["tracer", "logger"]
 
 
@@ -1197,7 +1200,7 @@ def test_a_configure_that_fails_halfway_keeps_a_provider_already_set(
 def test_a_kept_providers_exporter_is_off_for_initialize_and_put_back(
     monkeypatch, exporter
 ) -> None:
-    import kubed.mcp._otel
+    import kubed.telemetry.otel.otel
 
     if exporter is not None:
         monkeypatch.setenv("OTEL_METRICS_EXPORTER", exporter)
@@ -1214,8 +1217,8 @@ def test_a_kept_providers_exporter_is_off_for_initialize_and_put_back(
         )
         install()
 
-    monkeypatch.setattr(kubed.mcp._otel, "initialize", initialize)
-    otel = kubed.mcp._otel.start("kept", TelemetrySettings(otel=True), None)
+    monkeypatch.setattr(kubed.telemetry.otel.otel, "initialize", initialize)
+    otel = kubed.telemetry.otel.otel.start("kept", TelemetrySettings(otel=True), None)
     assert otel is not None
     # The kept meter's exporter is off; the tracer, which initialize() sets, keeps its own.
     assert seen == [("none", "console")]
@@ -1230,17 +1233,17 @@ def test_a_meter_provider_the_process_set_is_kept_and_records_the_calls() -> Non
 
 
 def test_an_initialize_that_sets_no_provider_owns_nothing(monkeypatch) -> None:
-    import kubed.mcp._otel
+    import kubed.telemetry.otel.otel
 
-    monkeypatch.setattr(kubed.mcp._otel, "_sdk_configured", lambda: False)
-    monkeypatch.setattr(kubed.mcp._otel, "initialize", lambda **kwargs: None)
-    otel = kubed.mcp._otel.start("empty", TelemetrySettings(otel=True), None)
+    monkeypatch.setattr(kubed.telemetry.otel.otel, "_sdk_configured", lambda: False)
+    monkeypatch.setattr(kubed.telemetry.otel.otel, "initialize", lambda **kwargs: None)
+    otel = kubed.telemetry.otel.otel.start("empty", TelemetrySettings(otel=True), None)
     assert otel is not None
     stopped = _fake_providers(monkeypatch)
     otel.stop()
     # Nothing of ours to shut down, so a later server may still configure it.
     assert stopped == []
-    assert kubed.mcp._otel._stopped is False
+    assert kubed.telemetry.otel.otel._stopped is False
 
 
 @pytest.fixture
@@ -1266,7 +1269,7 @@ def server_spans(spans) -> list[str]:
 async def test_a_configured_sdk_keeps_its_providers(traced, spans) -> None:
     from opentelemetry import trace
 
-    import kubed.mcp._otel
+    import kubed.telemetry.otel.otel
 
     provider, _ = traced
     # The guard fails this test if initialize() runs: a configured SDK is kept as it is.
@@ -1278,7 +1281,7 @@ async def test_a_configured_sdk_keeps_its_providers(traced, spans) -> None:
     with provider.get_tracer("t").start_as_current_span("after"):
         pass
     assert "after" in [s.name for s in spans.get_finished_spans()]
-    assert kubed.mcp._otel._stopped is False
+    assert kubed.telemetry.otel.otel._stopped is False
 
 
 class Keep(logging.Handler):
@@ -1298,7 +1301,7 @@ async def test_log_records_carry_the_trace_and_root_keeps_its_handlers(
     from opentelemetry.instrumentation.logging import LoggingInstrumentor
     from opentelemetry.trace import SpanKind
 
-    from kubed.mcp._otel import _OTEL_HANDLERS
+    from kubed.telemetry.otel.otel import _OTEL_HANDLERS
 
     # Else the start would find logging instrumented, and correctly leave it be.
     assert not LoggingInstrumentor().is_instrumented_by_opentelemetry
@@ -1373,7 +1376,7 @@ async def test_logging_that_fails_to_instrument_still_keeps_the_trace(
 ) -> None:
     from opentelemetry.instrumentation.logging import LoggingInstrumentor
 
-    import kubed.mcp.telemetry
+    import kubed.telemetry.signals.signals
 
     def refuse(self, **kwargs) -> None:
         raise RuntimeError("https://user:s3cret@otlp.example.com")
@@ -1384,7 +1387,7 @@ async def test_logging_that_fails_to_instrument_still_keeps_the_trace(
 
     @mcp.tool
     def held() -> str:
-        running = kubed.mcp.telemetry._running
+        running = kubed.telemetry.signals.signals._running
         handles.append(running and running._otel)
         return "held"
 
@@ -1679,7 +1682,7 @@ async def test_profiles_and_otel_link_each_root_span(
 async def test_the_link_goes_quiet_when_the_signals_stop(
     pyroscope, span_profiles, traced, spans, monkeypatch
 ) -> None:
-    from kubed.mcp._otel import _ProfileLink
+    from kubed.telemetry.otel.otel import _ProfileLink
 
     provider, _ = traced
     added = _added(monkeypatch, provider)
@@ -1771,8 +1774,8 @@ def test_the_initialize_path_links_the_provider_it_set(
     from opentelemetry import trace
     from opentelemetry.sdk.trace import TracerProvider
 
-    import kubed.mcp._otel
-    from kubed.mcp._otel import _ProfileLink
+    import kubed.telemetry.otel.otel
+    from kubed.telemetry.otel.otel import _ProfileLink
 
     configured = TracerProvider()
     added = _added(monkeypatch, configured)
@@ -1781,13 +1784,17 @@ def test_the_initialize_path_links_the_provider_it_set(
     # Unconfigured until initialize() runs, which sets this provider: a link added any
     # earlier would find no SDK provider to add to.
     monkeypatch.setattr(
-        kubed.mcp._otel, "initialize", lambda **kwargs: initialized.append(kwargs)
+        kubed.telemetry.otel.otel,
+        "initialize",
+        lambda **kwargs: initialized.append(kwargs),
     )
     monkeypatch.setattr(
         trace, "get_tracer_provider", lambda: configured if initialized else unset
     )
     settings = TelemetrySettings(profiles=ADDRESS, otel=True)
-    otel = kubed.mcp._otel.start("initialized", settings, sys.modules["pyroscope"])
+    otel = kubed.telemetry.otel.otel.start(
+        "initialized", settings, sys.modules["pyroscope"]
+    )
     assert otel is not None
     assert initialized == [{"swallow_exceptions": False}]
     assert [type(p) for p in added] == [_ProfileLink]
@@ -1827,7 +1834,7 @@ def test_a_renamed_span_leaves_no_tag_behind(pyroscope_tags) -> None:
     from opentelemetry.sdk.trace import TracerProvider
     from pyroscope import otel as pyroscope_otel
 
-    from kubed.mcp._otel import _ProfileLink
+    from kubed.telemetry.otel.otel import _ProfileLink
 
     provider = TracerProvider()
     link = _ProfileLink(
@@ -3118,8 +3125,8 @@ async def test_the_start_line_names_otels_exporters(
 
 
 def otel_line() -> str:
-    signals = kubed.mcp.telemetry._Signals(None, otel=object())
-    return kubed.mcp.telemetry._start_line(signals, None)
+    signals = kubed.telemetry.signals.signals._Signals(None, otel=object())
+    return kubed.telemetry.signals.signals._start_line(signals, None)
 
 
 def test_the_start_line_shows_default_with_no_endpoint() -> None:
@@ -3221,7 +3228,10 @@ def test_an_endpoint_with_no_host_says_so(monkeypatch, endpoint) -> None:
     ],
 )
 def test_the_start_line_never_shows_a_credential(address, shown) -> None:
-    assert kubed.mcp.telemetry._where(address) == shown and "s3cret" not in shown
+    assert (
+        kubed.telemetry.signals.signals._where(address) == shown
+        and "s3cret" not in shown
+    )
 
 
 async def test_profiles_that_fail_to_start_are_not_named(monkeypatch, caplog) -> None:
@@ -3510,7 +3520,7 @@ def test_a_userinfo_ended_by_an_encoded_at_is_never_probed(
     # Its credentials could only be guessed, so none are sent anywhere.
     address = "http://user%3As3cret%40pyro:4040"
     with pytest.raises(ValueError, match="ambiguous userinfo"):
-        kubed.mcp.telemetry._ready(address)
+        kubed.telemetry.signals.signals._ready(address)
     opened: list[object] = []
     monkeypatch.setattr(
         urllib.request.OpenerDirector, "open", lambda *a, **kw: opened.append(a)
@@ -3550,8 +3560,10 @@ def test_a_started_probe_is_stopped_when_the_start_then_fails(
     def fail(*args, **kwargs):
         raise RuntimeError("s3cret")
 
-    monkeypatch.setattr(kubed.mcp.telemetry, "_start_probe", lambda address: Fake())
-    monkeypatch.setattr(kubed.mcp.telemetry, "_Signals", fail)
+    monkeypatch.setattr(
+        kubed.telemetry.signals.signals, "_start_probe", lambda address: Fake()
+    )
+    monkeypatch.setattr(kubed.telemetry.signals.signals, "_Signals", fail)
     assert _start_signals("t", TelemetrySettings(profiles=ADDRESS)) is None
     assert stopped == ["probe"]
 
@@ -3566,8 +3578,8 @@ def test_the_probe_starts_after_otel(monkeypatch, pyroscope) -> None:
     def probe(address):
         started.append("probe")
 
-    monkeypatch.setattr(kubed.mcp.telemetry, "_start_otel", otel)
-    monkeypatch.setattr(kubed.mcp.telemetry, "_start_probe", probe)
+    monkeypatch.setattr(kubed.telemetry.signals.signals, "_start_otel", otel)
+    monkeypatch.setattr(kubed.telemetry.signals.signals, "_start_probe", probe)
     signals = _start_signals("t", TelemetrySettings(profiles=ADDRESS))
     try:
         assert started == ["otel", "probe"]
@@ -3622,7 +3634,7 @@ def gc_monitors() -> list[object]:
     """The GC monitors registered in ``gc.callbacks``."""
     import gc
 
-    from kubed.mcp._gc import _GcMonitor
+    from kubed.telemetry.otel.gc_monitor import _GcMonitor
 
     return [
         callback
@@ -3645,11 +3657,11 @@ async def test_gc_is_not_measured_with_otel_off(traced) -> None:
 
 
 async def test_the_initialize_path_measures_gc_and_stops_it_first(monkeypatch) -> None:
-    import kubed.mcp._otel
-    from kubed.mcp._gc import _GcMonitor
+    import kubed.telemetry.otel.otel
+    from kubed.telemetry.otel.gc_monitor import _GcMonitor
 
-    monkeypatch.setattr(kubed.mcp._otel, "_sdk_configured", lambda: False)
-    monkeypatch.setattr(kubed.mcp._otel, "initialize", lambda **kwargs: None)
+    monkeypatch.setattr(kubed.telemetry.otel.otel, "_sdk_configured", lambda: False)
+    monkeypatch.setattr(kubed.telemetry.otel.otel, "initialize", lambda **kwargs: None)
     order: list[str] = []
     gc_stop, text_remove = _GcMonitor.stop, _TraceText.remove
     monkeypatch.setattr(
@@ -3658,7 +3670,7 @@ async def test_the_initialize_path_measures_gc_and_stops_it_first(monkeypatch) -
     monkeypatch.setattr(
         _TraceText, "remove", lambda self: (order.append("text"), text_remove(self))[1]
     )
-    otel = kubed.mcp._otel.start("gc", TelemetrySettings(otel=True), None)
+    otel = kubed.telemetry.otel.otel.start("gc", TelemetrySettings(otel=True), None)
     assert otel is not None
     try:
         assert len(gc_monitors()) == 1
@@ -3669,11 +3681,11 @@ async def test_the_initialize_path_measures_gc_and_stops_it_first(monkeypatch) -
 
 
 def test_with_no_running_loop_gc_is_not_measured(monkeypatch) -> None:
-    import kubed.mcp._otel
+    import kubed.telemetry.otel.otel
 
-    monkeypatch.setattr(kubed.mcp._otel, "_sdk_configured", lambda: False)
-    monkeypatch.setattr(kubed.mcp._otel, "initialize", lambda **kwargs: None)
-    otel = kubed.mcp._otel.start("gc", TelemetrySettings(otel=True), None)
+    monkeypatch.setattr(kubed.telemetry.otel.otel, "_sdk_configured", lambda: False)
+    monkeypatch.setattr(kubed.telemetry.otel.otel, "initialize", lambda **kwargs: None)
+    otel = kubed.telemetry.otel.otel.start("gc", TelemetrySettings(otel=True), None)
     assert otel is not None
     assert gc_monitors() == []
     otel.stop()
@@ -3682,14 +3694,14 @@ def test_with_no_running_loop_gc_is_not_measured(monkeypatch) -> None:
 async def test_a_gc_monitor_that_fails_to_start_leaves_otel_running(
     traced, monkeypatch, caplog
 ) -> None:
-    import kubed.mcp._otel
+    import kubed.telemetry.otel.otel
 
     class Refuse:
         def __init__(self, meter) -> None:
             raise RuntimeError("s3cret")
 
-    monkeypatch.setattr(kubed.mcp._otel, "_GcMonitor", Refuse)
-    otel = kubed.mcp._otel.start("gc", TelemetrySettings(otel=True), None)
+    monkeypatch.setattr(kubed.telemetry.otel.otel, "_GcMonitor", Refuse)
+    otel = kubed.telemetry.otel.otel.start("gc", TelemetrySettings(otel=True), None)
     assert otel is not None
     otel.stop()
     errors = [r for r in caplog.records if r.levelno >= logging.ERROR]

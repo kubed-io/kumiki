@@ -1,6 +1,6 @@
 """Garbage-collection counts and pause times, per generation (TEL-23).
 
-Imported only with ``otel`` on, by ``_otel``. A collection stops every thread, the
+Imported only with ``otel`` on, by ``otel``. A collection stops every thread, the
 event loop's included, so a long one is a stall: this names it.
 
 The callback that ``gc`` runs inside a collection does no I/O, no logging and no

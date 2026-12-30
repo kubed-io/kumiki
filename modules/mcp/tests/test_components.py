@@ -23,7 +23,7 @@ from starlette.testclient import TestClient
 
 import kubed.mcp
 import kubed.mcp.app
-import kubed.mcp.telemetry
+import kubed.telemetry.signals.signals
 from kubed.mcp import (
     Component,
     Config,
@@ -829,7 +829,7 @@ async def test_a_raising_start_stops_those_started_and_fails_the_boot(
         closed.append(True)
 
     monkeypatch.setattr(Container, "aclose", aclose)
-    monkeypatch.setattr(kubed.mcp.telemetry, "_running", None)
+    monkeypatch.setattr(kubed.telemetry.signals.signals, "_running", None)
     fake = types.ModuleType("pyroscope")
     fake.configure = lambda **kw: EVENTS.append("profiles started")
     fake.shutdown = lambda: EVENTS.append("profiles stopped")

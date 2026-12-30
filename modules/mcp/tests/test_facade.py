@@ -415,13 +415,13 @@ def test_a_submodule_still_imports_from_the_package() -> None:
 @pytest.mark.parametrize(
     "module, extra, allowed",
     [
-        ("kubed.mcp.telemetry", {"kubed.config"}, set()),
-        ("kubed.mcp.logs", {"kubed.config"}, set()),
+        ("kubed.mcp.telemetry", {"kubed.telemetry"}, set()),
+        ("kubed.mcp.logs", {"kubed.telemetry"}, set()),
         ("kubed.mcp._config", {"kubed.config"}, {"_builtins", "components"}),
         (
             "kubed.mcp._builtins",
-            {"kubed.config", "kubed.store"},
-            {"telemetry", "components", "logs"},
+            {"kubed.config", "kubed.store", "kubed.telemetry"},
+            {"components"},
         ),
         ("kubed.mcp.redis", {"kubed.store"}, set()),
         (
@@ -430,7 +430,7 @@ def test_a_submodule_still_imports_from_the_package() -> None:
             {"_config", "logs", "components", "_builtins"},
         ),
         ("kubed.mcp.components", set(), set()),
-        ("kubed.mcp.pyroscope", {"yaml"}, set()),
+        ("kubed.mcp.pyroscope", {"kubed.telemetry"}, set()),
         ("kubed.mcp.store", {"kubed.store"}, set()),
         ("kubed.mcp.bus", {"kubed.store"}, set()),
         ("kubed.mcp.queue", {"kubed.store"}, set()),

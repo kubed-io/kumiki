@@ -9,6 +9,7 @@ kubed-core = { workspace = true }
 kubed-devtools = { workspace = true }
 kubed-mcp = { workspace = true }
 kubed-store = { workspace = true }
+kubed-telemetry = { workspace = true }
 
 [dependency-groups]
 dev = [

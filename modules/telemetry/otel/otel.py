@@ -8,7 +8,7 @@ provider something else set without a tracer provider is kept too: the stop shut
 only the providers ``initialize()`` set.
 With profiles on too, each root span tags the profile samples taken while it runs.
 Inside a span, a record's message ends with its trace and span ids. Started inside the
-running loop, it also measures garbage collection (``_gc``).
+running loop, it also measures garbage collection (``gc_monitor``).
 """
 
 from __future__ import annotations
@@ -37,10 +37,11 @@ from opentelemetry.instrumentation.logging.handler import (
 from opentelemetry.logs._internal import ProxyLoggerProvider
 from opentelemetry.metrics._internal import _ProxyMeterProvider
 
-from ._gc import _GcMonitor
-from .telemetry import TelemetrySettings
+from ..signals import TelemetrySettings
+from .gc_monitor import _GcMonitor
 
-log = logging.getLogger(__name__)
+# The name operators set levels by (LOG_LEVELS), so not this module's own.
+log = logging.getLogger("kubed.mcp._otel")
 
 # Set once our providers have shut down: OpenTelemetry can't be configured twice.
 _stopped: bool = False

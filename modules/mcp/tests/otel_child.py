@@ -28,7 +28,7 @@ HEAVY = (
     "opentelemetry.sdk",
     "opentelemetry.instrumentation",
     "pyroscope.otel",
-    "kubed.mcp._otel",
+    "kubed.telemetry.otel.otel",
     "kubed.mcp._metrics",
     "fastmcp.server.middleware.usage",
 )
@@ -104,13 +104,13 @@ async def off() -> None:
 
 
 async def started() -> None:
-    import kubed.mcp.telemetry
+    import kubed.telemetry.signals.signals
 
     mcp = server("started", TelemetrySettings(otel=True))
 
     @mcp.tool
     def held() -> bool:
-        running = kubed.mcp.telemetry._running
+        running = kubed.telemetry.signals.signals._running
         return running is not None and running._otel is not None
 
     answers = await serve(mcp, "ping", "held")

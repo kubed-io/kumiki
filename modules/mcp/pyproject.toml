@@ -52,6 +52,8 @@ dependencies = [
   "kubed-config>=0.1.dev0",
   # The store, redis and bus built-ins. Its engines are the store extra's.
   "kubed-store>=0.1.dev0",
+  # Logging, the telemetry signals and the source links.
+  "kubed-telemetry>=0.1.dev0",
 ]
 
 [project.optional-dependencies]
@@ -65,19 +67,8 @@ tasks = [
   "kubed-mcp[store]",
 ]
 # Telemetry (the telemetry area of the spec), installed by servers' images only.
-# pyroscope-io's floor is the first release with memory profiling (mem_enabled), 1.2.0.
-# The OpenTelemetry floors are the versions tested. The exporter is the HTTP one alone:
-# opentelemetry-distro[otlp] would pull in gRPC. _otel imports the SDK directly, so it
-# is named, not left to the distro. The Prometheus exporter is what
-# OTEL_METRICS_EXPORTER=prometheus loads.
 telemetry = [
-  "pyroscope-io>=1.2,<3",
-  "opentelemetry-distro>=0.67b1,<1",
-  "opentelemetry-sdk>=1.46.1,<2",
-  "opentelemetry-exporter-otlp-proto-http>=1.46.1,<2",
-  "opentelemetry-exporter-prometheus>=0.67b1,<1",
-  "opentelemetry-instrumentation-logging>=0.67b1,<1",
-  "pyroscope-otel>=1.1,<2",
+  "kubed-telemetry[telemetry]>=0.1.dev0",
 ]
 
 [build-system]
