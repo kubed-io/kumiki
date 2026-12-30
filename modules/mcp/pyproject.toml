@@ -1,0 +1,111 @@
+[project]
+name = "kubed-mcp"
+description = "Build FastMCP servers that serve plugins (skills, agents, commands, rules), plumbing included."
+readme = "README.md"
+dynamic = ["version"]
+requires-python = ">=3.11"
+keywords = [
+  "mcp",
+  "fastmcp",
+  "mcp-framework",
+  "model-context-protocol",
+  "python",
+  "agent-skills",
+  "claude-plugins",
+  "mcp-server",
+  "redis",
+  "openapi",
+]
+license = "MIT"
+license-files = ["LICENSE"]
+# One entry per interpreter CI actually sweeps, so the metadata and
+# .github/workflows/test.yml make the same claim. A bare "Python :: 3" tells an
+# installer nothing it can act on.
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Software Development :: Libraries :: Application Frameworks",
+]
+dependencies = [
+  # quick-mcp owns the FastMCP pin, and its servers take FastMCP through it.
+  # The floor is the first release that warms its own session-state store when its
+  # lifespan starts (APP-5); 4.2.7 also looks a read's URI up before its middleware,
+  # which the plugin layer's read scopes (APP-19) are placed for.
+  "fastmcp>=4.2.8,<5",
+  # The plugin layer reads command and agent frontmatter itself.
+  "pyyaml>=6,<7",
+  # The config's sections and its schema are pydantic models.
+  "pydantic>=2.12,<3",
+]
+
+[project.optional-dependencies]
+# The store and the bus (kubed.mcp.store, kubed.mcp.bus): redis for the redis engine,
+# burner-redis for memory. The range is the one pydocket and fastmcp-tasks take, so the
+# two share one install.
+store = [
+  "redis>=6.2,!=8.1.0,<9",
+  "burner-redis>=0.1.7,<0.2",
+]
+# Background tasks (TaskConfig, TasksExtension), re-exported by kubed.mcp.protocol.
+tasks = [
+  "fastmcp[tasks]>=4.2.8,<5",
+  "kubed-mcp[store]",
+]
+# Telemetry (the telemetry area of the spec), installed by servers' images only.
+# pyroscope-io's floor is the first release with memory profiling (mem_enabled), 1.2.0.
+# The OpenTelemetry floors are the versions tested. The exporter is the HTTP one alone:
+# opentelemetry-distro[otlp] would pull in gRPC. _otel imports the SDK directly, so it
+# is named, not left to the distro. The Prometheus exporter is what
+# OTEL_METRICS_EXPORTER=prometheus loads.
+telemetry = [
+  "pyroscope-io>=1.2,<3",
+  "opentelemetry-distro>=0.67b1,<1",
+  "opentelemetry-sdk>=1.46.1,<2",
+  "opentelemetry-exporter-otlp-proto-http>=1.46.1,<2",
+  "opentelemetry-exporter-prometheus>=0.67b1,<1",
+  "opentelemetry-instrumentation-logging>=0.67b1,<1",
+  "pyroscope-otel>=1.1,<2",
+]
+
+[build-system]
+requires = ["setuptools>=77.0.3", "setuptools_scm[toml]>=6.2"]
+build-backend = "setuptools.build_meta"
+
+[project.urls]
+Homepage = "https://github.com/kubed-io/kumiki"
+Documentation = "https://github.com/kubed-io/kumiki/wiki"
+Repository = "https://github.com/kubed-io/kumiki"
+Issues = "https://github.com/kubed-io/kumiki/issues"
+Changelog = "https://github.com/kubed-io/kumiki/blob/main/modules/mcp/CHANGELOG.md"
+
+[project.entry-points."stores.mcp.kubed.io"]
+memory = "kubed.mcp.store:MemoryEngine"
+redis = "kubed.mcp.store:RedisEngine"
+
+[project.entry-points."loaders.mcp.kubed.io"]
+file = "kubed.mcp.plugins:LocalLoader"
+
+# The version is the module's own tag, mcp/v1.2.3; nothing in the tree states it.
+[tool.setuptools_scm]
+root = "../.."
+tag_regex = "^mcp/v(?P<version>.+)$"
+git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "mcp/v*"]
+
+[tool.setuptools]
+# The module's folder is the package, so nothing sits between it and the code. Each folder of
+# code is listed: setuptools implies none. `kubed` itself is a namespace, and never listed.
+package-dir = { "kubed.mcp" = "." }
+packages = ["kubed.mcp"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+# PEP 561: consumers' type checkers read the inline types, so Inject[T] is T.
+"kubed.mcp" = ["py.typed"]

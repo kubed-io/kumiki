@@ -1,0 +1,467 @@
+"""Background tasks beside the store: ``TasksComponent`` runs FastMCP's extension.
+
+The protocol, the ``tasks/*`` methods and the worker are FastMCP's; this module only
+gives the extension its arguments from the component and the store's engine. It
+imports no ``fastmcp_tasks`` or ``docket`` at module level: the extension class is
+made when a ``TasksComponent`` is, and needs ``kubed-mcp[tasks]``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import functools
+import logging
+import math
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from datetime import timedelta
+from typing import TYPE_CHECKING, Any, cast
+
+from pydantic import BaseModel, SecretStr
+
+from ._builtins import StoreSettings
+from ._carry import _Carry
+from .components import Component
+from .container import SINGLETON, WORKER, Recipe, name_of
+from .redis import RedisSettings
+
+if TYPE_CHECKING:
+    from docket import Docket
+    from starlette.requests import Request
+
+    from .app import QuickMCP
+
+__all__ = ["Docket", "TasksComponent", "heartbeat"]
+
+_log = logging.getLogger("kubed.mcp.tasks")
+
+# The FastMCP and Starlette this module reaches into where they have no argument; a test
+# for each fails when one moves:
+# - the encryption key (``fastmcp_tasks.settings.tasks_settings.encryption_key``,
+#   process-wide);
+# - the worker's scheduling resolution (``server._worker.scheduling_resolution``);
+# - ``docket_lifespan`` awaiting nothing between ``create_task(worker.run_forever())``
+#   and its yield, which puts ``work``'s registration before the worker's first step;
+# - ``_own_docket`` writing ``server._docket`` and ``server._worker``, which
+#   FastMCP's handlers read;
+# - Starlette's ``Request`` caching its headers in ``_headers`` over
+#   ``scope["headers"]`` (``_carry._Carry`` edits the list, then drops that cache);
+# - ``fastmcp_tasks.context.get_task_context()`` (not in ``__all__``), None for a key
+#   that isn't FastMCP's (a ``work`` function), and its ``task_scope``, None when no
+#   access token was behind the call (``_signin._off_request`` reads both);
+# - the snapshot's restore setting the background headers that
+#   ``get_http_headers()`` reads in a worker, empty when it restored none;
+# - the auth provider's app-wide ``AuthenticationMiddleware`` setting ``scope["user"]``
+#   on custom routes too, an ``AuthenticatedUser`` for a bearer that gets in
+#   (``_signin.refused`` and ``_signin.current`` read it).
+_FASTMCP_CHECKED = "fastmcp 4.2.11, fastmcp-tasks 4.2.11, pydocket 0.36.3"
+
+_NEEDS_EXTRA = "needs the tasks extra: pip install 'kubed-mcp[tasks]'"
+
+
+@functools.cache
+def _extension_class() -> type:
+    """``_Tasks``, the ``TasksExtension`` subclass, made on first use."""
+    try:
+        from docket import Docket as docket_class
+        from fastmcp_tasks import TasksExtension
+        from fastmcp_tasks.settings import tasks_settings
+    except ImportError as error:
+        raise ImportError(f"TasksComponent {_NEEDS_EXTRA}") from error
+
+    class _Tasks(TasksExtension):  # type: ignore[misc]
+        """Overrides only ``lifespan``: the encryption key and the resolution."""
+
+        def __init__(
+            self,
+            *,
+            encryption_key: SecretStr | None,
+            container: Any,
+            before_drain: Sequence[Callable[[], Awaitable[None]]],
+            work: Sequence[Callable[..., Any]],
+            **settings: Any,
+        ) -> None:
+            super().__init__(**settings)
+            self._encryption_key = encryption_key
+            self._container = container
+            self._before_drain = before_drain
+            self._work = work
+
+        def clone(self):
+            # Mirrors fastmcp_tasks.extension.TasksExtension.clone (deepcopy, provider
+            # shared, server unbound), plus what must stay by reference, the container
+            # and a bound method's instance: a change there is to be noticed here.
+            kept = {id(self._container): self._container}
+            for each in (*self._before_drain, *self._work):
+                kept[id(each)] = each
+            provider = self._credential_provider
+            kept[id(provider)] = provider
+            extension = copy.deepcopy(self, kept)
+            extension._server_ref = None
+            return extension
+
+        @asynccontextmanager
+        async def lifespan(self):
+            # TasksExtension takes no key: fastmcp-tasks reads this process-wide
+            # setting on every snapshot. None included, so FASTMCP_TASKS_ENCRYPTION_KEY
+            # is never read.
+            earlier = tasks_settings.encryption_key
+            tasks_settings.encryption_key = self._encryption_key
+            try:
+                async with AsyncExitStack() as stack:
+                    # A work function (or a task=True tool's body) runs on the worker,
+                    # outside any request: the worker's task, created while the
+                    # lifespans below are entered, inherits the container to resolve
+                    # from. Reset before serving, so a request handler (which under
+                    # run() inherits this context) never sees it.
+                    token = WORKER.set(self._container)
+                    try:
+                        await stack.enter_async_context(super().lifespan())
+                        # No await before the worker's first step reads its resolution
+                        # and its Docket's tasks.
+                        self._set_resolution()
+                        docket = self.server._docket  # type: ignore[attr-defined]
+                        if docket is not None:
+                            for fn in self._work:
+                                docket.register(fn)
+                        elif self._work:
+                            await stack.enter_async_context(
+                                _own_docket(
+                                    self.server, self.docket_settings, self._work
+                                )
+                            )
+                    finally:
+                        WORKER.reset(token)
+                    await stack.enter_async_context(self._serving_docket())
+                    yield
+            finally:
+                tasks_settings.encryption_key = earlier
+
+        @asynccontextmanager
+        async def _serving_docket(self):
+            container = self._container
+            docket = self.server._docket  # type: ignore[attr-defined]
+            if docket is None:
+                container.register(docket_class, Recipe(_no_docket, SINGLETON))
+            else:
+                container.provide(docket_class, docket)
+            try:
+                yield
+            finally:
+                # Still inside the Docket's lifespan: FastMCP's drain cancels
+                # the worker when this block exits.
+                try:
+                    await self._run_before_drain()
+                finally:
+                    container.register(docket_class, Recipe(_not_serving, SINGLETON))
+
+        async def _run_before_drain(self) -> None:
+            for fn in self._before_drain:
+                try:
+                    await self._container.call(fn)
+                except Exception as error:  # noqa: BLE001  # TSK-5: never raised
+                    # The type only: the text may carry what the fn held.
+                    _log.error(
+                        "tasks: before_drain %s raised %s",
+                        name_of(fn),
+                        type(error).__name__,
+                    )
+
+        def _set_resolution(self) -> None:
+            server = self.server
+            interval = self.docket_settings.minimum_check_interval
+            try:
+                worker = server._worker  # type: ignore[attr-defined]
+            except AttributeError:
+                _log.warning(
+                    "tasks: the worker's scheduling resolution stays docket's default: "
+                    "the server has no _worker (%s)",
+                    _FASTMCP_CHECKED,
+                )
+                return
+            if worker is None:  # no task tool, so no worker
+                return
+            if not hasattr(worker, "scheduling_resolution"):
+                _log.warning(
+                    "tasks: the worker's scheduling resolution stays docket's default: "
+                    "the worker has no scheduling_resolution (%s)",
+                    _FASTMCP_CHECKED,
+                )
+                return
+            worker.scheduling_resolution = interval
+
+    return _Tasks
+
+
+@asynccontextmanager
+async def _own_docket(
+    server: Any, settings: Any, work: Sequence[Callable[..., Any]]
+) -> AsyncIterator[None]:
+    """A Docket and a Worker for ``work`` alone, as ``docket_lifespan`` runs them for
+    task tools (QUE-3): FastMCP starts none when the server has no task tool."""
+    from docket import Docket as docket_class
+    from docket import Worker
+
+    # No credential_provider: TasksComponent configures none today.
+    async with docket_class(
+        name=settings.name, url=settings.url, execution_ttl=settings.execution_ttl
+    ) as docket:
+        server._docket = docket
+        try:
+            for fn in work:
+                docket.register(fn)
+            options: dict[str, Any] = {
+                "concurrency": settings.concurrency,
+                "redelivery_timeout": settings.redelivery_timeout,
+                "reconnection_delay": settings.reconnection_delay,
+                "minimum_check_interval": settings.minimum_check_interval,
+                "parent_task_spans": settings.parent_task_spans,
+            }
+            if settings.worker_name:
+                options["name"] = settings.worker_name
+            async with Worker(docket, **options) as worker:
+                worker.scheduling_resolution = settings.minimum_check_interval
+                server._worker = worker
+                try:
+                    running = asyncio.create_task(worker.run_forever())
+                    try:
+                        yield
+                    finally:
+                        running.cancel()
+                        with suppress(asyncio.CancelledError):
+                            await running
+                finally:
+                    server._worker = None
+        finally:
+            server._docket = None
+
+
+def _not_serving() -> Any:
+    raise LookupError(
+        "Docket resolves only while the server serves: "
+        "FastMCP starts it after the components"
+    )
+
+
+def _no_docket() -> Any:
+    raise LookupError(
+        "FastMCP started no Docket: the server has no task=True tool "
+        "and the tasks component no work"
+    )
+
+
+def _callables(name: str, given: Sequence[Any]) -> tuple[Any, ...]:
+    if isinstance(given, str | bytes) or not hasattr(given, "__iter__"):
+        raise TypeError(f"{name}= takes a sequence of callables")
+    checked = tuple(given)
+    for each in checked:
+        if not callable(each):
+            raise TypeError(f"{name}= takes callables, got {type(each).__name__}")
+    return checked
+
+
+def _count(name: str, value: object) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ValueError(f"{name}= takes an int, got {type(value).__name__}")
+    if value < 1:
+        raise ValueError(f"{name}= must be 1 or more, got {value!r}")
+    return value
+
+
+def _seconds(name: str, value: object) -> float:
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        raise ValueError(
+            f"{name}= takes a number of seconds, got {type(value).__name__}"
+        )
+    # The first line catches NaN (it fails every comparison) and 0 or less; the second
+    # catches inf. Comparisons never overflow, even on a huge int.
+    if not (value > 0) or value == math.inf:
+        raise ValueError(
+            f"{name}= must be a finite number of seconds above 0, got {value!r}"
+        )
+    # Past the bound but too big to hold: a huge int, or a float past timedelta's days.
+    try:
+        timedelta(seconds=value)
+    except OverflowError:
+        raise ValueError(f"{name}= is too large, got {value!r}") from None
+    return float(value)
+
+
+def _key(value: object) -> SecretStr | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        value = SecretStr(value)
+    elif not isinstance(value, SecretStr):
+        raise ValueError(
+            f"encryption_key= takes a str or a SecretStr, got {type(value).__name__}"
+        )
+    if not value.get_secret_value():
+        raise ValueError(
+            "encryption_key= is empty: pass None to leave the snapshots unencrypted"
+        )
+    return value
+
+
+class TasksComponent(Component):
+    """Runs FastMCP's ``TasksExtension`` on the store's engine (``memory`` or
+    ``redis``), with Docket named ``<store_prefix>-tasks``."""
+
+    def __init__(
+        self,
+        *,
+        concurrency: int = 10,
+        check_interval: float = 0.05,
+        execution_ttl: float = 900,
+        encryption_key: SecretStr | str | None = None,
+        before_drain: Sequence[Callable[[], Awaitable[None]]] = (),
+        carry: Callable[[Request], Mapping[str, str | None]] | None = None,
+        work: Sequence[Callable[..., Any]] = (),
+    ) -> None:
+        _extension_class()
+        self._concurrency = _count("concurrency", concurrency)
+        self._check_interval = _seconds("check_interval", check_interval)
+        self._execution_ttl = _seconds("execution_ttl", execution_ttl)
+        self._encryption_key = _key(encryption_key)
+        self._before_drain = _callables("before_drain", before_drain)
+        if carry is not None and not callable(carry):
+            raise TypeError(f"carry= takes a callable, got {type(carry).__name__}")
+        self._carry = carry
+        self._work = _callables("work", work)
+
+    def register(self, mcp: QuickMCP, section: BaseModel | None) -> None:
+        store = cast("StoreSettings", mcp._provided[StoreSettings])
+        if store.engine == "memory":
+            url = "memory://"
+        elif store.engine == "redis":
+            redis = cast("RedisSettings", mcp._provided[RedisSettings])
+            url = redis.url.get_secret_value()
+        else:
+            raise ValueError(
+                "TasksComponent runs Docket on the memory or redis store engine, "
+                f"not {store.engine!r}"
+            )
+        name = f"{mcp.store_prefix}-tasks"
+        from docket import Docket as docket_class
+
+        # A singleton recipe, so resolve() runs it and its reason reaches the caller
+        # (a factory that raises is never cached).
+        mcp._container.register(docket_class, Recipe(_not_serving, SINGLETON))
+        if self._carry is not None:
+            mcp.add_middleware(_Carry(self._carry))
+        mcp.add_extension(
+            _extension_class()(
+                url=url,
+                name=name,
+                concurrency=self._concurrency,
+                minimum_check_interval=timedelta(seconds=self._check_interval),
+                execution_ttl=timedelta(seconds=self._execution_ttl),
+                container=mcp._container,
+                before_drain=self._before_drain,
+                work=self._work,
+                encryption_key=self._encryption_key,
+            )
+        )
+
+
+def __getattr__(name: str) -> Any:
+    if name == "Docket":
+        try:
+            from docket import Docket as docket_class
+        except ImportError as error:
+            raise ImportError(f"Docket {_NEEDS_EXTRA}") from error
+        return docket_class
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+# -- heartbeat
+
+
+class Beat:
+    """What ``heartbeat`` yields: ``now()`` reports at once and restarts the timer."""
+
+    def __init__(
+        self, report: Callable[[str | None], Awaitable[None]], wake: asyncio.Event
+    ) -> None:
+        self._report = report
+        self._wake = wake
+
+    async def now(self, message: str | None = None) -> None:
+        """Report now, as on a step change; the next timed report counts from here."""
+        await self._report(message)
+        self._wake.set()
+
+
+@asynccontextmanager
+async def heartbeat(
+    ctx: Any,
+    *,
+    every: float = 15.0,
+    message: str | Callable[[], str],
+    total: float | None = None,
+    progress: Callable[[], float] | None = None,
+) -> AsyncIterator[Beat]:
+    """Report progress through ``ctx.report_progress`` while the block runs (TSK-10).
+
+    Reports on entry, then every ``every`` seconds. FastMCP routes each report (TSK-11).
+    """
+    if every <= 0:
+        raise ValueError(f"every must be above 0, not {every!r}")
+    wake = asyncio.Event()
+    if ctx is None:
+
+        async def nothing(message: str | None) -> None:
+            return None
+
+        yield Beat(nothing, wake)
+        return
+
+    started = time.monotonic()
+    last = -math.inf
+    warned = False
+    closed = False
+    lock = asyncio.Lock()
+
+    async def report(override: str | None) -> None:
+        nonlocal last, warned
+        async with lock:
+            if closed:
+                return
+            try:
+                text = override
+                if text is None:
+                    text = message() if callable(message) else message
+                value = progress() if progress else time.monotonic() - started
+                if last > -math.inf:
+                    value = max(value, math.nextafter(last, math.inf))
+                last = value
+                await ctx.report_progress(value, total, text)
+            except Exception as error:  # noqa: BLE001 - a report never fails the block
+                if not warned:
+                    warned = True
+                    _log.warning("heartbeat report failed: %s", type(error).__name__)
+
+    beat = Beat(report, wake)
+
+    async def loop() -> None:
+        # Not asyncio.wait_for: on 3.11 it drops a cancel that lands as its
+        # wait ends (#278).
+        while not closed:
+            try:
+                async with asyncio.timeout(every):
+                    await wake.wait()
+            except TimeoutError:
+                await report(None)
+            else:
+                wake.clear()
+
+    await report(None)
+    task = asyncio.create_task(loop())
+    try:
+        yield beat
+    finally:
+        closed = True
+        task.cancel()
+        await asyncio.wait([task])
