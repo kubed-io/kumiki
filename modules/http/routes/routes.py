@@ -92,10 +92,6 @@ class Routes:
 class Error(BaseModel):
     """The body of an answer a route's ``errors`` describe."""
 
-    # What a document calls this class when another model shares its name, so not this
-    # module's own.
-    __module__ = "kubed.mcp.openapi"
-
     error: str
     detail: str | None = None
 

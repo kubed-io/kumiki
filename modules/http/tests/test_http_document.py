@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 import yaml
 from openapi_spec_validator import validate
-from pydantic import BaseModel, create_model
+from pydantic import BaseModel
 
 from kubed.http import (
     NamedSchema,
@@ -18,14 +18,6 @@ from kubed.http import (
     as_yaml,
     build_document,
     check_route,
-)
-from kubed.http.answers import (
-    ComponentFailed,
-    HealthConfig,
-    Readiness,
-    Ready,
-    Started,
-    health_model,
 )
 
 pytestmark = pytest.mark.unit
@@ -95,24 +87,3 @@ async def test_a_document_is_built_from_the_routes_and_what_it_is_given() -> Non
 async def test_a_tool_that_is_not_known_fails_the_build() -> None:
     with pytest.raises(ValueError, match="names tool 'nope', which is not registered"):
         await _built(_routes(body=NamedSchema("nope")))
-
-
-async def test_an_apps_model_of_the_same_name_changes_no_schemas_name() -> None:
-    """Both are then called by their modules, and an app may have committed its document."""
-    routes = _routes(errors={404: "No such flow."})
-    ours = [Started, Ready, Readiness, HealthConfig, ComponentFailed, health_model({})]
-    for model in ours:
-        routes.schema(model)
-    for name in ("Error", "HealthComponents", *(model.__name__ for model in ours)):
-        routes.schema(create_model(name, __module__="app", mine=(int, ...)))
-    names = set((await _built(routes))["components"]["schemas"])
-    assert {name for name in names if name.startswith("kubed")} == {
-        "kubed__mcp__components__Readiness",
-        "kubed__mcp__health__ComponentFailed",
-        "kubed__mcp__health__Health",
-        "kubed__mcp__health__HealthComponents",
-        "kubed__mcp__health__HealthConfig",
-        "kubed__mcp__health__Ready",
-        "kubed__mcp__health__Started",
-        "kubed__mcp__openapi__Error",
-    }

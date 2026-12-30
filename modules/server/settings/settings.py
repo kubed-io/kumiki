@@ -17,10 +17,6 @@ class ServerSettings(Config):
     document restates ``openapi = Field(False, env="OPENAPI", arg="--openapi")``.
     """
 
-    # What a config schema calls this class when another section shares its name, so not
-    # this module's own.
-    __module__ = "kubed.mcp._builtins"
-
     host: str = Field(
         "127.0.0.1",
         doc="The address an HTTP transport listens on.",
