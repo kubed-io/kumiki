@@ -29,6 +29,26 @@ uv run ruff check .
 uv run ruff format .
 ```
 
+## The examples
+
+[`examples/`](examples) holds three hello-world apps built on kubed-mcp, for [MCP](examples/mcp),
+[HTTP](examples/http) and the [command line](examples/cli). They are there to copy from, and their
+tests show that the modules still work together. None is published.
+
+Their tests run with everything else, or alone:
+
+```sh
+uv run pytest examples
+```
+
+Each has a console script to run by hand, such as:
+
+```sh
+uv run kubed-example-cli greet --name you
+```
+
+Their READMEs show the rest.
+
 ## Where things live
 
 | Path | Holds |
@@ -36,6 +56,7 @@ uv run ruff format .
 | [`modules/`](modules) | one folder for each library, each a [PyPI][] project with its own version |
 | [`plugin/`](plugin) | the skills that [devtools](#the-plugin-and-devtools) serves |
 | `docs/` | the [wiki][] as a git submodule: the guides, and the spec and plans under `superpowers/` |
+| [`examples/`](examples) | the example apps |
 | [`scripts/`](scripts) | what CI and contributors run |
 | [`.github/`](.github) | the workflows, [Dependabot][], [zizmor][] and the review instructions |
 | [`.links/`](.links) | a symlink to each module, so that an editor can follow `kubed.<module>` |
