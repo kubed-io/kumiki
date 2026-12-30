@@ -1,8 +1,9 @@
-"""What is kept is built, held and closed in a task of its own (RULE-3, 38, 39, 45)."""
+"""What is kept is built, held and closed in a task of its own (RULE-3, 5, 38, 39, 45)."""
 
 from __future__ import annotations
 
 import asyncio
+import threading
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from inspect import Parameter, Signature
@@ -158,6 +159,17 @@ async def test_a_session_gets_the_value_it_is_kept_by_from_the_callers_context()
     c = with_session(factory)
     assert await asyncio.create_task(ask_as("alice", c, A)) == ["alice"]
     assert await asyncio.create_task(ask_as("bob", c, A)) == ["bob"]
+
+
+def test_build_now_keeps_nothing_of_the_askers_context():
+    seen: list[str] = []
+    c = container(A=lambda: seen.append(WHO.get()) or A())
+    token = WHO.set("alice")
+    try:
+        c.build_now(needing(B, a=A))
+    finally:
+        WHO.reset(token)
+    assert seen == ["nobody"]
 
 
 # -- one build for everyone who asks (RULE-39)
@@ -543,3 +555,80 @@ def test_what_ended_with_its_loop_is_built_again_on_the_next():
 
     assert asyncio.run(again()) is not first
     assert log[-2:] == ["a opened", "a closed"]
+
+
+# -- one of each, with no event loop (RULE-5)
+
+
+def test_two_threads_build_one_singleton():
+    made: list[Any] = []
+    begun, go = threading.Event(), threading.Event()
+
+    def factory() -> Any:
+        made.append(A())
+        begun.set()
+        go.wait(0.2)  # long enough for the second thread to come in, when it can
+        return made[-1]
+
+    c = container(A=factory)
+    got: list[Any] = []
+
+    def ask() -> None:
+        c.build_now(_taking(got))
+
+    threads = [threading.Thread(target=ask) for _ in range(2)]
+    threads[0].start()
+    assert begun.wait(1)
+    threads[1].start()
+    threads[1].join(0.05)
+    go.set()
+    for thread in threads:
+        thread.join(1)
+    assert len(made) == 1 and got[0] is got[1] is c.built[A]
+
+
+def _taking(got: list[Any]) -> Any:
+    def take(a: A) -> None:
+        got.append(a)
+
+    return take
+
+
+def test_two_threads_that_need_each_others_are_both_told():
+    c = container(A=needing(A, c=C, b=B), B=needing(B, d=D, a=A))
+    both = threading.Barrier(2, timeout=1)
+    c.register(C, Recipe(lambda: both.wait(), SINGLETON))
+    c.register(D, Recipe(lambda: both.wait(), SINGLETON))
+    told: list[str] = []
+
+    def ask(key: Any) -> None:
+        try:
+            c.build_now(needing(object, wanted=key))
+        except TypeError as error:
+            told.append(str(error))
+
+    threads = [threading.Thread(target=ask, args=(key,), daemon=True) for key in (A, B)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(1)
+    assert sorted(told) == ["A -> B -> A is a cycle", "B -> A -> B is a cycle"]
+
+
+async def test_a_thread_and_a_resolve_get_one_singleton():
+    begun, go = threading.Event(), threading.Event()
+
+    def factory() -> Any:
+        if threading.current_thread() is not threading.main_thread():
+            begun.set()
+            go.wait(1)
+        return A()
+
+    c = container(A=factory)
+    got: list[Any] = []
+    thread = asyncio.create_task(asyncio.to_thread(c.build_now, _taking(got)))
+    await asyncio.to_thread(begun.wait, 1)
+    resolved = await soon(c.resolve(A))
+    go.set()
+    await soon(thread)
+    assert got == [resolved]

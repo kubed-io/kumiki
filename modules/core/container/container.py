@@ -25,6 +25,7 @@ import functools
 import inspect
 import math
 import sys
+import threading
 import typing
 from collections.abc import Iterable, Mapping
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
@@ -128,8 +129,8 @@ class _Kept:
             raise self.keeper._refusal(self.key)
         del self.keeper.building[self.key]
         self.keeper.stack.push_async_callback(self.close)
-        self.keeper.built[self.key] = value
-        self.ready.set_result(value)
+        # A thread in build_now may have been first: everyone gets that one (RULE-5).
+        self.ready.set_result(self.keeper.built.setdefault(self.key, value))
 
     def _ended(self, task: asyncio.Task[None]) -> None:
         if self.ready.done():
@@ -302,6 +303,7 @@ class Container(_Keeper):
         self.values: dict[Any, Any] = {}
         self.overrides: dict[Any, Any] = {}
         self.sessions: dict[tuple[Any, Any], _Session] = {}
+        self.locks: dict[Any, threading.RLock] = {}  # build_now's, one for each key
 
     def register(self, key: Any, recipe: Recipe) -> None:
         self.values.pop(key, None)
@@ -474,10 +476,15 @@ class Container(_Keeper):
         kwargs = self._arguments_now(recipe.factory, (*path, key))
         if recipe.lifetime != SINGLETON:
             return self._made_now(key, recipe.factory(**kwargs))
-        made = self._made_now(key, recipe.factory(**kwargs))
-        self.built[key] = made
-        self.stack.callback(self.built.pop, key, None)
-        return made
+        # Its needs are there by now, so two threads never wait for each other's.
+        with self.locks.setdefault(key, threading.RLock()):
+            if key in self.built:
+                return self.built[key]
+            # A context of its own, as a task of its own has (RULE-38).
+            made = Context().run(lambda: recipe.factory(**kwargs))
+            built = self.built.setdefault(key, self._made_now(key, made))
+            self.stack.callback(self.built.pop, key, None)
+            return built
 
     def _made_now(self, key: Any, made: Any) -> Any:
         """``made``, refused when it has to be awaited or entered."""

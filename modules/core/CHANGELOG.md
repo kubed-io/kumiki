@@ -26,3 +26,4 @@ All notable changes to `kubed-core` are listed here, in the format of
 
 - Two tasks that ask for two things that need each other get the error that names the loop. They waited forever.
 - Closing the container goes on when a session fails to close, and ends a build that is under way.
+- Two threads that build with `build_now` at once get the same singleton, and it is built without the context of whoever asked.
