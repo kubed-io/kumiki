@@ -11,7 +11,7 @@ from typing import Annotated
 import pytest
 from pydantic import BaseModel, ConfigDict, SecretBytes, SecretStr
 from pydantic import Field as PydanticField
-from test_connections import Vault
+from vault_provider import Vault
 
 from kubed.config import Config, Field, config
 from kubed.core.resources.connections import PROVIDERS
@@ -52,7 +52,7 @@ def load(path: Path | None = None, argv: list[str] | None = None, **environ: str
 
 
 class OffLoop(Vault):
-    """test_connections' ``Vault``, which fails a read made on an event loop (CON-6)."""
+    """vault_provider's ``Vault``, which fails a read made on an event loop (CON-6)."""
 
     def read(self, connection, url: str) -> str:
         try:

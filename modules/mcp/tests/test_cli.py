@@ -18,8 +18,8 @@ from typing import Annotated, Any
 
 import pytest
 from pydantic import AliasChoices, BaseModel, RootModel, SecretStr, create_model
-from test_connections import Vault
 from typing_extensions import TypedDict
+from vault_provider import Vault
 
 from kubed.core.resources.connections import PROVIDERS
 from kubed.mcp import (
@@ -139,7 +139,7 @@ def _vaulted(loaded: LoadedConfig) -> QuickMCP:
 
 @pytest.fixture
 def vault():
-    """test_connections' ``Vault`` as ``vault``, holding nothing."""
+    """vault_provider's ``Vault`` as ``vault``, holding nothing."""
     for kept in (Vault.ANSWERS, Vault.BUILT, Vault.READS):
         kept.clear()
     with PROVIDERS.add("vault", Vault):
