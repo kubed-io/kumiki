@@ -44,6 +44,9 @@ dependencies = [
   "pyyaml>=6,<7",
   # The config's sections and its schema are pydantic models.
   "pydantic>=2.12,<3",
+  # The container and the app import it. With 4.17.0 a stdio server doesn't begin its stop on
+  # SIGTERM: test_a_second_sigterm_during_a_slow_stop_kills_at_once.
+  "anyio>=4.9,<4.17",
 ]
 
 [project.optional-dependencies]

@@ -20,8 +20,7 @@ uv run pytest modules/core
 
 The order is shuffled on every run, and the seed is printed at the top: `--randomly-seed=<seed>`
 repeats that order. A test that runs on [Redis][] skips that leg unless `STORE_TEST_REDIS_URL` names
-a Redis it can write to. On macOS, `test_a_second_sigterm_during_a_slow_stop_kills_at_once` in
-`modules/mcp` fails.
+a Redis it can write to.
 
 Lint and format with [ruff][]. CI checks both:
 
