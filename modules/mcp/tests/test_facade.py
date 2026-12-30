@@ -553,3 +553,25 @@ def test_client_is_not_exported_from_the_package() -> None:  # CLT-16
     import kubed.mcp
 
     assert "Client" not in kubed.mcp.__all__
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("kubed.mcp._wait", "kubed.mcp.resources.wait"),
+        ("kubed.mcp.agents", "kubed.mcp.plugins.agents"),
+        ("kubed.mcp.client", "kubed.mcp.delivery.client"),
+        ("kubed.mcp.gateway", "kubed.mcp.delivery.gateway"),
+        ("kubed.mcp.generate", "kubed.mcp.docs.generate"),
+        ("kubed.mcp.health", "kubed.mcp.serving.health"),
+        ("kubed.mcp.inject", "kubed.mcp.container.inject"),
+        ("kubed.mcp.openapi", "kubed.mcp.serving.openapi"),
+        ("kubed.mcp.prompts", "kubed.mcp.plugins.prompts"),
+        ("kubed.mcp.request", "kubed.mcp.delivery.request"),
+        ("kubed.mcp.rules", "kubed.mcp.plugins.rules"),
+        ("kubed.mcp.skills", "kubed.mcp.plugins.skills"),
+    ],
+)
+def test_an_old_path_is_the_module_its_code_moved_to(old: str, new: str) -> None:
+    """So an app's patch of a name at the old path reaches the code."""
+    assert importlib.import_module(old) is importlib.import_module(new)

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import sys
+from importlib import import_module
+
 from .plugins.agents import (  # noqa: F401  (re-exported)
     AGENT_NOT_FOUND,
     EXTENSION_ID,
@@ -18,3 +21,6 @@ from .plugins.agents import (  # noqa: F401  (re-exported)
 )
 
 __all__ = ["EXTENSION_ID", "META_KEY", "Agent", "AgentsExtension", "parse_agent"]
+
+# The module itself under its old path, so a patch of a name here reaches the code.
+sys.modules[__name__] = import_module(".plugins.agents", __package__)

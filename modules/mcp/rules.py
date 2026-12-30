@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import sys
+from importlib import import_module
+
 from .plugins.rules import (  # noqa: F401  (re-exported)
     EXTENSION_ID,
     GLOB_KEYS,
@@ -25,3 +28,6 @@ __all__ = [
     "parse_rule",
     "rule_meta",
 ]
+
+# The module itself under its old path, so a patch of a name here reaches the code.
+sys.modules[__name__] = import_module(".plugins.rules", __package__)
