@@ -4,19 +4,20 @@
 # PyPI has for kubed-mcp, and a module can depend on one that isn't released.
 set -euo pipefail
 
-constraints=$(mktemp)
-trap 'rm -f "$constraints"' EXIT
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 for wheel in dist/kubed_*.whl; do
   file=$(basename "$wheel" .whl)
   name=${file%%-*}
   version=${file#*-}
-  echo "${name//_/-}==${version%%-*}" >> "$constraints"
+  echo "${name//_/-}==${version%%-*}" >> "$work/constraints.txt"
 done
 
 for module in modules/*/; do
   name=$(basename "$module")
   wheel=$(echo dist/kubed_"$name"-*.whl)
-  uv run --isolated --no-project --prerelease allow --find-links dist \
-    --constraints "$constraints" --with "$wheel" \
-    python -c "import kubed.$name as m; print(m.__name__, m.__version__)"
+  uv venv --quiet "$work/$name"
+  uv pip install --quiet --python "$work/$name" --prerelease allow --find-links dist \
+    --constraint "$work/constraints.txt" "$wheel"
+  "$work/$name/bin/python" -c "import kubed.$name as m; print(m.__name__, m.__version__)"
 done

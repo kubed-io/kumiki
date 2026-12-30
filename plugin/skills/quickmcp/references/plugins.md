@@ -172,7 +172,7 @@ For a server whose plugins change while it runs (mcp-kb):
   from 0.16, `<plugin>:<skill>/<path>` into served addresses (**spec** PLUG-56, PLUG-60), in
   every text file of a skill. mcp-kb doesn't use it yet: its own rewriter covers only a root `SKILL.md`, agent and
   command bodies (**code** mcp-kb `skills.py` at ba48d97). Which link forms survive both: the
-  providers skill's `claude/references/plugins.md`, "Links between skills". Rewriters run when
+  providers skill of [kubed-harness](https://github.com/kubed-io/talent-show/tree/main/plugins/kubed-harness), `claude/references/plugins.md`, "Links between skills". Rewriters run when
   a build is made, never on a read, so a skill's digests, its `_manifest` and its reads
   agree; a middleware that rewrote a `skill://` file on read would break every client that
   verifies a skill (**spec** PLUG-56; **code** mcp-kb `AGENTS.md`).

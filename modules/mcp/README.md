@@ -228,6 +228,9 @@ the skill at `http://127.0.0.1:8000/mcp`. Without `--transport`, the server spea
 client that starts it. It listens on 127.0.0.1 unless you pass `--host 0.0.0.0`, which a container
 needs.
 
+For a server this small that is in daily use, read [`kubed-devtools`][devtools]: one file that serves
+this repository's own plugin to the agents who work on it.
+
 📖 [Getting started][wiki-getting-started] builds this server step by step and connects it to
 Claude Code.
 
@@ -265,6 +268,7 @@ Claude Code.
 
 MIT. See [LICENSE][license].
 
+[devtools]: https://github.com/kubed-io/kumiki/tree/main/modules/devtools
 [A2A]: https://a2a-protocol.org/
 [Agent Skills]: https://agentskills.io/
 [agents]: https://github.com/kubed-io/quick-mcp/blob/main/AGENTS.md

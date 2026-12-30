@@ -83,7 +83,7 @@ resolved: `resources`, `listed`, `via`, `prefix`, `extensions`, `client`, `max` 
 `skills` (how many listed, how many cut) (**spec** DLV-11). Key on `via`, not on the
 declared extensions (**spec** DLV-11). The string is prefixed for a gateway after `fn`
 returns (**spec** DLV-11, GW-5). Claude Code cuts instructions at 4,096 characters
-(the providers skill's `claude/references/mcp.md`), so point at an index instead of listing. What the request resolved is
+(the providers skill of [kubed-harness](https://github.com/kubed-io/talent-show/tree/main/plugins/kubed-harness), `claude/references/mcp.md`), so point at an index instead of listing. What the request resolved is
 echoed as `_meta["io.kubed/delivery"]` (**spec** DLV-12).
 
 ## Per-client defaults
@@ -140,4 +140,4 @@ address that already carries it isn't prefixed again (**spec** GW-13).
 
 `delivery.md`, `gateway.md` and `client.md` in the spec; `kubed/mcp/delivery.py`,
 `gateway.py` and `client.py` at main. For what Claude Code does with resources and
-subagents, the providers skill in this plugin (`claude/references/mcp.md`).
+subagents, the providers skill of [kubed-harness](https://github.com/kubed-io/talent-show/tree/main/plugins/kubed-harness) (`claude/references/mcp.md`).
