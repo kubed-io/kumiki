@@ -31,11 +31,19 @@ from pydantic import (
     model_validator,
 )
 
-from kubed.config import Config, ConfigError, Field, NoDecode, Source, config
-from kubed.mcp._config import _compose, _load, config_schema
+from kubed.config import (
+    Config,
+    ConfigError,
+    Field,
+    NoDecode,
+    Source,
+    config,
+    config_schema,
+)
+from kubed.config.composition.compose import _compose
+from kubed.config.loading.load import _load
 
-# Serve (PORT, --port) and Tel (the key telemetry) would clash with the built-ins.
-pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("no_builtins")]
+pytestmark = pytest.mark.unit
 
 
 # -- items
@@ -1178,15 +1186,6 @@ def test_a_default_instance_merges_under_the_key_its_field_accepts(tmp_path) -> 
 def test_a_section_error_with_several_names_below_it_names_the_kind_only() -> None:
     with pytest.raises(ValueError, match=r"  pair \(env\): .*a and b differ"):
         load(Pair, environ={"PAIR_A": "1", "PAIR_B": "2"})
-
-
-# -- the public names
-
-
-def test_the_public_names_are_the_modules_own() -> None:
-    import kubed.mcp
-
-    assert kubed.mcp.Source is Source and kubed.mcp.NoDecode is NoDecode
 
 
 # -- shapes

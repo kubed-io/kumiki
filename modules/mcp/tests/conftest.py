@@ -12,18 +12,9 @@ from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 import pytest
-from pydantic import ConfigDict
 
-import kubed.mcp._config
-from kubed.config import Config
 from kubed.mcp import request
 from kubed.mcp._config import _REMOVED_ENV, _compose
-
-
-class _NoTop(Config):
-    """The composed config's top with no item of its own: ``_Top`` without ``transport``."""
-
-    model_config = ConfigDict(frozen=True)
 
 
 @pytest.fixture(autouse=True)
@@ -74,16 +65,6 @@ def no_probe(request, monkeypatch):
     if request.node.get_closest_marker("probe"):
         return
     monkeypatch.setattr("kubed.mcp.telemetry._start_probe", lambda address: None)
-
-
-@pytest.fixture
-def no_builtins(monkeypatch):
-    """No built-in sections and no ``transport``, for tests of composition that name
-    their own ``PORT`` or ``telemetry`` key, or assert a composition's exact keys: the
-    config's top is ``_NoTop``, which has no item. A ``QuickMCP`` can't be built under
-    it: it reads the built-in sections by class."""
-    monkeypatch.setattr(kubed.mcp._config, "_builtin_sections", lambda: ())
-    monkeypatch.setattr(kubed.mcp._config, "_Top", _NoTop)
 
 
 @pytest.fixture
