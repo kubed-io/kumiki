@@ -12,6 +12,8 @@ unless the maintainer asks.
   UML and SysML. It says which page owns each kind of fact, and the rules every page keeps.
 - [The vocabulary](docs/superpowers/specs/vocabulary.md): use its words, and never "caller".
 - [The plan](docs/superpowers/plans/2026-12-29-kumiki.md): why, what is open and what comes next.
+- [The questions](docs/superpowers/plans/questions.md): what waits for the maintainer. Put a question there,
+  not only in a chat. When one is answered, follow the steps at the top of that page.
 - [What it looks like](docs/What-It-Looks-Like.md): a plugin and an app.
 
 ## The docs
@@ -24,7 +26,7 @@ name must be unique. Pages link each other by page name.
 | --- | --- |
 | `docs/` | the pages that people read |
 | `docs/superpowers/specs/` | the specification |
-| `docs/superpowers/plans/` | the plan |
+| `docs/superpowers/plans/` | the living plan, the plan of each piece of work, and the questions |
 | `docs/diagrams/` | the draw.io source |
 | `docs/assets/` | pictures: the diagrams' exports, icons and images |
 
