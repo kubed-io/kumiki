@@ -1,0 +1,24 @@
+# An example: run by the tests, never published.
+
+[project]
+name = "kubed-example-http"
+version = "0.0.0"
+description = "A hello-world HTTP server built on kubed-mcp."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+classifiers = ["Private :: Do Not Upload"]
+dependencies = ["kubed-mcp"]
+
+[project.scripts]
+kubed-example-http = "example_http.app:cli"
+
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+# The folder is the package, as a module's is.
+[tool.setuptools]
+package-dir = { "example_http" = "." }
+packages = ["example_http"]
+include-package-data = false
