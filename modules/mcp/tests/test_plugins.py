@@ -1012,7 +1012,11 @@ async def test_installing_a_distribution_adds_no_component_tool_or_route(
 def test_kubed_mcp_defines_no_filesystem_interface_and_no_exporter_group():  # ENT-12
     from importlib import metadata
 
-    groups = {p.group for p in metadata.distribution("kubed-mcp").entry_points}
+    groups = {
+        p.group
+        for name in ("kubed-mcp", "kubed-store")
+        for p in metadata.distribution(name).entry_points
+    }
     assert groups == {"stores.mcp.kubed.io", "loaders.mcp.kubed.io"}
 
 

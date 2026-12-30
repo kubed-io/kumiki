@@ -11,9 +11,9 @@ from uuid import uuid4
 
 import pytest
 
-from kubed.mcp.queue import Inbox
-from kubed.mcp.redis import Redis, RedisSettings
-from kubed.mcp.store import MemoryEngine, RedisEngine, StoreUnavailable
+from kubed.store.connection import Redis, RedisSettings
+from kubed.store.engines import MemoryEngine, RedisEngine, StoreUnavailable
+from kubed.store.inbox import Inbox
 
 pytestmark = pytest.mark.unit
 

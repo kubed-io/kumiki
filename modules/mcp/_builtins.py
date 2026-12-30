@@ -18,10 +18,11 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 from pydantic import BaseModel, field_validator
 
 from kubed.config import Config, Field, config
+from kubed.store.connection import Redis, RedisSettings
+from kubed.store.settings import StoreSettings
 
 from .components import Component, Readiness
 from .logs import LOGS, LoggingSettings, Logs
-from .redis import Redis, RedisSettings
 from .telemetry import (
     TelemetrySettings,
     _call_metrics,
@@ -124,47 +125,6 @@ class DeliverySettings(Config):
         """A bool or float is kept as text, which ``max`` warns and ignores: lax mode
         would coerce it to an int it isn't (``true`` to 1)."""
         return str(value) if isinstance(value, bool | float) else value
-
-
-@config("store")
-class StoreSettings(Config):
-    """Which engine the server's ``Store`` keeps its values on, and under what prefix.
-
-    ``memory`` keeps them in the process; ``redis`` keeps them on the server the
-    ``redis`` section names. Both need ``kubed-mcp[store]``. The store is built when a
-    tool asks for it, and at start-up on ``redis``, so an unreachable server fails the
-    boot.
-    """
-
-    engine: str = Field(
-        "memory",
-        doc="The store's engine, by name: memory or redis.",
-        env="STORE_ENGINE",
-        arg="--store-engine",
-    )
-    prefix: str | None = Field(
-        None,
-        min_length=1,
-        doc="The prefix of every key the store writes; the server's name when unset.",
-        env="STORE_PREFIX",
-        arg="--store-prefix",
-    )
-
-    @field_validator("engine", mode="after")
-    @classmethod
-    def _known_engine(cls, value: str) -> str:
-        """A name the group ``stores.mcp.kubed.io`` holds, read without importing an
-        engine. A stale install is a ``ValueError`` the config layer names the field
-        of."""
-        from . import store
-
-        try:
-            names = store.STORES.names
-        except RuntimeError as error:
-            raise ValueError(str(error)) from None
-        if value not in names:
-            raise ValueError(f"unknown engine {value!r}; use {' or '.join(names)}")
-        return value
 
 
 BUILTINS: tuple[type[BaseModel], ...] = (
@@ -403,9 +363,10 @@ class _StoreComponent(Component):
         self._prefix = ""
 
     def register(self, mcp: QuickMCP, section: BaseModel | None) -> None:
-        from .bus import Bus, _make_bus
-        from .queue import Inbox, _make_inbox
-        from .store import STORES, Store, _make_store
+        from kubed.store.bus.bus import Bus, _make_bus
+        from kubed.store.engines import STORES
+        from kubed.store.inbox.inbox import Inbox, _make_inbox
+        from kubed.store.values.store import Store, _make_store
 
         settings = cast("StoreSettings", section)
         self._prefix = mcp.store_prefix
@@ -426,7 +387,7 @@ class _StoreComponent(Component):
         )
 
     async def start(self, section: BaseModel | None) -> None:
-        from .store import STORES
+        from kubed.store.engines import STORES
 
         engine = cast("StoreSettings", section).engine
         logging.getLogger("kubed.mcp.store").info(
@@ -442,7 +403,7 @@ class _StoreComponent(Component):
         )
 
     async def ready(self, section: BaseModel | None) -> Readiness | None:
-        from .store import STORES
+        from kubed.store.engines import STORES
 
         engine = cast("StoreSettings", section).engine
         if not STORES.get(engine).remote:

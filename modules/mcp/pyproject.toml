@@ -50,15 +50,14 @@ dependencies = [
   # SIGTERM: test_a_second_sigterm_during_a_slow_stop_kills_at_once.
   "anyio>=4.9,<4.17",
   "kubed-config>=0.1.dev0",
+  # The store, redis and bus built-ins. Its engines are the store extra's.
+  "kubed-store>=0.1.dev0",
 ]
 
 [project.optional-dependencies]
-# The store and the bus (kubed.mcp.store, kubed.mcp.bus): redis for the redis engine,
-# burner-redis for memory. The range is the one pydocket and fastmcp-tasks take, so the
-# two share one install.
+# The store and the bus (kubed.mcp.store, kubed.mcp.bus): the engines of kubed-store.
 store = [
-  "redis>=6.2,!=8.1.0,<9",
-  "burner-redis>=0.1.7,<0.2",
+  "kubed-store[memory,redis]>=0.1.dev0",
 ]
 # Background tasks (TaskConfig, TasksExtension), re-exported by kubed.mcp.protocol.
 tasks = [
@@ -91,10 +90,6 @@ Documentation = "https://github.com/kubed-io/kumiki/wiki"
 Repository = "https://github.com/kubed-io/kumiki"
 Issues = "https://github.com/kubed-io/kumiki/issues"
 Changelog = "https://github.com/kubed-io/kumiki/blob/main/modules/mcp/CHANGELOG.md"
-
-[project.entry-points."stores.mcp.kubed.io"]
-memory = "kubed.mcp.store:MemoryEngine"
-redis = "kubed.mcp.store:RedisEngine"
 
 [project.entry-points."loaders.mcp.kubed.io"]
 file = "kubed.mcp.plugins:LocalLoader"

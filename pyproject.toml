@@ -8,6 +8,7 @@ kubed-config = { workspace = true }
 kubed-core = { workspace = true }
 kubed-devtools = { workspace = true }
 kubed-mcp = { workspace = true }
+kubed-store = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -20,8 +21,9 @@ dev = [
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["modules", "examples"]
-# What core's and mcp's tests share: entrypoint_dists and vault_provider.
-pythonpath = ["modules/core/tests"]
+# What the modules' tests share: entrypoint_dists and vault_provider from core's, and
+# store_fixtures, the engine fixtures, from store's.
+pythonpath = ["modules/core/tests", "modules/store/tests"]
 markers = [
   "unit: mark a test as a unit test",
   "integration: mark a test as an integration test",

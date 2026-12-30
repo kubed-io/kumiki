@@ -10,16 +10,16 @@ from uuid import uuid4
 
 import pytest
 
-from kubed.mcp.bus import Bus
-from kubed.mcp.redis import Redis, RedisSettings
-from kubed.mcp.store import (
+from kubed.store.bus import Bus
+from kubed.store.connection import Redis, RedisSettings
+from kubed.store.engines import (
     Engine,
     MemoryEngine,
     RedisEngine,
     StoreUnavailable,
-    _channel,
-    _guarded,
 )
+from kubed.store.engines.engines import _guarded
+from kubed.store.values.store import _channel
 
 pytestmark = pytest.mark.unit
 
@@ -296,7 +296,7 @@ class _Mute:
 async def test_a_subscription_the_server_never_confirms_is_store_unavailable(
     bus, monkeypatch
 ):
-    import kubed.mcp.bus as module
+    import kubed.store.bus.bus as module
 
     mute = _Mute()
     monkeypatch.setattr(module, "_SUBSCRIBE_TIMEOUT", 0.2)
@@ -500,7 +500,7 @@ def test_without_the_extra_building_a_bus_names_it(monkeypatch, factory):
 
 def test_importing_the_bus_imports_no_engine():
     code = (
-        "import sys, kubed.mcp.bus\n"
+        "import sys, kubed.store.bus\n"
         "bad = [m for m in ('redis', 'burner_redis', 'docket', 'fastmcp_tasks') if m in sys.modules]\n"
         "assert not bad, bad"
     )
@@ -688,7 +688,7 @@ async def test_a_timeout_too_big_for_a_float_is_a_value_error(bus):
 
 
 async def test_a_listen_or_wait_for_on_a_closed_bus_opens_nothing(engine):
-    from kubed.mcp.bus import Bus
+    from kubed.store.bus import Bus
 
     async with Bus(engine, prefix=f"t{uuid4().hex[:12]}") as closing:
         pass

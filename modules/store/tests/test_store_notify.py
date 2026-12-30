@@ -8,8 +8,8 @@ from uuid import uuid4
 
 import pytest
 
-from kubed.mcp.bus import Bus
-from kubed.mcp.store import Store, StoreConflict
+from kubed.store.bus import Bus
+from kubed.store.values import Store, StoreConflict
 
 pytestmark = pytest.mark.unit
 
