@@ -484,8 +484,8 @@ def _endpoints_page(document: dict[str, Any], port: int) -> str:
 def _resources_page(mcp: QuickMCP) -> str:
     """Every library's nodes as declared: a page documents, it does not list, so an
     unlisted special shows, marked. The docstring is the class's own, never a base's."""
-    from ._libraries import _listed_mime, _listed_template
-    from .resources import describe
+    from .resources.libraries import _listed_mime, _listed_template
+    from .resources.resources import describe
 
     libraries = []
     for cls in mcp.libraries:

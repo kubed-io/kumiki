@@ -9,8 +9,8 @@ import pytest
 from library_server import Notes, served
 
 from kubed.mcp import QuickMCP
-from kubed.mcp._libraries import _LIBRARIES
 from kubed.mcp.resources import Library, LibraryError
+from kubed.mcp.resources.libraries import _LIBRARIES
 
 pytestmark = pytest.mark.unit
 

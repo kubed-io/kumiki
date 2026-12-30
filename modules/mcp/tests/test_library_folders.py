@@ -15,7 +15,6 @@ from plugin_server import copy
 from skill_server import ExtensionParams, read_directory
 
 from kubed.mcp import QuickMCP
-from kubed.mcp._libraries import _LIBRARIES
 from kubed.mcp.protocol import AdvertiseLegacyExtensions
 from kubed.mcp.resources import (
     Entry,
@@ -26,6 +25,7 @@ from kubed.mcp.resources import (
     item,
     special,
 )
+from kubed.mcp.resources.libraries import _LIBRARIES
 from kubed.mcp.skills import DIRECTORY_READ, ReadTheIndex
 
 pytestmark = pytest.mark.unit

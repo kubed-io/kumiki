@@ -441,7 +441,7 @@ def test_a_submodule_still_imports_from_the_package() -> None:
         ("kubed.mcp.bus", {"kubed.store"}, set()),
         ("kubed.mcp.queue", {"kubed.store"}, set()),
         ("kubed.mcp.entrypoints", set(), set()),
-        ("kubed.mcp.resources", set(), {"entrypoints"}),
+        ("kubed.mcp.resources.resources", set(), {"entrypoints"}),
         ("kubed.mcp.delivery.client", set(), set()),
     ],
 )

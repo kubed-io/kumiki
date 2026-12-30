@@ -82,7 +82,6 @@ from ._rewrite import (
     run,
     to_mcp_form,
 )
-from ._tools import TOOL_NAMES, _ResourceTools, _Words
 from .agents import (
     EXTENSION_ID,
     META_KEY,
@@ -99,6 +98,7 @@ from .delivery.delivery import BinaryPointer, Resolved, SkillCount, _resolved
 from .delivery.request import _warn_once
 from .prompts import _survives_json, index_meta, read_command
 from .protocol import AdvertiseLegacyExtensions
+from .resources.tools import TOOL_NAMES, _ResourceTools, _Words
 from .rules import EXTENSION_ID as RULES_ID
 from .rules import Rule, RulesExtension, parse_rule, rule_meta
 from .rules import entry as rule_entry

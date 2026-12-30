@@ -279,7 +279,7 @@ async def test_a_pointer_that_gives_nothing_leaves_the_sentence(
 )
 def test_a_pointers_log_line_quotes_the_uri(pointer, caplog):
     """A URI with a newline can't forge a second log line."""
-    from kubed.mcp._tools import _pointed
+    from kubed.mcp.resources.tools import _pointed
 
     uri = "files://x.bin\nERROR forged"
     with caplog.at_level(logging.ERROR, logger="kubed.mcp.delivery"):

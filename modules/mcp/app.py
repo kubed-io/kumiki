@@ -48,10 +48,7 @@ from kubed.core import (
 )
 from kubed.core.container.container import _CALL, _Call
 
-from ._libraries import _LIBRARIES, Libraries
-from ._seam import _SEAM_CALL, _open_the_seam, _ReadScopes
 from ._shutdown import _listen_ender, _Stop, _stop_hook
-from ._tools import Words, _Words
 from .components.builtins import (
     DeliverySettings,
     ServerSettings,
@@ -87,7 +84,10 @@ from .plugins import (
     View,
     _PinScope,
 )
-from .resources import Library
+from .resources.libraries import _LIBRARIES, Libraries
+from .resources.resources import Library
+from .resources.seam import _SEAM_CALL, _open_the_seam, _ReadScopes
+from .resources.tools import Words, _Words
 from .settings.config import LoadedConfig, _Top, load_config
 
 T = TypeVar("T")

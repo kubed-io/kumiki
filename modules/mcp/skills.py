@@ -67,7 +67,7 @@ from mcp.shared.exceptions import MCPError
 from . import _media
 from .delivery.delivery import _delivered
 from .protocol import AdvertiseLegacyExtensions
-from .resources import NotFound
+from .resources.resources import NotFound
 
 __all__ = [
     "EntryOnlySkillProvider",

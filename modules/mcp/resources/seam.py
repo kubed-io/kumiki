@@ -34,14 +34,14 @@ from pydantic import BaseModel
 from kubed.core import Container
 from kubed.core.container.container import _CALL, _Call
 
-from .delivery.delivery import _RESOLVED, _resolve_at_the_seam, _Resolver
-from .delivery.gateway import _schemes_of, _taken
-from .plugins import Plugins, _pinned_around
+from ..delivery.delivery import _RESOLVED, _resolve_at_the_seam, _Resolver
+from ..delivery.gateway import _schemes_of, _taken
+from ..plugins import Plugins, _pinned_around
 
 if TYPE_CHECKING:
     from fastmcp import FastMCP
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("kubed.mcp._seam")
 
 _READ = "resources/read"
 

@@ -18,7 +18,6 @@ from mcp.shared.exceptions import MCPError
 from skill_server import read_directory
 
 from kubed.mcp import QuickMCP
-from kubed.mcp._libraries import _LIBRARIES
 from kubed.mcp.queue import Inbox
 from kubed.mcp.resources import (
     Caller,
@@ -30,6 +29,7 @@ from kubed.mcp.resources import (
     resource_link,
     special,
 )
+from kubed.mcp.resources.libraries import _LIBRARIES
 
 pytestmark = pytest.mark.unit
 

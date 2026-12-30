@@ -15,8 +15,8 @@ from plugin_server import ENTRY, copy
 from skill_server import BOTH, request
 
 from kubed.mcp import QuickMCP
-from kubed.mcp._libraries import _LIBRARIES
 from kubed.mcp.resources import Entry, Library, NotFound, collection, item, special
+from kubed.mcp.resources.libraries import _LIBRARIES
 
 pytestmark = pytest.mark.unit
 
@@ -658,7 +658,7 @@ async def test_a_caller_is_given_to_entries_too():
 
 @pytest.mark.parametrize("uri", ["spy://who/1", "spy://who/_me"])
 async def test_one_read_resolves_the_caller_once(monkeypatch, uri):
-    from kubed.mcp import _libraries
+    from kubed.mcp.resources import libraries as _libraries
 
     _, mcp = spied()
     made = []
@@ -679,7 +679,7 @@ def test_a_repeated_header_keeps_both_values():
 
     from starlette.requests import Request
 
-    from kubed.mcp import _libraries
+    from kubed.mcp.resources import libraries as _libraries
 
     scope = {
         "type": "http",

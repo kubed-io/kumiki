@@ -44,8 +44,8 @@ def _target(prefix: str) -> str:
 def _schemes_of(server: FastMCP | None) -> tuple[str, ...]:
     """The schemes ``server`` serves: the plugins' (``SCHEMES``), then its libraries',
     sorted. None, or a server with no library, has the plugins' alone (GW-11)."""
-    # _libraries imports plugins, which imports this module.
-    from kubed.mcp._libraries import _LIBRARIES
+    # libraries imports plugins, which imports this module.
+    from kubed.mcp.resources.libraries import _LIBRARIES
 
     libraries = None if server is None else _LIBRARIES.get(server)
     if libraries is None:

@@ -105,6 +105,7 @@ packages = [
   "kubed.mcp.components",
   "kubed.mcp.container",
   "kubed.mcp.delivery",
+  "kubed.mcp.resources",
   "kubed.mcp.settings",
   "kubed.mcp.tasks",
 ]

@@ -18,10 +18,10 @@ from test_telemetry import duration_points
 
 from kubed.core.container.container import _CALL
 from kubed.mcp import DeliverySettings, Inject, QuickMCP, TelemetrySettings
-from kubed.mcp._seam import _open_the_seam, _ReadScopes
 from kubed.mcp.delivery.delivery import _RESOLVED
 from kubed.mcp.plugins import View
 from kubed.mcp.protocol import MCPError
+from kubed.mcp.resources.seam import _open_the_seam, _ReadScopes
 
 pytestmark = pytest.mark.unit
 

@@ -26,12 +26,23 @@ from pydantic import PrivateAttr
 from kubed.core import SINGLETON, Recipe
 from mcp.shared.exceptions import MCPError
 
-from ._wait import WAIT_SOURCE, duration, unshared, until, wait_value
-from .delivery.delivery import _client_info, _resolved
-from .delivery.gateway import _schemes_of, _take, _write
-from .delivery.request import _warn_once, request_values
-from .plugins import _own_resource, _own_tool, _serves_itself
-from .protocol import AdvertiseLegacyExtensions
+from ..delivery.delivery import _client_info, _resolved
+from ..delivery.gateway import _schemes_of, _take, _write
+from ..delivery.request import _warn_once, request_values
+from ..plugins import _own_resource, _own_tool, _serves_itself
+from ..protocol import AdvertiseLegacyExtensions
+from ..skills import (
+    DIRECTORY_READ,
+    INDEX_JSON,
+    INDEX_MD,
+    INODE_DIRECTORY,
+    _index_of,
+    _Miss,
+    _read_the_index,
+    _served_children,
+    _wire,
+    _with_directory_read,
+)
 from .resources import (
     _KUBED_NAMES,
     _VARIABLE,
@@ -44,18 +55,7 @@ from .resources import (
     libraries_group,
 )
 from .resources import Node as _Node
-from .skills import (
-    DIRECTORY_READ,
-    INDEX_JSON,
-    INDEX_MD,
-    INODE_DIRECTORY,
-    _index_of,
-    _Miss,
-    _read_the_index,
-    _served_children,
-    _wire,
-    _with_directory_read,
-)
+from .wait import WAIT_SOURCE, duration, unshared, until, wait_value
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -65,8 +65,8 @@ if TYPE_CHECKING:
 
     from kubed.core import Container, Group
 
-    from ._shutdown import _Stop
-    from .plugins import Plugins
+    from .._shutdown import _Stop
+    from ..plugins import Plugins
 
 # The seam #179 reads: a server's libraries, keyed by the server. The key is weak, but
 # its value holds the container, which reaches the server, so today the entry lives as

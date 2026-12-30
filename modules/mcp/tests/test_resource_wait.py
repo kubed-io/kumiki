@@ -190,9 +190,9 @@ def test_anything_else_is_no_duration(value):
 
 
 def test_a_library_read_parses_its_wait_with_the_public_duration():  # RES-27
-    import kubed.mcp._libraries
+    import kubed.mcp.resources.libraries
 
-    assert kubed.mcp._libraries.duration is duration
+    assert kubed.mcp.resources.libraries.duration is duration
 
 
 @pytest.mark.parametrize(
@@ -869,7 +869,7 @@ async def test_a_wait_asked_after_the_stop_answers_at_once():
 
 
 def test_the_server_and_its_libraries_share_one_stop():
-    from kubed.mcp._libraries import _LIBRARIES
+    from kubed.mcp.resources.libraries import _LIBRARIES
 
     mcp = served(Jobs())
     assert _LIBRARIES[mcp.server]._stop is mcp._stop
