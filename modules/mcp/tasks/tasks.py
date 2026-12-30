@@ -23,17 +23,17 @@ from pydantic import BaseModel, SecretStr
 
 from kubed.core import SINGLETON, Recipe, name_of
 
-from ._carry import _Carry
-from .components.builtins import StoreSettings
-from .components.components import Component
-from .container.container import WORKER
-from .redis import RedisSettings
+from ..components.builtins import StoreSettings
+from ..components.components import Component
+from ..container.container import WORKER
+from ..redis import RedisSettings
+from .carry import _Carry
 
 if TYPE_CHECKING:
     from docket import Docket
     from starlette.requests import Request
 
-    from .app import QuickMCP
+    from ..app import QuickMCP
 
 __all__ = ["Docket", "TasksComponent", "heartbeat"]
 
@@ -49,15 +49,15 @@ _log = logging.getLogger("kubed.mcp.tasks")
 # - ``_own_docket`` writing ``server._docket`` and ``server._worker``, which
 #   FastMCP's handlers read;
 # - Starlette's ``Request`` caching its headers in ``_headers`` over
-#   ``scope["headers"]`` (``_carry._Carry`` edits the list, then drops that cache);
+#   ``scope["headers"]`` (``carry._Carry`` edits the list, then drops that cache);
 # - ``fastmcp_tasks.context.get_task_context()`` (not in ``__all__``), None for a key
 #   that isn't FastMCP's (a ``work`` function), and its ``task_scope``, None when no
-#   access token was behind the call (``_signin._off_request`` reads both);
+#   access token was behind the call (``auth.signin._off_request`` reads both);
 # - the snapshot's restore setting the background headers that
 #   ``get_http_headers()`` reads in a worker, empty when it restored none;
 # - the auth provider's app-wide ``AuthenticationMiddleware`` setting ``scope["user"]``
 #   on custom routes too, an ``AuthenticatedUser`` for a bearer that gets in
-#   (``_signin.refused`` and ``_signin.current`` read it).
+#   (``auth.signin.refused`` and ``auth.signin.current`` read it).
 _FASTMCP_CHECKED = "fastmcp 4.2.11, fastmcp-tasks 4.2.11, pydocket 0.36.3"
 
 _NEEDS_EXTRA = "needs the tasks extra: pip install 'kubed-mcp[tasks]'"

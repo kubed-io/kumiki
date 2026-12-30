@@ -11,7 +11,7 @@ from fastmcp.server.middleware import Middleware
 
 from mcp.shared.exceptions import MCPError
 
-from .protocol import INTERNAL_ERROR
+from ..protocol import INTERNAL_ERROR
 
 if TYPE_CHECKING:
     from starlette.requests import Request

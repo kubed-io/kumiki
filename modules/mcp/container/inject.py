@@ -27,7 +27,9 @@ T = TypeVar("T")
 # Keys whose value is the call's own, never a recipe's: keyed by "module.qualname", as
 # the container's hints are, to the "module:function" that resolves it, imported on
 # first use so this module imports none of them.
-_AMBIENT: dict[str, str] = {"kubed.mcp.auth.Principal": "kubed.mcp._signin:injected"}
+_AMBIENT: dict[str, str] = {
+    "kubed.mcp.auth.auth.Principal": "kubed.mcp.auth.signin:injected"
+}
 
 
 def _locate() -> tuple[Container, bool]:

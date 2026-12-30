@@ -14,8 +14,8 @@ from typing import TYPE_CHECKING, Any
 
 from fastmcp.server.auth import JWTVerifier
 
-from ._signin import _Signed, log
 from .auth import _RESERVED, Principal
+from .signin import _Signed, log
 
 if TYPE_CHECKING:
     from .auth import OidcSettings

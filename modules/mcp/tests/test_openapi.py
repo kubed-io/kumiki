@@ -22,8 +22,8 @@ from starlette.responses import JSONResponse
 from starlette.testclient import TestClient
 
 from kubed.mcp import QuickMCP
-from kubed.mcp._oidc import OidcVerifier
 from kubed.mcp.auth import OidcSettings
+from kubed.mcp.auth.oidc import OidcVerifier
 from kubed.mcp.openapi import OpenAPI, tool
 
 pytestmark = pytest.mark.unit

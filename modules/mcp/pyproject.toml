@@ -101,9 +101,11 @@ git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--mat
 package-dir = { "kubed.mcp" = "." }
 packages = [
   "kubed.mcp",
+  "kubed.mcp.auth",
   "kubed.mcp.components",
   "kubed.mcp.container",
   "kubed.mcp.settings",
+  "kubed.mcp.tasks",
 ]
 include-package-data = false
 

@@ -810,7 +810,8 @@ class QuickMCP:
         checks its handshake unless ``public`` is True (AUTH-16), and ``principal()``
         in the endpoint is its caller.
         """
-        from . import _signin  # imported where it is used, as auth and openapi do
+        # Imported where it is used, as auth and openapi do.
+        from .auth import signin as _signin
 
         # FastMCP's ``custom_route`` makes only HTTP routes and it has no public way
         # to add a WebSocket one, though its app serves whatever Route is in this list.

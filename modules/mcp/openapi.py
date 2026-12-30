@@ -56,7 +56,7 @@ def _checked(mcp: QuickMCP, fn: F) -> F:
 
         @functools.wraps(fn)
         async def checked(request: Any) -> Any:
-            from . import _signin
+            from .auth import signin as _signin
 
             denied = _signin.refused(mcp, request)
             return denied if denied is not None else await fn(request)
@@ -66,7 +66,7 @@ def _checked(mcp: QuickMCP, fn: F) -> F:
 
         @functools.wraps(fn)
         def checked(request: Any) -> Any:
-            from . import _signin
+            from .auth import signin as _signin
 
             denied = _signin.refused(mcp, request)
             return denied if denied is not None else fn(request)
@@ -164,7 +164,7 @@ def _security(auth: Any) -> dict[str, dict[str, Any]]:
     from fastmcp.server.auth import MultiAuth
     from fastmcp.server.auth.oidc_proxy import OIDCProxy
 
-    from ._oidc import OidcVerifier
+    from .auth.oidc import OidcVerifier
 
     if isinstance(auth, MultiAuth):
         found: dict[str, dict[str, Any]] = {}

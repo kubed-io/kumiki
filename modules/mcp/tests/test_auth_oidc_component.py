@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 
 from kubed.mcp import Field, QuickMCP, config
-from kubed.mcp._oidc import OidcVerifier
 from kubed.mcp.auth import MultiAuth, OidcAuth, OidcSettings, TokenAuth
+from kubed.mcp.auth.oidc import OidcVerifier
 
 TOKEN = {"AUTH_TOKEN": "s3cret"}
 OIDC = {

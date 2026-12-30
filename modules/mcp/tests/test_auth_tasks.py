@@ -15,8 +15,8 @@ from fastmcp_tasks.context import TaskContextSnapshot
 from gateway_server import over_http
 
 from kubed.mcp import Inject, QuickMCP
-from kubed.mcp._signin import encode
 from kubed.mcp.auth import Principal, TokenAuth, principal
+from kubed.mcp.auth.signin import encode
 from kubed.mcp.tasks import Docket, TasksComponent
 
 pytestmark = pytest.mark.unit

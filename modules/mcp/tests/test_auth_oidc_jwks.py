@@ -8,9 +8,9 @@ import pytest
 from fastmcp.server.auth.providers.jwt import RSAKeyPair
 from jwks import Issuer, issuer_fixture  # noqa: F401
 
-from kubed.mcp import _oidc
-from kubed.mcp._oidc import OidcVerifier
 from kubed.mcp.auth import OidcSettings
+from kubed.mcp.auth import oidc as _oidc
+from kubed.mcp.auth.oidc import OidcVerifier
 
 
 @pytest.fixture

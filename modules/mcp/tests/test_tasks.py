@@ -21,7 +21,7 @@ from gateway_server import over_http
 from mcp.shared.exceptions import MCPError
 from pydantic import SecretStr
 
-import kubed.mcp.tasks
+import kubed.mcp.tasks.tasks
 from kubed.mcp import ConfigError, Inject, QuickMCP, config_schema
 from kubed.mcp.components import Component
 from kubed.mcp.inject import lookup
@@ -384,7 +384,7 @@ async def test_the_store_never_sees_dockets_keys(engine, store_environ):
 
 def test_without_the_extra_the_component_names_it(monkeypatch):
     monkeypatch.setitem(sys.modules, "fastmcp_tasks", None)
-    kubed.mcp.tasks._extension_class.cache_clear()
+    kubed.mcp.tasks.tasks._extension_class.cache_clear()
     try:
         with pytest.raises(ImportError, match=r"kubed-mcp\[tasks\]"):
             TasksComponent()
@@ -393,7 +393,7 @@ def test_without_the_extra_the_component_names_it(monkeypatch):
             kubed.mcp.tasks.Docket  # noqa: B018
     finally:
         monkeypatch.undo()
-        kubed.mcp.tasks._extension_class.cache_clear()
+        kubed.mcp.tasks.tasks._extension_class.cache_clear()
 
 
 class Hub:

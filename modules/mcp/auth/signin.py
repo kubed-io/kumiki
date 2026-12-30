@@ -25,11 +25,11 @@ from starlette.websockets import WebSocket
 from kubed.config import ConfigError
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 
-from ._carry import SIGNED_IN, _Carry
+from ..container.container import SERVING
+from ..container.inject import _locate
+from ..openapi import Error
+from ..tasks.carry import SIGNED_IN, _Carry
 from .auth import Principal
-from .container.container import SERVING
-from .container.inject import _locate
-from .openapi import Error
 
 if TYPE_CHECKING:
     from starlette.requests import Request
@@ -38,8 +38,8 @@ if TYPE_CHECKING:
 
     from kubed.core import Container
 
-    from .app import QuickMCP
-    from .components.components import Component
+    from ..app import QuickMCP
+    from ..components.components import Component
 
 log = logging.getLogger("kubed.mcp.auth")
 

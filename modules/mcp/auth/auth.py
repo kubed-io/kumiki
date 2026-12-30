@@ -16,7 +16,7 @@ from pydantic import SecretStr, field_validator, model_validator
 from kubed.config import Config, Field, NoDecode, config
 from kubed.config.references.held import _Referenced
 
-from .components.components import Component
+from ..components.components import Component
 
 if TYPE_CHECKING:
     from fastmcp.server.auth import (
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from fastmcp.server.dependencies import get_access_token
     from pydantic import BaseModel
 
-    from .app import QuickMCP
+    from ..app import QuickMCP
 
 __all__ = [
     "AccessToken",
@@ -208,7 +208,7 @@ class TokenAuth(Component):
     section = AuthSettings
 
     def register(self, mcp: QuickMCP, section: BaseModel | None) -> None:
-        from . import _signin
+        from . import signin as _signin
 
         self._mcp = mcp
         token = cast(AuthSettings, section).token
@@ -217,7 +217,7 @@ class TokenAuth(Component):
         )
 
     async def start(self, section: BaseModel | None) -> None:
-        from . import _signin
+        from . import signin as _signin
 
         _signin.started(self._mcp, self)
 
@@ -228,19 +228,19 @@ class OidcAuth(Component):
     section = OidcSettings
 
     def register(self, mcp: QuickMCP, section: BaseModel | None) -> None:
-        from . import _signin
+        from . import signin as _signin
 
         self._mcp = mcp
         oidc = cast(OidcSettings, section)
         verifier = None
         if _oidc_set(oidc):
-            from ._oidc import OidcVerifier
+            from .oidc import OidcVerifier
 
             verifier = OidcVerifier(oidc)
         _signin.join(mcp, self, "oidc", verifier)
 
     async def start(self, section: BaseModel | None) -> None:
-        from . import _signin
+        from . import signin as _signin
 
         _signin.started(self._mcp, self)
 
@@ -255,7 +255,7 @@ def principal() -> Principal | None:
     gets None. A server with no sign-in component raises ``LookupError``; outside any
     request to a QuickMCP, ``RuntimeError``.
     """
-    from . import _signin
+    from . import signin as _signin
 
     return _signin.current()
 
