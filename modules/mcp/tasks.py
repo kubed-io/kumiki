@@ -23,10 +23,10 @@ from pydantic import BaseModel, SecretStr
 
 from kubed.core import SINGLETON, Recipe, name_of
 
-from ._builtins import StoreSettings
 from ._carry import _Carry
-from .components import Component
-from .container import WORKER
+from .components.builtins import StoreSettings
+from .components.components import Component
+from .container.container import WORKER
 from .redis import RedisSettings
 
 if TYPE_CHECKING:

@@ -36,8 +36,8 @@ from telemetry_fixtures import (
 import kubed.mcp
 import kubed.telemetry.signals.signals
 from kubed.mcp import Component, Inject, QuickMCP, TelemetrySettings, config
-from kubed.mcp._builtins import _TelemetryComponent
 from kubed.mcp.app import _with_teardown
+from kubed.mcp.components.builtins import _TelemetryComponent
 from kubed.mcp.container import Container
 from kubed.mcp.skills import ReadTheIndex
 

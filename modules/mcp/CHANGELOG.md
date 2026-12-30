@@ -18,6 +18,7 @@ All notable changes to `kubed-mcp` are listed here, in the format of
 - Logging, telemetry and the source links come from `kubed-telemetry`, which `kubed-mcp` now depends on.
 - The `server` section and the record of a stop come from `kubed-server`, which `kubed-mcp` now depends on.
 - The routes' records, the OpenAPI document and the probes come from `kubed-http`, which `kubed-mcp` now depends on.
+- The code is in folders, one for each job. The public import paths are the same.
 
 Versions up to 0.19 are in
 [quick-mcp's changelog](https://github.com/kubed-io/quick-mcp/blob/main/CHANGELOG.md).

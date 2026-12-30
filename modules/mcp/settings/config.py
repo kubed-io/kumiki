@@ -22,8 +22,8 @@ from kubed.config.loading.load import _Loaded
 from kubed.config.schema.schema import _schema_of
 from kubed.config.sections.builtins import _check_hooks
 
-from ._builtins import BUILTINS
-from .components import Component, _components
+from ..components.builtins import BUILTINS
+from ..components.components import Component, _components
 
 
 def _builtin_sections() -> tuple[type[BaseModel], ...]:
@@ -181,7 +181,7 @@ def _checked_components(components: Iterable[Component]) -> tuple[Component, ...
     checked = _components(components)
     if checked:
         # Imported only here: the probes need anyio, which a bare load must not load.
-        from .health import HealthComponent
+        from ..health import HealthComponent
 
         held = sum(isinstance(c, HealthComponent) for c in checked)
         if held > 1:

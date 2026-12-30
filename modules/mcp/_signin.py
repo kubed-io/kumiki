@@ -27,8 +27,8 @@ from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 
 from ._carry import SIGNED_IN, _Carry
 from .auth import Principal
-from .container import SERVING
-from .inject import _locate
+from .container.container import SERVING
+from .container.inject import _locate
 from .openapi import Error
 
 if TYPE_CHECKING:
@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     from kubed.core import Container
 
     from .app import QuickMCP
-    from .components import Component
+    from .components.components import Component
 
 log = logging.getLogger("kubed.mcp.auth")
 

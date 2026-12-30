@@ -99,7 +99,12 @@ git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--mat
 # The module's folder is the package, so nothing sits between it and the code. Each folder of
 # code is listed: setuptools implies none. `kubed` itself is a namespace, and never listed.
 package-dir = { "kubed.mcp" = "." }
-packages = ["kubed.mcp"]
+packages = [
+  "kubed.mcp",
+  "kubed.mcp.components",
+  "kubed.mcp.container",
+  "kubed.mcp.settings",
+]
 include-package-data = false
 
 [tool.setuptools.package-data]

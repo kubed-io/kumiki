@@ -11,10 +11,10 @@ from fastmcp import Client
 from pydantic import ValidationError
 
 import kubed.config
-import kubed.mcp._config
+import kubed.mcp.settings.config
 from kubed.config import Config, Field, config
 from kubed.mcp import Inject, QuickMCP
-from kubed.mcp._config import _compose, config_schema
+from kubed.mcp.settings.config import _compose, config_schema
 
 pytestmark = pytest.mark.unit
 
@@ -53,7 +53,7 @@ class Sub(Base):
 
 
 def test_a_servers_subclass_replaces_a_built_in(monkeypatch) -> None:
-    monkeypatch.setattr(kubed.mcp._config, "_builtin_sections", lambda: (Base,))
+    monkeypatch.setattr(kubed.mcp.settings.config, "_builtin_sections", lambda: (Base,))
     composed = _compose([[Sub]])
     assert composed.held["base"] is Sub
     assert composed.replaced["base"] == (Base,)
@@ -69,7 +69,7 @@ class Settings:
 
 
 def test_the_schema_includes_the_built_ins(monkeypatch) -> None:
-    monkeypatch.setattr(kubed.mcp._config, "_builtin_sections", lambda: (Base,))
+    monkeypatch.setattr(kubed.mcp.settings.config, "_builtin_sections", lambda: (Base,))
     assert "base" in config_schema()["properties"]
 
 

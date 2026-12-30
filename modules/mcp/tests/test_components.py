@@ -39,10 +39,10 @@ from kubed.mcp import (
     config,
     config_schema,
 )
-from kubed.mcp._config import _compose, _load
 from kubed.mcp.auth import TokenVerifier
-from kubed.mcp.components import _start_all, _stop_all
+from kubed.mcp.components.components import _start_all, _stop_all
 from kubed.mcp.container import Container
+from kubed.mcp.settings.config import _compose, _load
 
 pytestmark = pytest.mark.unit
 
@@ -714,8 +714,12 @@ def test_construction_sets_no_level(root_logging) -> None:
 
 def test_no_section_is_found_by_attribute_name() -> None:
     """CMP-5: no getattr or hasattr on the config outside the module that loads it."""
-    for path in Path(kubed.mcp.__file__).parent.glob("*.py"):
-        if path.name == "_config.py":
+    root = Path(kubed.mcp.__file__).parent
+    for path in root.rglob("*.py"):
+        where = path.relative_to(root)
+        if where.parts[0] in ("tests", "scripts", "build"):
+            continue
+        if where == Path("settings", "config.py"):
             continue
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if (
@@ -724,7 +728,7 @@ def test_no_section_is_found_by_attribute_name() -> None:
                 and node.func.id in ("getattr", "hasattr")
             ):
                 first = ast.unparse(node.args[0]).lower()
-                assert "config" not in first, f"{path.name}:{node.lineno}"
+                assert "config" not in first, f"{where}:{node.lineno}"
 
 
 # -- a server's component

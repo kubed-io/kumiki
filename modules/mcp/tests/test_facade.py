@@ -249,14 +249,16 @@ print(json.dumps({{
 """
 
 
-# What importing kubed.mcp, or kubed.mcp.redis alone, loads: the six modules of kubed.mcp's eager imports.
+# What importing kubed.mcp, or kubed.mcp.redis alone, loads: the modules of kubed.mcp's eager imports.
 LIGHT = {
     "loaded": [
-        "kubed.mcp._builtins",
-        "kubed.mcp._config",
         "kubed.mcp.components",
+        "kubed.mcp.components.builtins",
+        "kubed.mcp.components.components",
         "kubed.mcp.logs",
         "kubed.mcp.redis",
+        "kubed.mcp.settings",
+        "kubed.mcp.settings.config",
         "kubed.mcp.telemetry",
     ],
     "missing_from_dir": [],
@@ -417,9 +419,13 @@ def test_a_submodule_still_imports_from_the_package() -> None:
     [
         ("kubed.mcp.telemetry", {"kubed.telemetry"}, set()),
         ("kubed.mcp.logs", {"kubed.telemetry"}, set()),
-        ("kubed.mcp._config", {"kubed.config"}, {"_builtins", "components"}),
         (
-            "kubed.mcp._builtins",
+            "kubed.mcp.settings.config",
+            {"kubed.config"},
+            {"components.builtins", "components.components"},
+        ),
+        (
+            "kubed.mcp.components.builtins",
             {"kubed.config", "kubed.server", "kubed.store", "kubed.telemetry"},
             {"components"},
         ),
@@ -427,9 +433,9 @@ def test_a_submodule_still_imports_from_the_package() -> None:
         (
             "kubed.mcp.cli",
             {"kubed.config"},
-            {"_config", "logs", "components", "_builtins"},
+            {"settings.config", "logs", "components.components"},
         ),
-        ("kubed.mcp.components", {"kubed.http"}, set()),
+        ("kubed.mcp.components.components", {"kubed.http"}, set()),
         ("kubed.mcp.pyroscope", {"kubed.telemetry"}, set()),
         ("kubed.mcp.store", {"kubed.store"}, set()),
         ("kubed.mcp.bus", {"kubed.store"}, set()),

@@ -16,8 +16,8 @@ from fastmcp import Client
 from starlette.testclient import TestClient
 
 from kubed.mcp import ConfigError, Inject, QuickMCP, config_schema
-from kubed.mcp._builtins import StoreSettings, _StoreComponent
 from kubed.mcp.bus import Bus
+from kubed.mcp.components.builtins import StoreSettings, _StoreComponent
 from kubed.mcp.entrypoints import Implementations
 from kubed.mcp.health import HealthComponent
 from kubed.mcp.queue import Inbox

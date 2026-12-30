@@ -23,15 +23,15 @@ from typing import TYPE_CHECKING
 
 from kubed.config import Config, ConfigError, Field, NoDecode, Source, config
 
-from ._builtins import (
+from .components.builtins import (
     DeliverySettings,
     ServerSettings,
     StoreSettings,
 )
-from ._config import LoadedConfig, config_schema, load_config
-from .components import Component, Readiness
+from .components.components import Component, Readiness
 from .logs import LoggingSettings, Logs
 from .redis import RedisSettings
+from .settings.config import LoadedConfig, config_schema, load_config
 from .telemetry import TelemetrySettings
 
 if TYPE_CHECKING:
@@ -62,8 +62,8 @@ if TYPE_CHECKING:
 
     from .app import QuickMCP
     from .cli import Cli, Command, Refused
+    from .container.inject import Inject, lookup
     from .delivery import Delivery
-    from .inject import Inject, lookup
 
 __version__ = version("kubed-mcp")
 

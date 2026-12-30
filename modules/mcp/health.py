@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from kubed.http.answers import Ready, Started, health_model
 from kubed.http.probes import PROBE_PATHS, Probes, keyed, quiet_probes, seconds
 
-from .components import Component
+from .components.components import Component
 
 if TYPE_CHECKING:
     from .app import QuickMCP

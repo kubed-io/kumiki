@@ -10,7 +10,7 @@ from plugin_server import DEMO
 from test_telemetry import duration_points, served
 
 from kubed.mcp import QuickMCP, delivery
-from kubed.mcp._builtins import TelemetrySettings
+from kubed.mcp.components.builtins import TelemetrySettings
 
 pytestmark = pytest.mark.unit
 

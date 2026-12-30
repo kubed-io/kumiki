@@ -859,7 +859,7 @@ class Name(str):
 
 
 async def test_two_servers_workers_each_see_their_own_container():
-    from kubed.mcp import container as container_module
+    from kubed.mcp.container import container as container_module
 
     seen: dict[str, str] = {}
     done = {"a": asyncio.Event(), "b": asyncio.Event()}

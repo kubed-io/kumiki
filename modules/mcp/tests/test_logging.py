@@ -19,13 +19,13 @@ from kubed.mcp import (
     config,
     load_config,
 )
-from kubed.mcp._config import _compose
 from kubed.mcp.logs import (
     DEFAULT_FORMAT,
     LIBRARY_LOGGERS,
     LOGS,
     LoggingSettings,
 )
+from kubed.mcp.settings.config import _compose
 
 pytestmark = pytest.mark.unit
 

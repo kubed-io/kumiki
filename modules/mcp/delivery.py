@@ -26,8 +26,8 @@ from fastmcp import FastMCP
 from fastmcp.server.middleware import Middleware
 from mcp_types import Implementation
 
-from kubed.mcp._builtins import DeliverySettings
 from kubed.mcp.client import Client, _Clients
+from kubed.mcp.components.builtins import DeliverySettings
 from kubed.mcp.request import (
     Values,
     _warn_once,

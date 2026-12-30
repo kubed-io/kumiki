@@ -2,8 +2,8 @@
 ``logging``, ``redis`` and ``store``, and the components that take them, with the
 ``openapi`` and ``health`` components, which have none.
 
-``_config`` composes ``BUILTINS`` first in every config, so each server reads them, and
-``config_schema()`` shows them, with no ``QuickMCP``. A server changes one by
+``settings.config`` composes ``BUILTINS`` first in every config, so each server reads
+them, and ``config_schema()`` shows them, with no ``QuickMCP``. A server changes one by
 subclassing it under the same key. ``_builtin_components`` makes each server's own
 components for them, registered and started before the server's. This module imports
 no FastMCP.
@@ -33,8 +33,8 @@ from kubed.telemetry.signals.signals import (
 from .components import Component, Readiness
 
 if TYPE_CHECKING:
-    from ._metrics import _CallMetrics
-    from .app import QuickMCP
+    from .._metrics import _CallMetrics
+    from ..app import QuickMCP
 
 
 @config("delivery")
@@ -119,7 +119,7 @@ def _call_metrics(settings: TelemetrySettings | None) -> _CallMetrics | None:
     try:
         if settings is None or not settings.otel:
             return None
-        from ._metrics import _CallMetrics
+        from .._metrics import _CallMetrics
 
         return _CallMetrics(user_id="omit")
     except Exception as error:  # noqa: BLE001  # TEL-6: logged by type only, never its text
@@ -153,7 +153,7 @@ class _TelemetryComponent(Component):
         # A listen stream is the client's connection, not an operation (TEL-22): left
         # out of the server spans whatever the settings, as FastMCP traces under any
         # tracer provider.
-        from ._listen import _leave_listen_untraced
+        from .._listen import _leave_listen_untraced
 
         _leave_listen_untraced(mcp.server)
         # Outermost, ahead of the scopes, to record what the client received, the
@@ -226,7 +226,7 @@ class _OpenAPIComponent(Component):
         self._owned: list[Any] = []
 
     def register(self, mcp: QuickMCP, section: BaseModel | None) -> None:
-        from .openapi import OpenAPI, _declare, _yaml
+        from ..openapi import OpenAPI, _declare, _yaml
 
         self._mcp = mcp
         mcp.singleton(OpenAPI, lambda: OpenAPI(mcp))
@@ -286,7 +286,7 @@ class _OpenAPIComponent(Component):
     async def start(self, section: BaseModel | None) -> None:
         if self._mcp is None or not self._on:
             return
-        from .openapi import _refuse_served_twice, _unlisted
+        from ..openapi import _refuse_served_twice, _unlisted
 
         _refuse_served_twice(
             self._mcp,
@@ -400,7 +400,7 @@ def _builtin_components(
 
     ``health`` is the server's own ``HealthComponent``, which takes the built-in's
     place; None makes the default."""
-    from .health import HealthComponent
+    from ..health import HealthComponent
 
     return (
         _ServerComponent(),

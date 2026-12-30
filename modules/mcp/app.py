@@ -48,13 +48,6 @@ from kubed.core import (
 )
 from kubed.core.container.container import _CALL, _Call
 
-from ._builtins import (
-    DeliverySettings,
-    ServerSettings,
-    StoreSettings,
-    _builtin_components,
-)
-from ._config import LoadedConfig, _Top, load_config
 from ._handshake import _Describe, _instructions_for
 from ._libraries import _LIBRARIES, Libraries
 from ._seam import _SEAM_CALL, _open_the_seam, _ReadScopes
@@ -62,8 +55,14 @@ from ._show import _Show
 from ._shutdown import _listen_ender, _Stop, _stop_hook
 from ._tools import Words, _Words
 from .client import Client, current
-from .components import Component, _start_all, _stop_all, _what
-from .container import _HINTS, SERVING
+from .components.builtins import (
+    DeliverySettings,
+    ServerSettings,
+    StoreSettings,
+    _builtin_components,
+)
+from .components.components import Component, _start_all, _stop_all, _what
+from .container.container import _HINTS, SERVING
 from .delivery import (
     _RESOLVERS,
     BinaryPointer,
@@ -89,6 +88,7 @@ from .plugins import (
     _PinScope,
 )
 from .resources import Library
+from .settings.config import LoadedConfig, _Top, load_config
 
 T = TypeVar("T")
 P = ParamSpec("P")

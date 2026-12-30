@@ -515,7 +515,7 @@ def test_an_invalid_health_model_is_failed_not_a_500(
 def test_telemetry_names_the_signals_that_are_on(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from kubed.mcp import _builtins
+    from kubed.mcp.components import builtins as _builtins
     from kubed.telemetry.signals.signals import _Signals
 
     with TestClient(_server().server.http_app()) as client:

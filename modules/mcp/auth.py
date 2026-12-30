@@ -16,7 +16,7 @@ from pydantic import SecretStr, field_validator, model_validator
 from kubed.config import Config, Field, NoDecode, config
 from kubed.config.references.held import _Referenced
 
-from .components import Component
+from .components.components import Component
 
 if TYPE_CHECKING:
     from fastmcp.server.auth import (

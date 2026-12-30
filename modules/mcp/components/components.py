@@ -22,10 +22,10 @@ from pydantic import BaseModel
 from kubed.http.answers import Readiness
 
 if TYPE_CHECKING:
-    from .app import QuickMCP
-    from .cli import Command
+    from ..app import QuickMCP
+    from ..cli import Command
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("kubed.mcp.components")
 
 
 class Component:

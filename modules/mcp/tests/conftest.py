@@ -16,7 +16,7 @@ from store_fixtures import (  # noqa: F401 - fixtures, taken by name
 )
 
 from kubed.mcp import request
-from kubed.mcp._config import _REMOVED_ENV, _compose
+from kubed.mcp.settings.config import _REMOVED_ENV, _compose
 
 
 @pytest.fixture(autouse=True)

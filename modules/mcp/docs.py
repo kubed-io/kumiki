@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote, urlsplit
 
-from ._builtins import ServerSettings
+from .components.builtins import ServerSettings
 from .generate import _first, _load_app, _settle, _Unusable
 
 if TYPE_CHECKING:

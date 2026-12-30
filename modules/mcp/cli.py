@@ -32,7 +32,9 @@ from kubed.config.masking.values import _json, _masked
 from kubed.config.sections.items import _is_hooked
 from kubed.config.sections.names import _RESERVED
 
-from ._config import (
+from .components.components import Component, _components
+from .logs import LOGS, LoggingSettings
+from .settings.config import (
     LoadedConfig,
     _check_hook_mapping,
     _checked_components,
@@ -40,8 +42,6 @@ from ._config import (
     _load,
     config_schema,
 )
-from .components import Component, _components
-from .logs import LOGS, LoggingSettings
 
 if TYPE_CHECKING:
     from .app import QuickMCP
