@@ -11,5 +11,9 @@ All notable changes to `kubed-mcp` are listed here, in the format of
 
 ## [Unreleased]
 
+### Changed
+
+- The container, the extension points and the config loader come from `kubed-core` and `kubed-config`, which `kubed-mcp` now depends on.
+
 Versions up to 0.19 are in
 [quick-mcp's changelog](https://github.com/kubed-io/quick-mcp/blob/main/CHANGELOG.md).
