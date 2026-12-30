@@ -15,6 +15,7 @@ one.
 | --- | --- | --- |
 | `modules/config` | `kubed.config` | the config loader, from quick-mcp |
 | `modules/core` | `kubed.core` | the container and the extension points, from quick-mcp |
+| `modules/devtools` | `kubed.devtools` | the dev tools, and the MCP server that serves [`plugin/`](plugin) |
 | `modules/mcp` | `kubed.mcp` | the rest of [quick-mcp](https://github.com/kubed-io/quick-mcp), which [the move](docs/superpowers/plans/2026-12-29-move.md) is taking apart |
 
 ## Read first
