@@ -29,7 +29,7 @@ HEAVY = (
     "opentelemetry.instrumentation",
     "pyroscope.otel",
     "kubed.telemetry.otel.otel",
-    "kubed.mcp._metrics",
+    "kubed.mcp.telemetry.metrics",
     "fastmcp.server.middleware.usage",
 )
 

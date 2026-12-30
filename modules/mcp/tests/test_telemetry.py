@@ -1284,9 +1284,9 @@ def test_call_metrics_are_outermost_with_otel_on() -> None:
     from fastmcp.server.middleware import Middleware
     from fastmcp.server.middleware.usage import UsageMiddleware
 
-    from kubed.mcp._metrics import _CallMetrics, _ReadObserver
     from kubed.mcp.app import _CallScope
     from kubed.mcp.delivery.gateway import _TakeThePrefix
+    from kubed.mcp.telemetry.metrics import _CallMetrics, _ReadObserver
 
     class Given(Middleware):
         pass
@@ -1326,7 +1326,7 @@ def test_otel_off_adds_no_call_metrics() -> None:
 async def test_call_metrics_that_fail_to_build_are_one_error_and_the_server_serves(
     traced, monkeypatch, caplog
 ) -> None:
-    import kubed.mcp._metrics as metrics
+    import kubed.mcp.telemetry.metrics as metrics
     from kubed.mcp.app import _CallScope
 
     real = metrics._CallMetrics
@@ -1393,7 +1393,7 @@ async def test_a_listen_stream_is_left_out_under_someone_elses_provider(
 async def test_the_listen_middleware_stands_ahead_of_fastmcps_seam() -> None:
     from fastmcp.server.low_level import FastMCPServerMiddleware
 
-    from kubed.mcp._listen import _ListenUntraced
+    from kubed.mcp.telemetry.listen import _ListenUntraced
 
     mcp = served("ordered", TelemetrySettings())
     kinds = [type(m) for m in mcp.server._mcp_server.middleware]
@@ -1413,7 +1413,7 @@ async def test_only_a_listen_request_is_traced_by_propagation_alone(
 ) -> None:
     from fastmcp.telemetry import telemetry_mode
 
-    from kubed.mcp._listen import _ListenUntraced
+    from kubed.mcp.telemetry.listen import _ListenUntraced
 
     seen = []
 
@@ -1429,7 +1429,7 @@ async def test_only_a_listen_request_is_traced_by_propagation_alone(
 async def test_a_changed_fastmcp_server_warns_once_and_still_serves(caplog) -> None:
     from fastmcp.server.low_level import FastMCPServerMiddleware
 
-    from kubed.mcp._listen import _leave_listen_untraced
+    from kubed.mcp.telemetry.listen import _leave_listen_untraced
 
     mcp = served("changed", TelemetrySettings())
     middleware = mcp.server._mcp_server.middleware
@@ -1447,7 +1447,7 @@ async def test_a_changed_fastmcp_server_warns_once_and_still_serves(caplog) -> N
 
 
 def test_a_server_without_a_low_level_server_warns_once(caplog) -> None:
-    from kubed.mcp._listen import _leave_listen_untraced
+    from kubed.mcp.telemetry.listen import _leave_listen_untraced
 
     with caplog.at_level(logging.WARNING, logger="kubed.mcp._listen"):
         _leave_listen_untraced(types.SimpleNamespace())
@@ -2348,7 +2348,7 @@ async def test_a_read_answered_without_a_provider_never_pins_for_a_label(
 
 
 async def test_a_lookup_that_raises_falls_back_to_the_template(metered, caplog) -> None:
-    from kubed.mcp._metrics import _ReadObserver
+    from kubed.mcp.telemetry.metrics import _ReadObserver
 
     class Broken:
         def _read_labels(self, uri: str):
@@ -2411,7 +2411,7 @@ async def test_a_failed_template_read_below_the_layer_is_labelled_by_it(
 def test_usage_middleware_still_has_what_the_reads_use() -> None:
     from fastmcp.server.middleware.usage import UsageMiddleware
 
-    from kubed.mcp._metrics import _CallMetrics, _Labelled
+    from kubed.mcp.telemetry.metrics import _CallMetrics, _Labelled
 
     assert callable(getattr(UsageMiddleware, "_record", None))
     # The reads call it by these keywords: a rename or a positional one would raise.
@@ -2436,7 +2436,7 @@ def test_the_call_metrics_copy_and_still_label() -> None:
 
     from opentelemetry.metrics import NoOpMeterProvider
 
-    from kubed.mcp._metrics import (
+    from kubed.mcp.telemetry.metrics import (
         _LIBRARY,
         _MATCHED,
         _PLUGIN,
@@ -2476,7 +2476,7 @@ def test_the_call_metrics_copy_and_still_label() -> None:
 async def test_a_listing_inside_a_read_takes_no_label_from_it() -> None:
     from opentelemetry.metrics import NoOpMeterProvider
 
-    from kubed.mcp._metrics import (
+    from kubed.mcp.telemetry.metrics import (
         _LIBRARY,
         _MATCHED,
         _PLUGIN,
@@ -2544,7 +2544,7 @@ def _with_another_record(monkeypatch) -> None:
 async def test_a_changed_usage_middleware_is_one_warning_and_reads_pass_through(
     change, monkeypatch, caplog
 ) -> None:
-    from kubed.mcp._metrics import _CallMetrics, _Labelled
+    from kubed.mcp.telemetry.metrics import _CallMetrics, _Labelled
 
     change(monkeypatch)
     metrics = _CallMetrics(user_id="omit")

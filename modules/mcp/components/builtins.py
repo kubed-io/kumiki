@@ -33,8 +33,8 @@ from kubed.telemetry.signals.signals import (
 from .components import Component, Readiness
 
 if TYPE_CHECKING:
-    from .._metrics import _CallMetrics
     from ..app import QuickMCP
+    from ..telemetry.metrics import _CallMetrics
 
 
 @config("delivery")
@@ -119,7 +119,7 @@ def _call_metrics(settings: TelemetrySettings | None) -> _CallMetrics | None:
     try:
         if settings is None or not settings.otel:
             return None
-        from .._metrics import _CallMetrics
+        from ..telemetry.metrics import _CallMetrics
 
         return _CallMetrics(user_id="omit")
     except Exception as error:  # noqa: BLE001  # TEL-6: logged by type only, never its text
@@ -153,7 +153,7 @@ class _TelemetryComponent(Component):
         # A listen stream is the client's connection, not an operation (TEL-22): left
         # out of the server spans whatever the settings, as FastMCP traces under any
         # tracer provider.
-        from .._listen import _leave_listen_untraced
+        from ..telemetry.listen import _leave_listen_untraced
 
         _leave_listen_untraced(mcp.server)
         # Outermost, ahead of the scopes, to record what the client received, the

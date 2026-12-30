@@ -112,6 +112,7 @@ packages = [
   "kubed.mcp.serving",
   "kubed.mcp.settings",
   "kubed.mcp.tasks",
+  "kubed.mcp.telemetry",
 ]
 include-package-data = false
 

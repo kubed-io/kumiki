@@ -37,13 +37,13 @@ from fastmcp.server.middleware import Middleware
 from fastmcp.server.middleware.usage import UsageMiddleware
 from fastmcp.utilities.versions import VersionSpec
 
-from .delivery.gateway import _TakeThePrefix
-from .plugins.skills import _ASKED, _Asked
+from ..delivery.gateway import _TakeThePrefix
+from ..plugins.skills import _ASKED, _Asked
 
 if TYPE_CHECKING:
-    from .plugins.plugins import Plugins, _ReadLabels
+    from ..plugins.plugins import Plugins, _ReadLabels
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("kubed.mcp._metrics")
 
 _TEMPLATE = "mcp.resource.template"
 _LIBRARY = "kubed.plugin.library"

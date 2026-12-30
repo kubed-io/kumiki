@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("kubed.mcp._listen")
 
 _LISTEN = "subscriptions/listen"
 
