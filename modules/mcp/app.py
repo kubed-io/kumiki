@@ -73,7 +73,7 @@ from .delivery.show import _Show
 from .health import HealthComponent
 from .logs import LOGS, LoggingSettings, Logs
 from .openapi import Param, Shape, _declare, _Routes
-from .plugins import (
+from .plugins.plugins import (
     AgentMeta,
     CommandReader,
     Plugin,

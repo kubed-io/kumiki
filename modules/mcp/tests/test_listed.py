@@ -9,7 +9,8 @@ from plugin_server import copy
 from skill_server import load_skill, make_skill, read_directory, request
 from test_delivery_inputs import config
 
-from kubed.mcp import QuickMCP, skills
+from kubed.mcp import QuickMCP
+from kubed.mcp.plugins import skills
 
 pytestmark = pytest.mark.unit
 

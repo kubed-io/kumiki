@@ -30,10 +30,9 @@ from skill_server import (
     served,
 )
 
-import kubed.mcp.skills
+import kubed.mcp.plugins.skills
 from kubed.mcp import Context, QuickMCP
-from kubed.mcp.protocol import MCPError
-from kubed.mcp.skills import (
+from kubed.mcp.plugins.skills import (
     EntryOnlySkillProvider,
     Skill,
     SkillsExtension,
@@ -41,6 +40,7 @@ from kubed.mcp.skills import (
     load_skill,
     serve,
 )
+from kubed.mcp.protocol import MCPError
 
 pytestmark = pytest.mark.unit
 
@@ -473,7 +473,7 @@ async def test_refusals_are_invalid_params(params, message):
 
 
 async def test_pages_join_to_the_whole_folder(tmp_path, monkeypatch):
-    monkeypatch.setattr(kubed.mcp.skills._DirectoryRead, "page_size", 2)
+    monkeypatch.setattr(kubed.mcp.plugins.skills._DirectoryRead, "page_size", 2)
     mcp = served(tmp_path, {f"references/R{n}.md": f"# R{n}\n" for n in range(5)})
     pages = []
     async with Client(mcp.server) as client:

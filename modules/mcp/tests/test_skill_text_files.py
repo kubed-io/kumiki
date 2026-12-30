@@ -14,8 +14,8 @@ from plugin_server import ENTRY, copy, served, write
 from skill_server import BOTH, read_bytes, read_directory, read_json, request
 
 from kubed.mcp import QuickMCP
-from kubed.mcp._media import media_type, text_like, text_of
 from kubed.mcp.plugins import to_mcp_form
+from kubed.mcp.plugins.media import media_type, text_like, text_of
 
 pytestmark = pytest.mark.unit
 

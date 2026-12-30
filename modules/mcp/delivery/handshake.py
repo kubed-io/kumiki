@@ -23,7 +23,7 @@ from kubed.mcp.delivery.delivery import Instructions, Resolved, _echo, _resolved
 from kubed.mcp.delivery.gateway import prefixed
 
 if TYPE_CHECKING:
-    from kubed.mcp.plugins import Plugins
+    from kubed.mcp.plugins.plugins import Plugins
 
 # The delivery's logger: an instructions fn fails as a delivery_default one does.
 log = logging.getLogger("kubed.mcp.delivery")

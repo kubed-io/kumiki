@@ -38,10 +38,10 @@ from fastmcp.server.middleware.usage import UsageMiddleware
 from fastmcp.utilities.versions import VersionSpec
 
 from .delivery.gateway import _TakeThePrefix
-from .skills import _ASKED, _Asked
+from .plugins.skills import _ASKED, _Asked
 
 if TYPE_CHECKING:
-    from .plugins import Plugins, _ReadLabels
+    from .plugins.plugins import Plugins, _ReadLabels
 
 log = logging.getLogger(__name__)
 

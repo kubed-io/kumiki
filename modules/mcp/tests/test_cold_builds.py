@@ -15,8 +15,8 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from plugin_server import agent_md, command_md, served, skill, write
 
 from kubed.mcp import QuickMCP
-from kubed.mcp import plugins as plugins_module
 from kubed.mcp.plugins import View
+from kubed.mcp.plugins import plugins as plugins_module
 
 pytestmark = pytest.mark.unit
 

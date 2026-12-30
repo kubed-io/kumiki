@@ -70,18 +70,13 @@ from pydantic import PrivateAttr
 from kubed.core import Group
 from mcp.shared.exceptions import MCPError
 
-from . import _include, skills
-from ._media import text_of
-from ._rewrite import (
-    Kind,
-    RewriteFailed,
-    Rewriter,
-    Site,
-    name_of,
-    qualified_skill,
-    run,
-    to_mcp_form,
-)
+from ..delivery import gateway
+from ..delivery.delivery import BinaryPointer, Resolved, SkillCount, _resolved
+from ..delivery.request import _warn_once
+from ..protocol import AdvertiseLegacyExtensions
+from ..resources.tools import TOOL_NAMES, _ResourceTools, _Words
+from . import include as _include
+from . import skills
 from .agents import (
     EXTENSION_ID,
     META_KEY,
@@ -93,12 +88,18 @@ from .agents import (
 )
 from .agents import _strings as _names
 from .agents import usable_name as _usable
-from .delivery import gateway
-from .delivery.delivery import BinaryPointer, Resolved, SkillCount, _resolved
-from .delivery.request import _warn_once
+from .media import text_of
 from .prompts import _survives_json, index_meta, read_command
-from .protocol import AdvertiseLegacyExtensions
-from .resources.tools import TOOL_NAMES, _ResourceTools, _Words
+from .rewrite import (
+    Kind,
+    RewriteFailed,
+    Rewriter,
+    Site,
+    name_of,
+    qualified_skill,
+    run,
+    to_mcp_form,
+)
 from .rules import EXTENSION_ID as RULES_ID
 from .rules import Rule, RulesExtension, parse_rule, rule_meta
 from .rules import entry as rule_entry
@@ -120,7 +121,7 @@ __all__ = [
     "to_mcp_form",
 ]
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("kubed.mcp.plugins")
 _T = TypeVar("_T")
 # A proxy until a tracer provider is set: what a build's span is made with (TEL-24).
 _TRACER = trace.get_tracer("kubed.mcp")

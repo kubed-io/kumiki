@@ -31,8 +31,9 @@ from skill_server import request
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from kubed.mcp import QuickMCP, skills
-from kubed.mcp.plugins import _PINS, View, _PinScope, _Slot
+from kubed.mcp import QuickMCP
+from kubed.mcp.plugins import skills
+from kubed.mcp.plugins.plugins import _PINS, View, _PinScope, _Slot
 from kubed.mcp.protocol import MCPError
 from kubed.mcp.request import request_values
 

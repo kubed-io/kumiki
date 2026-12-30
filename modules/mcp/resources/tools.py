@@ -26,11 +26,11 @@ from mcp_types import ImageContent, TextContent, ToolAnnotations
 
 from mcp.shared.exceptions import MCPError
 
-from .. import skills
-from .._media import media_type
 from ..delivery.delivery import _HIDES_INSTRUCTIONS, BinaryPointer, Resolved, _resolved
 from ..delivery.gateway import prefixed
 from ..delivery.request import get_context
+from ..plugins import skills
+from ..plugins.media import media_type
 
 log = logging.getLogger("kubed.mcp.delivery")
 

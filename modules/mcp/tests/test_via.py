@@ -13,8 +13,9 @@ from plugin_server import ENTRY, copy
 from skill_server import load_skill, make_skill, read_directory, request
 from test_delivery_inputs import config, seen, server, warnings
 
-from kubed.mcp import QuickMCP, skills
+from kubed.mcp import QuickMCP
 from kubed.mcp.delivery import delivery
+from kubed.mcp.plugins import skills
 from kubed.mcp.skills import SkillsExtension
 
 pytestmark = pytest.mark.unit

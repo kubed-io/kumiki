@@ -9,8 +9,7 @@ from fastmcp.skills.provider import SkillManifestProvider
 from gateway_server import over_http
 from plugin_server import DEMO, ENTRY, copy, listed, served, skill, write
 
-from kubed.mcp import skills
-from kubed.mcp.plugins import View
+from kubed.mcp.plugins import View, skills
 from kubed.mcp.skills import SkillFileResource
 
 pytestmark = pytest.mark.unit

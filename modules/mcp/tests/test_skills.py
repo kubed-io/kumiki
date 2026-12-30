@@ -35,7 +35,8 @@ from skill_server import (
     served,
 )
 
-from kubed.mcp import QuickMCP, skills
+from kubed.mcp import QuickMCP
+from kubed.mcp.plugins import skills
 from kubed.mcp.protocol import MCPError
 from kubed.mcp.skills import (
     EntryOnlySkillProvider,

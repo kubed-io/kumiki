@@ -19,9 +19,9 @@ from skill_server import BOTH, read_directory, request
 from test_delivery_inputs import warnings
 from test_handshake import errors
 
-from kubed.mcp import DeliverySettings, QuickMCP, plugins
+from kubed.mcp import DeliverySettings, QuickMCP
 from kubed.mcp.delivery.delivery import Resolved, SkillCount, _Partial, _resolved
-from kubed.mcp.plugins import Plugins, View
+from kubed.mcp.plugins import Plugins, View, plugins
 from kubed.mcp.protocol import MCPError
 from kubed.mcp.skills import EntryOnlySkillProvider, Skill, serve
 

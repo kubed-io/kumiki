@@ -15,8 +15,7 @@ from fastmcp import Client
 from plugin_server import DEMO, ENTRY, GUIDE, copy, listed, served, skill, write
 from skill_server import BOTH, read_bytes, request
 
-from kubed.mcp import skills
-from kubed.mcp.plugins import Components, Plugin, Site, View, to_mcp_form
+from kubed.mcp.plugins import Components, Plugin, Site, View, skills, to_mcp_form
 from kubed.mcp.protocol import MCPError
 
 pytestmark = pytest.mark.unit

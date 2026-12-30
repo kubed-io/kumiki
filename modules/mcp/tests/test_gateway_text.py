@@ -165,7 +165,7 @@ async def test_prefixed_and_plain_builds_stay_apart(tmp_path):  # GW-6
 async def test_a_client_naming_prefixes_never_pushes_out_the_plain_build(
     tmp_path, monkeypatch
 ):  # GW-6, PLUG-55
-    monkeypatch.setattr("kubed.mcp.plugins.BUILDS", 3)
+    monkeypatch.setattr("kubed.mcp.plugins.plugins.BUILDS", 3)
     mcp = kit(tmp_path)
     plain = (mcp.generation, None, None)
     async with asgi_server(mcp.server) as running:

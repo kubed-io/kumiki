@@ -876,8 +876,8 @@ def loaders(monkeypatch):
 
     from entrypoint_dists import _FAKE
 
-    from kubed.mcp import plugins
     from kubed.mcp.entrypoints import Group
+    from kubed.mcp.plugins import plugins
 
     group = Group("loaders.mcp.kubed.io", scheme_attr="schemes")
     monkeypatch.setattr(plugins, "LOADERS", group)
@@ -946,7 +946,7 @@ def test_the_unknown_scheme_error_lists_the_installed_loaders(
 
 
 def test_file_needs_no_group_read(tmp_path, monkeypatch):
-    from kubed.mcp import plugins
+    from kubed.mcp.plugins import plugins
 
     def boom(*_):
         raise AssertionError("the group was read")
