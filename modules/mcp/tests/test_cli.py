@@ -156,7 +156,7 @@ def test_the_start_check_exits_2(vault, capsys, monkeypatch, root_logging, logs_
     )
 
 
-def test_a_command_that_never_serves_isnt_asked(vault, capsys):
+def test_a_command_that_never_serves_isnt_asked(vault, capsys, logs_kept):
     built = Command(lambda inv: None, "build", "x")
     c = Cli("t", build=_vaulted, sections=[Vaulted], commands={"x": built})
     for command in ("check", "x"):
