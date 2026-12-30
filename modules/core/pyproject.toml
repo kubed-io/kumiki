@@ -25,8 +25,6 @@ classifiers = [
 authors = [{ name = "kubed-io" }]
 maintainers = [{ name = "kubed-io" }]
 dependencies = [
-  # The container's locks are anyio's.
-  "anyio>=4.9",
   # A group's union of config models is annotated with a pydantic Field.
   "pydantic>=2.12,<3",
   # A connection's env:// and file:// reads, its masking and its errors.

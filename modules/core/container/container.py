@@ -13,23 +13,25 @@ first:
 
 A longer lifetime never depends on a shorter one, so a singleton that asks for a
 session or a transient is refused when it is built.
+
+What is kept for more than one asker, a singleton or a session, is built, held and
+closed in a task of its own (RULE-38).
 """
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import inspect
 import math
 import sys
 import typing
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
-from contextvars import ContextVar
+from contextvars import Context, ContextVar
 from dataclasses import dataclass, field
 from time import monotonic
 from typing import Any
-
-import anyio
 
 SINGLETON, SESSION, TRANSIENT = "singleton", "session", "transient"
 _RANK = {TRANSIENT: 0, SESSION: 1, SINGLETON: 2}
@@ -43,15 +45,135 @@ class Recipe:
     ttl: float = math.inf
 
 
-@dataclass
-class _Session:
+class _Keeper:
+    """What is kept together and closed together: a container's singletons, or the
+    sessions of one value."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.built: dict[Any, Any] = {}
+        self.building: dict[Any, _Kept] = {}
+        self.stack = AsyncExitStack()  # closes in reverse, and goes on when one fails
+        self.closing = False
+
+    def _refusal(self, key: Any) -> RuntimeError:
+        return RuntimeError(
+            f"{name_of(key)} can't be built: the {self.name} is closing"
+        )
+
+    async def _close(self) -> None:
+        """Ends the builds under way, then closes what was built, the last built first
+        (RULE-45)."""
+        self.closing = True
+        try:
+            if self.building:
+                for kept in self.building.values():
+                    kept.task.cancel()
+                await asyncio.wait([kept.ready for kept in self.building.values()])
+        finally:
+            await self.stack.aclose()
+
+
+class _Session(_Keeper):
     """Every session built for one value of one ``by`` key, ended together."""
 
-    stack: AsyncExitStack = field(default_factory=AsyncExitStack)
-    built: dict[Any, Any] = field(default_factory=dict)
-    locks: dict[Any, anyio.Lock] = field(default_factory=dict)
-    ttl: float = math.inf
-    used: float = field(default_factory=lambda: monotonic())
+    def __init__(self) -> None:
+        super().__init__("session")
+        self.ttl = math.inf
+        self.used = monotonic()
+
+
+class _Kept:
+    """One thing that is kept, and the task that builds, holds and closes it (RULE-38).
+
+    The task is asyncio's own, as nothing runs a container on trio. Its context has
+    ``_BUILD`` and none of the asker's variables, so a loop that is started in it
+    doesn't go on as that asker.
+    """
+
+    def __init__(
+        self, keeper: _Keeper, key: Any, factory: Any, kwargs: dict[str, Any]
+    ) -> None:
+        self.keeper = keeper
+        self.key = key
+        self.ready: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        self.stop = asyncio.Event()
+        # What its factory waits for by itself, and the path it asked by.
+        self.waits: tuple[_Kept, tuple[Any, ...]] | None = None
+        keeper.building[key] = self
+        context = Context()
+        context.run(_BUILD.set, self)
+        self.task = asyncio.create_task(self._run(factory, kwargs), context=context)
+        self.task.add_done_callback(self._ended)
+
+    async def _run(self, factory: Any, kwargs: dict[str, Any]) -> None:
+        made = await _made(factory, kwargs)
+        if isinstance(made, AbstractAsyncContextManager):
+            async with made as value:
+                self._keep(value)
+                try:
+                    await self.stop.wait()
+                except asyncio.CancelledError as cancelled:
+                    if not self.stop.is_set():
+                        raise
+                    # Whoever closes was cancelled before this went on. That is for the
+                    # closing to meet, and not a reason to skip it. Its text is how a
+                    # cancel scope of anyio's knows its own.
+                    self.task.cancel(*cancelled.args)
+        else:
+            self._keep(made)
+
+    def _keep(self, value: Any) -> None:
+        if self.keeper.closing:  # it was told to end, and was built all the same
+            raise self.keeper._refusal(self.key)
+        del self.keeper.building[self.key]
+        self.keeper.stack.push_async_callback(self.close)
+        self.keeper.built[self.key] = value
+        self.ready.set_result(value)
+
+    def _ended(self, task: asyncio.Task[None]) -> None:
+        if self.ready.done():
+            if task.cancelling() and not self.keeper.closing:
+                # Its loop ended with nothing closed. What it held is gone, and with it
+                # whatever was built on that: the next loop builds again.
+                self.keeper.built.clear()
+            return
+        del self.keeper.building[self.key]
+        if not task.cancelled():
+            self.ready.set_exception(typing.cast(BaseException, task.exception()))
+        elif self.keeper.closing:
+            self.ready.set_exception(self.keeper._refusal(self.key))
+        else:  # its loop is ending, or its factory raised this
+            self.ready.cancel()
+            return
+        self.ready.exception()  # asyncio logs one that nobody reads
+
+    async def result(self, path: tuple[Any, ...]) -> Any:
+        """What the build gives; whoever stops waiting doesn't end it (RULE-39)."""
+        asking = _BUILD.get()
+        if asking is not None and asking.task is asyncio.current_task():
+            # A factory that asks by itself, so this build waits for that one.
+            steps, last = [asking.key, *path], self
+            while last is not asking and last.waits is not None:
+                last, further = last.waits
+                steps += further
+            if last is asking:
+                raise _cycle(steps)
+            asking.waits = (self, path)
+        else:
+            asking = None
+        try:
+            await asyncio.wait([self.ready])
+        finally:
+            if asking is not None:
+                asking.waits = None
+        return self.ready.result()
+
+    async def close(self) -> None:
+        self.keeper.built.pop(self.key, None)
+        self.stop.set()
+        if not self.task.cancelled():  # it is when its loop ended before this
+            await self.task
 
 
 @dataclass
@@ -65,11 +187,19 @@ class _Call:
 
 _CALL: ContextVar[_Call | None] = ContextVar("kubed_core_call", default=None)
 
+# The build that a task of the container's runs. It tells a factory that asks for
+# something by itself that this one waits for it, where both would wait forever.
+_BUILD: ContextVar[_Kept | None] = ContextVar("kubed_core_build", default=None)
+
 
 def name_of(key: Any) -> str:
     if typing.get_origin(key) is not None:  # a subscripted key names its argument too
         return repr(key)
     return getattr(key, "__qualname__", None) or repr(key)
+
+
+def _cycle(steps: Iterable[Any]) -> TypeError:
+    return TypeError(" -> ".join(name_of(k) for k in steps) + " is a cycle")
 
 
 def _key_of(annotation: Any) -> Any:
@@ -148,7 +278,12 @@ def _needs_the_loop(factory: Any) -> bool:
     return inspect.isclass(factory) and hasattr(factory, "__aenter__")
 
 
-class Container:
+async def _made(factory: Any, kwargs: dict[str, Any]) -> Any:
+    made = factory(**kwargs)
+    return await made if inspect.isawaitable(made) else made
+
+
+class Container(_Keeper):
     def __init__(
         self,
         *,
@@ -160,16 +295,13 @@ class Container:
         owner's way in from outside a call. ``hints`` is what an unregistered key's
         ``LookupError`` adds, keyed by "module.qualname", so that nothing is imported
         for the types it names."""
-        self.name = name
+        super().__init__(name)
         self.hints = dict(hints or {})
         self.resolver = resolver
         self.recipes: dict[Any, Recipe] = {}
         self.values: dict[Any, Any] = {}
         self.overrides: dict[Any, Any] = {}
-        self.built: dict[Any, Any] = {}  # the singletons
         self.sessions: dict[tuple[Any, Any], _Session] = {}
-        self.stack = AsyncExitStack()
-        self.locks: dict[Any, anyio.Lock] = {}
 
     def register(self, key: Any, recipe: Recipe) -> None:
         self.values.pop(key, None)
@@ -205,8 +337,7 @@ class Container:
                 + (f": {hint}" if hint else "")
             )
         if key in path:
-            cycle = " -> ".join(name_of(k) for k in (*path, key))
-            raise TypeError(f"{cycle} is a cycle")
+            raise _cycle((*path, key))
         recipe, path = self.recipes[key], (*path, key)
         if recipe.lifetime == SINGLETON:
             return await self._once(self, key, recipe, path)
@@ -219,39 +350,59 @@ class Container:
             call.built[key] = await self._build(key, recipe, path, call.stack)
         return call.built[key]
 
-    async def _once(self, owner: Container | _Session, key, recipe, path) -> Any:
-        """Built once into ``owner``, however many calls ask for it at once."""
-        if key not in owner.built:
-            async with owner.locks.setdefault(key, anyio.Lock()):
-                if key not in owner.built:
-                    built = await self._build(key, recipe, path, owner.stack)
-                    owner.built[key] = built
-        return owner.built[key]
+    async def _once(self, keeper: _Keeper, key, recipe: Recipe, path) -> Any:
+        """Built once into ``keeper``, however many ask for it at once (RULE-39).
+
+        Each asker resolves what it needs, and the build starts when that is there. So
+        no build waits for one that its factory's signature names, and whoever asks for
+        a loop finds it in their own path (RULE-3).
+        """
+        if key in keeper.built:
+            return keeper.built[key]
+        if key not in keeper.building:
+            if keeper.closing:
+                raise keeper._refusal(key)
+            stack = keeper.stack
+            kwargs = await self._needs(key, recipe, path)
+            if key not in keeper.built and key not in keeper.building:
+                if keeper.closing or keeper.stack is not stack:  # kwargs has closed too
+                    raise keeper._refusal(key)
+                _Kept(keeper, key, recipe.factory, kwargs)
+        if key in keeper.built:
+            return keeper.built[key]
+        return await keeper.building[key].result(path)
 
     async def _session(self, key: Any, recipe: Recipe, path: tuple[Any, ...]) -> Any:
         slot = (recipe.by, await self.resolve(recipe.by, path))
         now = monotonic()
         stale = [
-            s for s, open_ in self.sessions.items() if now - open_.used > open_.ttl
+            s
+            for s, open_ in self.sessions.items()
+            if now - open_.used > open_.ttl and not open_.building
         ]
-        for gone in stale:
-            await self.sessions.pop(gone).stack.aclose()
+        if stale:
+            await self._end(stale)
+        if self.closing:
+            raise self._refusal(key)
         session = self.sessions.setdefault(slot, _Session())
         session.used, session.ttl = now, min(session.ttl, recipe.ttl)
         return await self._once(session, key, recipe, path)
 
     async def _build(self, key, recipe: Recipe, path, stack: AsyncExitStack) -> Any:
-        kwargs = await self._arguments(
+        """A transient, in its caller's task and context."""
+        if self.closing:
+            raise self._refusal(key)
+        built = await _made(recipe.factory, await self._needs(key, recipe, path))
+        if isinstance(built, AbstractAsyncContextManager):
+            built = await stack.enter_async_context(built)
+        return built
+
+    async def _needs(self, key: Any, recipe: Recipe, path) -> dict[str, Any]:
+        return await self._arguments(
             recipe.factory,
             path,
             lambda wanted: self._check_order(key, recipe, wanted),
         )
-        built = recipe.factory(**kwargs)
-        if inspect.isawaitable(built):
-            built = await built
-        if isinstance(built, AbstractAsyncContextManager):
-            built = await stack.enter_async_context(built)
-        return built
 
     async def _arguments(self, factory: Any, path, check=None) -> dict[str, Any]:
         """``factory``'s parameters of a registered type, resolved; any other
@@ -282,6 +433,9 @@ class Container:
         and an async factory is refused without being called. A singleton that a
         ``resolve`` is building is refused too, so it is never built twice.
         """
+        return factory(**self._arguments_now(factory, path))
+
+    def _arguments_now(self, factory: Any, path: tuple[Any, ...]) -> dict[str, Any]:
         kwargs = {}
         for parameter in _parameters(factory):
             wanted = _key_of(parameter.annotation)
@@ -295,7 +449,7 @@ class Container:
                     f"{name_of(factory)} needs {parameter.name!r}, "
                     "which has no registered type and no default"
                 )
-        return factory(**kwargs)
+        return kwargs
 
     def _now(self, key: Any, path: tuple[Any, ...]) -> Any:
         if key in self.overrides:
@@ -305,27 +459,33 @@ class Container:
         if key in self.built:
             return self.built[key]
         if key in path:
-            raise TypeError(
-                " -> ".join(name_of(k) for k in (*path, key)) + " is a cycle"
-            )
+            raise _cycle((*path, key))
         recipe = self.recipes[key]
         if recipe.lifetime == SESSION:
             raise LookupError(
                 f"{name_of(key)} is a {SESSION}: it resolves only in a call"
             )
-        lock = self.locks.get(key)
-        if recipe.lifetime == SINGLETON and lock is not None and lock.locked():
+        if key in self.building:
             raise LookupError(f"{name_of(key)} is being built: it can't be built twice")
+        if self.closing:
+            raise self._refusal(key)
         if _needs_the_loop(recipe.factory):
             raise LookupError(_LOOP.format(name_of(key)))
-        built = self.build_now(recipe.factory, (*path, key))
-        if inspect.iscoroutine(built):
-            built.close()  # never awaited: say so by closing it, not by a warning
-        if inspect.isawaitable(built) or isinstance(built, AbstractAsyncContextManager):
+        kwargs = self._arguments_now(recipe.factory, (*path, key))
+        if recipe.lifetime != SINGLETON:
+            return self._made_now(key, recipe.factory(**kwargs))
+        made = self._made_now(key, recipe.factory(**kwargs))
+        self.built[key] = made
+        self.stack.callback(self.built.pop, key, None)
+        return made
+
+    def _made_now(self, key: Any, made: Any) -> Any:
+        """``made``, refused when it has to be awaited or entered."""
+        if inspect.iscoroutine(made):
+            made.close()  # never awaited: say so by closing it, not by a warning
+        if inspect.isawaitable(made) or isinstance(made, AbstractAsyncContextManager):
             raise LookupError(_LOOP.format(name_of(key)))
-        if recipe.lifetime == SINGLETON:
-            self.built[key] = built
-        return built
+        return made
 
     async def resolve_outside_call(self, key: Any) -> Any:
         """``key`` for code outside any call: only what lives until shutdown."""
@@ -363,15 +523,30 @@ class Container:
             )
 
     async def end_session(self, value: Any) -> None:
-        for slot in [s for s in reversed(self.sessions) if s[1] == value]:
-            await self.sessions.pop(slot).stack.aclose()
+        await self._end([slot for slot in self.sessions if slot[1] == value])
+
+    async def _end(self, slots: Iterable[Any]) -> None:
+        """The last created first, going on when one fails (RULE-45)."""
+        ending = AsyncExitStack()
+        for slot in slots:
+            ending.push_async_callback(self.sessions.pop(slot)._close)
+        await ending.aclose()
 
     async def aclose(self) -> None:
-        """Every open session, then every singleton, each in reverse creation order."""
+        """Every open session, then every singleton, each in reverse creation order.
+
+        Whatever is asked for meanwhile and isn't built is refused. The next use after
+        it builds again.
+        """
+        if self.closing:  # whoever began it closes everything
+            return
+        self.closing = True
         try:
-            for slot in reversed(list(self.sessions)):
-                await self.sessions.pop(slot).stack.aclose()
+            await self._end(list(self.sessions))
         finally:
-            stack, self.stack = self.stack, AsyncExitStack()
-            self.built.clear()
-            await stack.aclose()
+            try:
+                await self._close()
+            finally:
+                self.built.clear()
+                self.stack = AsyncExitStack()
+                self.closing = False

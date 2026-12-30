@@ -15,3 +15,14 @@ All notable changes to `kubed-core` are listed here, in the format of
 
 - Build what you ask for, and what it needs, with `Container` (singleton, session and transient lifetimes), and load installed plugins with `Group`.
 - Register backends by URL prefix and read from them with `Connections`, through providers installed beside your code.
+
+### Changed
+
+- A singleton and a session are built, held and closed in a task of their own, so a loop that one starts doesn't go on as whoever asked first, and one that holds a task group closes cleanly.
+- Everyone who asks for something while it is being built gets that build's result or its error, and an asker that gives up doesn't end the build.
+- What is asked for while the container closes, and isn't built yet, is refused with a `RuntimeError`.
+
+### Fixed
+
+- Two tasks that ask for two things that need each other get the error that names the loop. They waited forever.
+- Closing the container goes on when a session fails to close, and ends a build that is under way.

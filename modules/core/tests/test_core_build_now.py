@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import warnings
 from functools import partial
 from unittest.mock import AsyncMock
@@ -153,12 +154,20 @@ def test_a_cycle_is_refused():
 
 
 async def test_a_singleton_being_built_by_resolve_is_not_built_twice():
-    import anyio
-
+    begun, go = asyncio.Event(), asyncio.Event()
     made = []
+
+    async def slow() -> Dep:
+        begun.set()
+        await go.wait()
+        made.append(Dep())
+        return made[-1]
+
     c = Container()
-    c.register(Dep, Recipe(lambda: made.append(1) or Dep(), SINGLETON))
-    async with c.locks.setdefault(Dep, anyio.Lock()):  # resolve holds it, mid-build
-        with pytest.raises(LookupError, match="being built"):
-            c.build_now(Wants)
-    assert made == []
+    c.register(Dep, Recipe(slow, SINGLETON))
+    resolving = asyncio.create_task(c.resolve(Dep))
+    await begun.wait()
+    with pytest.raises(LookupError, match="being built"):
+        c.build_now(Wants)
+    go.set()
+    assert made == [await resolving]
