@@ -12,7 +12,8 @@ from plugin_server import agent_md, command_md, served, skill, write
 from skill_server import read_directory, read_json, request
 
 from kubed.mcp import QuickMCP
-from kubed.mcp.plugins.plugins import PluginError, View, _labels, _ReadLabels
+from kubed.mcp.plugins import PluginError, View
+from kubed.mcp.plugins.builds import _labels, _ReadLabels
 from kubed.mcp.protocol import MCPError
 
 pytestmark = pytest.mark.unit

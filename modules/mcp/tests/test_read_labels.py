@@ -10,7 +10,8 @@ from gateway_server import KIT_TREE
 from plugin_server import agent_md, command_md, write
 
 from kubed.mcp import QuickMCP
-from kubed.mcp.plugins.plugins import Plugins, _labels, _ReadLabels
+from kubed.mcp.plugins import Plugins
+from kubed.mcp.plugins.builds import _labels, _ReadLabels
 
 pytestmark = pytest.mark.unit
 
@@ -171,7 +172,7 @@ async def test_a_server_without_plugins_has_no_labels_and_never_pins(monkeypatch
 
 
 async def test_a_read_inside_a_pin_is_labelled_from_it_and_outside_one_is_not(tmp_path):
-    from kubed.mcp.plugins.plugins import _PINS, _Slot
+    from kubed.mcp.plugins.pin import _PINS, _Slot
 
     mcp = QuickMCP("labels", config={})
     mcp.add_plugin(write(tmp_path / "kit", TREE), namespace="lib")

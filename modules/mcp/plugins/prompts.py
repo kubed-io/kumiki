@@ -25,7 +25,7 @@ from fastmcp.prompts import Prompt, PromptArgument
 from pydantic import Field
 
 if TYPE_CHECKING:
-    from .plugins import Plugin
+    from .manifest import Plugin
 
 __all__ = [
     "INVOCATION_KEYS",

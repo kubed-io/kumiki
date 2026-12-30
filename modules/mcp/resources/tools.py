@@ -138,7 +138,7 @@ class _ResourceTools(Provider):
         return tool.model_copy(update={"description": words})
 
     async def get_tasks(self) -> list:
-        return []  # neither runs as a background task: see plugins._Prompts.get_tasks
+        return []  # neither runs as a background task: see providers._Prompts.get_tasks
 
     async def _list(self) -> ToolResult:
         # The rows resources/list returns, through the server's middleware, as sent.

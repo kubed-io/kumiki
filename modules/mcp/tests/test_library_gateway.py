@@ -20,7 +20,7 @@ from pydantic import ValidationError
 from skill_server import request
 from test_handshake import MODES
 
-import kubed.mcp.plugins.plugins
+import kubed.mcp.plugins.pin
 from kubed.mcp import QuickMCP
 from kubed.mcp.delivery import gateway
 from kubed.mcp.delivery.gateway import (
@@ -389,7 +389,7 @@ async def test_a_library_added_after_a_prefixed_build_is_written_into_the_next(
 async def test_a_prefixed_key_holds_the_library_schemes(tmp_path):
     mcp = kitted(tmp_path, Mail())
     plugins = mcp._plugins
-    every = kubed.mcp.plugins.plugins._EVERY
+    every = kubed.mcp.plugins.pin._EVERY
     key = plugins._key(plugins._state, every, "kb+")
     assert key[3] == (*SCHEMES, "mail")
     assert len(plugins._key(plugins._state, every, None)) == 3

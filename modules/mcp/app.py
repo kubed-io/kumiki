@@ -70,17 +70,13 @@ from .delivery.gateway import _TakeThePrefix
 from .delivery.handshake import _Describe, _instructions_for
 from .delivery.show import _Show
 from .logs import LOGS, LoggingSettings, Logs
-from .plugins.plugins import (
-    AgentMeta,
-    CommandReader,
-    Plugin,
-    PluginLoader,
-    Plugins,
-    PluginSet,
-    Site,
-    View,
-    _PinScope,
-)
+from .plugins.base import AgentMeta, CommandReader
+from .plugins.loaders import PluginLoader
+from .plugins.manifest import Plugin
+from .plugins.pin import View, _PinScope
+from .plugins.plugins import Plugins
+from .plugins.rewrite import Site
+from .plugins.sets import PluginSet
 from .resources.libraries import _LIBRARIES, Libraries
 from .resources.resources import Library
 from .resources.seam import _SEAM_CALL, _open_the_seam, _ReadScopes

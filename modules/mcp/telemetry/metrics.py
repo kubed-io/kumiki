@@ -41,7 +41,8 @@ from ..delivery.gateway import _TakeThePrefix
 from ..plugins.skills import _ASKED, _Asked
 
 if TYPE_CHECKING:
-    from ..plugins.plugins import Plugins, _ReadLabels
+    from ..plugins.builds import _ReadLabels
+    from ..plugins.plugins import Plugins
 
 log = logging.getLogger("kubed.mcp._metrics")
 

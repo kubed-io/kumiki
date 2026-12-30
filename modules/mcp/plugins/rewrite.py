@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Literal
 from urllib.parse import unquote
 
 if TYPE_CHECKING:
-    from .plugins import Plugin
+    from .manifest import Plugin
 
 Kind = Literal["skill", "command", "agent", "rule", "index"]
 

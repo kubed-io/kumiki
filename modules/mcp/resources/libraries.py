@@ -29,7 +29,7 @@ from mcp.shared.exceptions import MCPError
 from ..delivery.delivery import _client_info, _resolved
 from ..delivery.gateway import _schemes_of, _take, _write
 from ..delivery.request import _warn_once, request_values
-from ..plugins.plugins import _own_resource, _own_tool, _serves_itself
+from ..plugins.reserved import _own_resource, _own_tool, _serves_itself
 from ..plugins.skills import (
     DIRECTORY_READ,
     INDEX_JSON,
@@ -956,7 +956,7 @@ class LibraryProvider(Provider):
         self._libraries = libraries
 
     async def get_tasks(self) -> list:
-        return []  # see plugins._Prompts.get_tasks
+        return []  # see providers._Prompts.get_tasks
 
     async def children(self, uri: str) -> list[dict] | None:
         """The rows of folder ``uri`` (``skills.Folders``), or None."""

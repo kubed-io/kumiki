@@ -21,7 +21,7 @@ from test_handshake import errors
 
 from kubed.mcp import DeliverySettings, QuickMCP
 from kubed.mcp.delivery.delivery import Resolved, SkillCount, _Partial, _resolved
-from kubed.mcp.plugins import Plugins, View, plugins
+from kubed.mcp.plugins import Plugins, View, providers
 from kubed.mcp.protocol import MCPError
 from kubed.mcp.skills import EntryOnlySkillProvider, Skill, serve
 
@@ -561,7 +561,7 @@ async def test_resources_list_runs_no_listing_pass(tmp_path, monkeypatch, mode):
     ],
 )
 def test_count(own_, plugin_, cap_, via, listed, count):
-    assert plugins._count(own_, plugin_, cap_, via, frozenset(listed)) == SkillCount(
+    assert providers._count(own_, plugin_, cap_, via, frozenset(listed)) == SkillCount(
         *count
     )
 
