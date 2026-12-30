@@ -66,8 +66,9 @@ A module's folder is its package: `modules/core/container/` is imported as `kube
 
 A module's top level holds its readme, its `pyproject.toml`, its changelog and license,
 `__init__.py` with the public names, `plugin.py` with what it registers (`app.py` in an app), and
-folders. Everything else is in a folder, one for each job. `modules/mcp` is a copy of
-[quick-mcp][] and isn't sorted into folders yet.
+folders. Everything else is in a folder, one for each job. `modules/mcp` has one more kind of file
+there: `queue.py`, `skills.py` and others only re-export code that moved, so that the apps' imports
+still work.
 
 This layout has two costs:
 
@@ -214,7 +215,6 @@ the pull request the `no changelog` label. Never edit a released section.
 [MCP]: https://modelcontextprotocol.io/
 [namespace package]: https://peps.python.org/pep-0420/
 [PyPI]: https://pypi.org/
-[quick-mcp]: https://github.com/kubed-io/quick-mcp
 [Redis]: https://redis.io/
 [ruff]: https://docs.astral.sh/ruff/
 [spec]: https://github.com/kubed-io/kumiki/wiki/Specification
