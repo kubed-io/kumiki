@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 from pydantic import BaseModel, field_validator
 
 from kubed.config import Config, Field, config
+from kubed.server.settings import ServerSettings
 from kubed.store.connection import Redis, RedisSettings
 from kubed.store.settings import StoreSettings
 from kubed.telemetry.logs.logs import LOGS, LoggingSettings, Logs
@@ -34,47 +35,6 @@ from .components import Component, Readiness
 if TYPE_CHECKING:
     from ._metrics import _CallMetrics
     from .app import QuickMCP
-
-
-@config("server")
-class ServerSettings(Config):
-    """What an HTTP transport serves with: ``QuickMCP.run()`` reads it off stdio.
-
-    A server changes a default by subclassing it, marked ``@config("server")``, and
-    restates ``Field(default, env=..., arg=...)`` on each field it changes: a field
-    redefined without its names is refused. A server that serves its own OpenAPI
-    document restates ``openapi = Field(False, env="OPENAPI", arg="--openapi")``.
-    """
-
-    host: str = Field(
-        "127.0.0.1",
-        doc="The address an HTTP transport listens on.",
-        env="HOST",
-        arg="--host",
-    )
-    port: int = Field(
-        8000,
-        doc="The port an HTTP transport listens on.",
-        env="PORT",
-        arg="--port",
-    )
-    graceful_timeout: float = Field(
-        15,
-        ge=0,
-        doc=(
-            "Seconds in-flight HTTP requests get to finish when the server stops; "
-            "a stop by signal ends listen streams at once, a programmatic stop waits "
-            "up to graceful_timeout for them. stdio doesn't read it."
-        ),
-        env="GRACEFUL_TIMEOUT",
-        arg="--graceful-timeout",
-    )
-    openapi: bool = Field(
-        True,
-        doc="Whether the server serves its OpenAPI document and config schema.",
-        env="OPENAPI",
-        arg="--openapi",
-    )
 
 
 @config("delivery")

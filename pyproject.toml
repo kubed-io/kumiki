@@ -8,6 +8,7 @@ kubed-config = { workspace = true }
 kubed-core = { workspace = true }
 kubed-devtools = { workspace = true }
 kubed-mcp = { workspace = true }
+kubed-server = { workspace = true }
 kubed-store = { workspace = true }
 kubed-telemetry = { workspace = true }
 

@@ -5,11 +5,8 @@ listeners and waits ``timeout_graceful_shutdown`` for the open requests to finis
 a listen never does: uvicorn cancels it at the timeout and logs an ERROR, and the SDK's
 handler logs a traceback for it. ``run()`` puts two pieces in its way, on HTTP only.
 
-``_stop_hook()`` wraps ``uvicorn.Server.handle_exit``, the method uvicorn's SIGINT and
-SIGTERM handlers call, so the stop is known the moment the signal lands, before uvicorn
-starts its wait. It patches uvicorn's class for the life of the hook, checked against
-uvicorn 0.54.0, whose ``capture_signals()`` binds ``self.handle_exit`` inside
-``serve()``.
+``kubed.server``'s ``stop_hook()`` records the stop the moment the signal lands, before
+uvicorn starts its wait.
 
 ``_EndListens`` is a pure ASGI middleware. Once a listen's body is read, it gives the
 SDK an ``http.disconnect`` when the stop comes, which ends the stream's handler as a
@@ -22,81 +19,19 @@ uvicorn logs it, as before.
 from __future__ import annotations
 
 import asyncio
-import functools
 import logging
-from collections.abc import Iterator
-from contextlib import contextmanager
-from types import FrameType
 
-import uvicorn
 from starlette.middleware import Middleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from kubed.server.stop import Stop as _Stop
+from kubed.server.stop import stop_hook as _stop_hook  # noqa: F401  (app's)
 
 log = logging.getLogger(__name__)
 
 _LISTEN = b"subscriptions/listen"
 _DISCONNECT: Message = {"type": "http.disconnect"}
 _END: Message = {"type": "http.response.body", "body": b"", "more_body": False}
-
-
-class _Stop:
-    """Whether the server has begun to stop, and an event that is set when it has.
-
-    The event belongs to the running loop that asks for it: a loop other than the last
-    one's gets a new event, which starts set when the stop came first. The stop is
-    recorded from a signal handler, so the event is set through
-    ``call_soon_threadsafe``, and not at all once its loop is closed. ``reset()`` gives
-    a new run a stop that has not come.
-    """
-
-    def __init__(self) -> None:
-        self.reset()
-
-    def reset(self) -> None:
-        self.stopping = False
-        self._loop: asyncio.AbstractEventLoop | None = None
-        self._event: asyncio.Event | None = None
-
-    def event(self) -> asyncio.Event:
-        loop = asyncio.get_running_loop()
-        if self._event is None or self._loop is not loop:
-            self._loop = loop
-            self._event = asyncio.Event()
-            if self.stopping:
-                self._event.set()
-        return self._event
-
-    def record(self) -> None:
-        self.stopping = True
-        event, loop = self._event, self._loop
-        if event is not None and loop is not None and not loop.is_closed():
-            loop.call_soon_threadsafe(event.set)
-
-
-@contextmanager
-def _stop_hook(stop: _Stop | None = None) -> Iterator[_Stop]:
-    """``uvicorn.Server.handle_exit`` records the stop first, while the hook is open.
-
-    Yields the ``_Stop`` it records to: ``stop``, the server's own, shared with the
-    reads that wait (RES-21), or a new one when None. The original method is put back
-    on exit, however the block ends. sse-starlette replaces the method with its own when
-    it is imported, which ``QuickMCP()`` does, so by ``run()`` the original is
-    sse-starlette's, and it calls uvicorn's.
-    """
-    if stop is None:
-        stop = _Stop()
-    original = uvicorn.Server.handle_exit
-
-    @functools.wraps(original)
-    def handle_exit(self: uvicorn.Server, sig: int, frame: FrameType | None) -> None:
-        stop.record()
-        original(self, sig, frame)
-
-    uvicorn.Server.handle_exit = handle_exit  # type: ignore[method-assign]
-    try:
-        yield stop
-    finally:
-        uvicorn.Server.handle_exit = original  # type: ignore[method-assign]
 
 
 def _is_listen(scope: Scope) -> bool:

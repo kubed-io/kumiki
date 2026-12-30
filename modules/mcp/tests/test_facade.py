@@ -420,7 +420,7 @@ def test_a_submodule_still_imports_from_the_package() -> None:
         ("kubed.mcp._config", {"kubed.config"}, {"_builtins", "components"}),
         (
             "kubed.mcp._builtins",
-            {"kubed.config", "kubed.store", "kubed.telemetry"},
+            {"kubed.config", "kubed.server", "kubed.store", "kubed.telemetry"},
             {"components"},
         ),
         ("kubed.mcp.redis", {"kubed.store"}, set()),
