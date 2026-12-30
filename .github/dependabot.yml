@@ -22,8 +22,7 @@ updates:
   labels:
   - dependencies
   - github-actions
-  # skips the pr.yml changelog gate — dependency bumps still land in release
-  # notes via version-bump's PR-based generation.
+  # a bump is not something a module's users read about: skip pr.yml's changelog gate
   - no changelog
   commit-message:
     prefix: ci(deps)
