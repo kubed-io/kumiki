@@ -1,0 +1,53 @@
+# AGENTS.md
+
+Agent context for Kumiki. Read this before working in this repository.
+
+Kumiki is a Python framework for kubed-io apps. It is being designed: there is no code, and nothing is
+approved to build. Don't start on [the plan](docs/superpowers/plans/2026-12-29-kumiki.md)'s next steps
+unless the maintainer asks.
+
+## Read first
+
+- [The specification](docs/superpowers/specs/Specification.md): the desired state as models, in SBVR,
+  UML and SysML. It says which page owns each kind of fact, and the rules every page keeps.
+- [The vocabulary](docs/superpowers/specs/vocabulary.md): use its words, and never "caller".
+- [The plan](docs/superpowers/plans/2026-12-29-kumiki.md): why, what is open and what comes next.
+- [What it looks like](docs/What-It-Looks-Like.md): a plugin and an app.
+
+## The docs
+
+`docs/` is the wiki, a repository of its own, as a submodule. Commit there first, then commit the new
+pointer here. A wiki is flat: a page is served by its file name, whatever folder it is in, so every
+name must be unique. Pages link each other by page name.
+
+| Folder | Holds |
+| --- | --- |
+| `docs/` | the pages that people read |
+| `docs/superpowers/specs/` | the specification |
+| `docs/superpowers/plans/` | the plan |
+| `docs/diagrams/` | the draw.io source |
+| `docs/assets/` | pictures: the diagrams' exports, icons and images |
+
+A change to the design changes the model that owns the fact first, then the drawing, then the
+requirements table, then the plan's log. Then check it, with the `check.py` of the `model-docs` skill:
+
+```sh
+python3 scripts/check_docs.py <path to check.py>
+```
+
+## Diagrams
+
+- Tool: draw.io
+- MCP server: `drawio`
+- Skill: `skill://ultrapowers/modeling/drawing-tools/SKILL.md`
+- Ours: `docs/diagrams/kumiki.drawio`. Each cell's `spec` property names the ID it draws.
+- New drawings go in: a new page of `docs/diagrams/kumiki.drawio`, named `<number> · <what it shows>`.
+- After a change, export each page as PNG over its picture in `docs/assets/`: `kumiki-overview.png`,
+  `kumiki-use-cases.png`, `kumiki-parts.png`, `kumiki-start.png`, `kumiki-reference.png` and
+  `kumiki-life.png`, in the order of the pages.
+
+## Two things to know
+
+- **Everything resolves just in time.** Don't add a check at start-up that loads or validates what
+  nothing has asked for.
+- **This repository is public.** No personal names, private hostnames or internal addresses.

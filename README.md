@@ -1,0 +1,33 @@
+# Kumiki
+
+**A Python framework for kubed-io apps: a container, a config, and plugins that fit together.**
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/kubed-io/kumiki/blob/main/LICENSE)
+
+Kumiki is Japanese joinery in which wooden pieces lock together without nails or glue. This is that
+idea for [Python][] apps: write your logic once, install the pieces you need, and let the container
+join them.
+
+**Kumiki is being designed.** There is no code yet and nothing to install.
+[The wiki][wiki] is the design, and [issues][] are open for what you think of it.
+
+![The parts of Kumiki: apps depend on the core, and so does each library](https://raw.githubusercontent.com/wiki/kubed-io/kumiki/assets/kumiki-overview.png)
+
+## 📖 Read the design
+
+- [What it looks like][looks]: a [1Password][] plugin and a small app, in full.
+- [Specification][spec]: the desired state as models, from a glossary and use cases to the parts and
+  the requirements.
+- [The plan][plan]: why it is so, what is open and what comes next.
+
+## License
+
+[MIT](https://github.com/kubed-io/kumiki/blob/main/LICENSE)
+
+[1Password]: https://1password.com/
+[issues]: https://github.com/kubed-io/kumiki/issues
+[looks]: https://github.com/kubed-io/kumiki/wiki/What-It-Looks-Like
+[plan]: https://github.com/kubed-io/kumiki/wiki/2026-12-29-kumiki
+[Python]: https://www.python.org/
+[spec]: https://github.com/kubed-io/kumiki/wiki/Specification
+[wiki]: https://github.com/kubed-io/kumiki/wiki
