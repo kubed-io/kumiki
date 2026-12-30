@@ -1,0 +1,69 @@
+[project]
+name = "kubed-http"
+description = "HTTP routes described as an OpenAPI 3.1 document, and the answers of /health and /ready probes."
+readme = "README.md"
+dynamic = ["version"]
+requires-python = ">=3.11"
+keywords = ["openapi", "http", "routes", "health-check", "readiness"]
+license = "MIT"
+license-files = ["LICENSE"]
+# One entry per interpreter .github/workflows/test.yml sweeps.
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Software Development :: Libraries :: Application Frameworks",
+  "Typing :: Typed",
+]
+authors = [{ name = "kubed-io" }]
+maintainers = [{ name = "kubed-io" }]
+dependencies = [
+  # A part's key on the probes is its config section's.
+  "kubed-config>=0.1.dev0",
+  # The bodies of the routes and the probes' answers are pydantic models.
+  "pydantic>=2.12,<3",
+  # The document is written as YAML.
+  "pyyaml>=6,<7",
+  # /ready asks every part at once. The range is kubed-mcp's, so they share one install.
+  "anyio>=4.9,<4.17",
+]
+
+[build-system]
+requires = ["setuptools>=77.0.3", "setuptools_scm[toml]>=8"]
+build-backend = "setuptools.build_meta"
+
+[project.urls]
+Homepage = "https://github.com/kubed-io/kumiki"
+Documentation = "https://github.com/kubed-io/kumiki/wiki"
+Repository = "https://github.com/kubed-io/kumiki"
+Issues = "https://github.com/kubed-io/kumiki/issues"
+Changelog = "https://github.com/kubed-io/kumiki/blob/main/modules/http/CHANGELOG.md"
+
+# The version is the module's own tag, http/v1.2.3; nothing in the tree states it.
+[tool.setuptools_scm]
+root = "../.."
+tag_regex = "^http/v(?P<version>.+)$"
+git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "http/v*"]
+
+[tool.setuptools]
+# The module's folder is the package, so nothing sits between it and the code. Each folder of
+# code is listed: setuptools implies none. `kubed` itself is a namespace, and never listed.
+package-dir = { "kubed.http" = "." }
+packages = [
+  "kubed.http",
+  "kubed.http.routes",
+  "kubed.http.document",
+  "kubed.http.answers",
+  "kubed.http.probes",
+]
+include-package-data = false
+
+[tool.setuptools.package-data]
+"kubed.http" = ["py.typed"]

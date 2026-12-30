@@ -25,7 +25,7 @@ from kubed.mcp import (
     config_schema,
     load_config,
 )
-from kubed.mcp.health import HealthComponent, _quiet_probes
+from kubed.mcp.health import HealthComponent
 from kubed.mcp.openapi import OpenAPI
 
 pytestmark = pytest.mark.unit
@@ -305,29 +305,6 @@ async def test_the_probes_are_described_and_public() -> None:
     assert "HealthConfig" in doc["components"]["schemas"]
     assert "config" in health["properties"]
     assert "config" not in health["required"]
-
-
-def test_the_probes_log_no_access_line() -> None:
-    _quiet_probes()
-    _quiet_probes()
-    access = logging.getLogger("uvicorn.access")
-    assert len([f for f in access.filters if type(f).__name__ == "_ProbeFilter"]) == 1
-
-    def record(path: str) -> logging.LogRecord:
-        return logging.LogRecord(
-            "uvicorn.access",
-            logging.INFO,
-            __file__,
-            1,
-            '%s - "%s %s HTTP/%s" %d',
-            ("127.0.0.1:1", "GET", path, "1.1", 200),
-            None,
-        )
-
-    assert not access.filter(record("/ready?x=1"))
-    assert not access.filter(record("/started"))
-    assert not access.filter(record("/health"))
-    assert access.filter(record("/flows/a"))
 
 
 def test_the_defaults_are_5_and_2() -> None:  # HLT-9

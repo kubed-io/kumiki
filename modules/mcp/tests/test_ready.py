@@ -9,8 +9,8 @@ import httpx2 as httpx
 import pytest
 from starlette.testclient import TestClient
 
+from kubed.http.probes import probes as probes_module
 from kubed.mcp import Component, QuickMCP, Readiness
-from kubed.mcp import health as health_module
 from kubed.mcp.health import HealthComponent
 
 pytestmark = pytest.mark.unit
@@ -156,7 +156,7 @@ async def test_a_slow_ready_times_out_and_the_others_run_at_once() -> None:
 
 def test_an_answer_is_reused_for_the_ttl(monkeypatch: pytest.MonkeyPatch) -> None:
     now = [100.0]
-    monkeypatch.setattr(health_module, "clock", lambda: now[0])
+    monkeypatch.setattr(probes_module, "clock", lambda: now[0])
     calls = []
 
     class Counting(Component):
@@ -353,7 +353,7 @@ def test_a_ready_that_returns_a_bad_value_fails_only_that_component(
 
 def test_a_servers_own_ttl_reuses_an_answer(monkeypatch: pytest.MonkeyPatch) -> None:
     now = [100.0]
-    monkeypatch.setattr(health_module, "clock", lambda: now[0])
+    monkeypatch.setattr(probes_module, "clock", lambda: now[0])
     calls = []
 
     class Counting(Component):

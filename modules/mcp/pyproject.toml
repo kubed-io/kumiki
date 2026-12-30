@@ -50,6 +50,8 @@ dependencies = [
   # SIGTERM: test_a_second_sigterm_during_a_slow_stop_kills_at_once.
   "anyio>=4.9,<4.17",
   "kubed-config>=0.1.dev0",
+  # The routes' records, the OpenAPI document and the probes.
+  "kubed-http>=0.1.dev0",
   # The server section and the record of a stop.
   "kubed-server>=0.1.dev0",
   # The store, redis and bus built-ins. Its engines are the store extra's.

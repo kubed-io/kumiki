@@ -15,22 +15,17 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable, Mapping, Sequence
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from pydantic import BaseModel
+
+from kubed.http.answers import Readiness
 
 if TYPE_CHECKING:
     from .app import QuickMCP
     from .cli import Command
 
 log = logging.getLogger(__name__)
-
-
-class Readiness(BaseModel):
-    """Whether a component can serve now: ``ok``, ``degraded`` or ``failed``."""
-
-    status: Literal["ok", "degraded", "failed"]
-    detail: str | None = None
 
 
 class Component:

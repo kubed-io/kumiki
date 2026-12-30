@@ -7,6 +7,7 @@ members = ["modules/*", "examples/*"]
 kubed-config = { workspace = true }
 kubed-core = { workspace = true }
 kubed-devtools = { workspace = true }
+kubed-http = { workspace = true }
 kubed-mcp = { workspace = true }
 kubed-server = { workspace = true }
 kubed-store = { workspace = true }
