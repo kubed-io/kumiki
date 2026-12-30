@@ -72,8 +72,8 @@ folders. Everything else is in a folder, one for each job. `modules/mcp` is a co
 This layout has two costs:
 
 - Test files need names that are unique across modules, so a new one has its module's name in it.
-- Python isn't started from inside a module's folder, where a file such as `mcp/queue.py` hides the
-  standard library's.
+- Python isn't started from inside `modules/` or a module's folder, where `http/` or a file such as
+  `mcp/queue.py` hides the standard library's.
 
 ## Add a module
 

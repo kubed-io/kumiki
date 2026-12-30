@@ -16,6 +16,8 @@ one.
 | `modules/config` | `kubed.config` | the config loader, from quick-mcp |
 | `modules/core` | `kubed.core` | the container and the extension points, from quick-mcp |
 | `modules/devtools` | `kubed.devtools` | the dev tools, and the MCP server that serves [`plugin/`](plugin) |
+| `modules/http` | `kubed.http` | routes' records, their OpenAPI document and the probes, from quick-mcp |
+| `modules/server` | `kubed.server` | the server section and the record of a stop, from quick-mcp |
 | `modules/store` | `kubed.store` | the store, the bus, the inbox and their Redis, from quick-mcp |
 | `modules/telemetry` | `kubed.telemetry` | logging, telemetry and profiles' source links, from quick-mcp |
 | `modules/mcp` | `kubed.mcp` | the rest of [quick-mcp](https://github.com/kubed-io/quick-mcp), which [the move](docs/superpowers/plans/2026-12-29-move.md) is taking apart |
