@@ -22,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ${{ github.event_name == 'pull_request' && fromJSON('["3.11", "3.15"]') || fromJSON('["3.11", "3.12", "3.13", "3.14", "3.15"]') }}
-    # modules/mcp's store tests: without a Redis their Redis legs are skipped
+    # modules/store's and modules/mcp's: without a Redis their Redis legs are skipped
     services:
       redis:
         image: mirror.gcr.io/library/redis:8
