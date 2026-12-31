@@ -144,6 +144,9 @@ THE_CONTAINER = _TheContainer
 # Append-only. A container reads its length to know that something came.
 CLASSIFIERS: list[Classifier] = []
 
+# The packages that an app was made for, each app's own.
+APPS: set[str] = set()
+
 # The classes that have a trait. Append-only too.
 TRAITED: list[Recorded] = []
 
@@ -177,7 +180,9 @@ def provide(
     if lifetime != SESSION and (by is not None or ttl != math.inf):
         raise TypeError(f"only a session takes by= and ttl=, and not a {lifetime}")
 
-    def record(made: T) -> T:
+    def record(made: Any) -> Any:
+        if _in_a_class_body(made):
+            return _Method(made, (symbol, lifetime, by, ttl))
         _check(made, "@provide")
         CLASSIFIERS.append(Classifier(made, symbol, lifetime, by, ttl))
         return made
@@ -210,6 +215,64 @@ def wrap(made: Any = None, /, *, symbol: Any = None) -> Any:
         return made
 
     return record if made is None else record(made)
+
+
+def _in_a_class_body(made: Any) -> bool:
+    """Whether ``made`` is a method whose class isn't there yet."""
+    within = getattr(made, "__qualname__", "").rpartition(".")[0]
+    if not within or within.endswith("<locals>"):
+        return False
+    if inspect.isclass(made) or inspect.ismethod(made):
+        return False
+    found: Any = sys.modules.get(made.__module__)
+    for part in made.__qualname__.split("."):
+        found = getattr(found, part, None)
+    return found is not made
+
+
+_PROVIDES = "__kubed_provides__"  # on a method of a plugin: what @provide was given
+
+
+class _Method:
+    """A method with ``@provide``, until its class is there to say whether it can be."""
+
+    def __init__(self, function: Any, how: tuple[Any, ...]) -> None:
+        self.function, self.how = function, how
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        if not getattr(owner, "__kubed_plugin__", False):
+            raise TypeError(
+                f"{name_of(self.function)} has @provide, and {name_of(owner)} is no "
+                "Plugin: only a plugin's methods make things. Use a function"
+            )
+        setattr(self.function, _PROVIDES, self.how)
+        setattr(owner, name, self.function)
+
+
+def provided_by(plugin: Any) -> Iterator[tuple[Any, Recipe]]:
+    """What the methods of ``plugin`` make. One that is written over another in a base
+    makes that too."""
+    cls = type(plugin)
+    for name in dict.fromkeys(name for base in cls.__mro__ for name in vars(base)):
+        marks = (getattr(vars(b).get(name), _PROVIDES, None) for b in cls.__mro__)
+        if how := next(filter(None, marks), None):
+            made = Classifier(getattr(plugin, name), *how)
+            try:
+                made.read()
+            except TypeError as error:
+                raise TypeError(f"{name} of {name_of(cls)}: {error}") from error
+            assert made.recipe is not None
+            yield made.symbol, made.recipe
+
+
+class Brought(Classifier):
+    """What a plugin gave one container while it was loaded into it."""
+
+    def __init__(self, symbol: Any, recipe: Recipe, plugin: type) -> None:
+        super().__init__(recipe.factory, symbol)
+        self.symbol, self.recipe, self.plugin = symbol, recipe, plugin
+        self.module = plugin.__module__
+        self._load = load_of(self.module)
 
 
 def _check(made: Any, decorator: str) -> None:

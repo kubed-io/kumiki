@@ -125,7 +125,7 @@ async def test_two_plugins_that_clash_over_it_are_still_an_error(written):
 
 async def test_a_plugin_that_is_only_installed_fills_it(written):
     sdk = written.load("acme_sdk", "class Client: ...")
-    written.write(
+    written.load(
         "acme_plug",
         """
         from acme_sdk import Client
@@ -135,7 +135,6 @@ async def test_a_plugin_that_is_only_installed_fills_it(written):
         def client() -> Client: return Client()
         """,
     )
-    written.install("acme-plug", acme_sdk__Client="acme_plug")
     assert isinstance(await given(Container(), asking(sdk.Client | None)), sdk.Client)
 
 

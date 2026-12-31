@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from importlib import metadata
 from itertools import permutations
 from typing import Annotated, Any
 
@@ -180,10 +179,9 @@ async def test_it_wraps_a_plain_class(written):
     assert Container().needs_of(module.ask) == {"hub": module.Hub}
 
 
-async def test_a_plugin_that_is_only_installed_is_wrapped(load, written, sdk):
-    written.write("acme_plug", HEAD + PLUG)
-    written.install("acme-plug", acme_sdk__Client="acme_plug")
+async def test_a_plugin_that_comes_after_the_app_is_wrapped(load, sdk):
     load("acme_app", wrapper("w"))
+    load("acme_plug", PLUG)
     assert (await app().resolve(sdk.Client)).of == "w(plug)"
 
 
@@ -242,17 +240,6 @@ async def test_the_one_that_the_type_alone_means_is_one_thing(load, sdk, wraps):
     assert await c.resolve(Annotated[sdk.Client, Label("cache")]) is client
 
 
-async def test_a_plugin_that_does_not_load_is_no_matter_to_a_label(load, written, sdk):
-    """Whether a wrapper of the type is this label's too can't be told then."""
-    written.write("acme_plug", "import acme_missing")
-    written.install("acme-plug", acme_sdk__Client="acme_plug")
-    load("acme_app", CACHE, wrapper("w"))
-    cache = Annotated[sdk.Client, Label("cache")]
-    assert (await app().resolve(cache)).of == "cache"
-    with pytest.raises(ImportError, match="acme-plug"):
-        await app().resolve(sdk.Client)
-
-
 async def test_a_label_that_nothing_has_names_the_wrapper_too(load, sdk):
     load("acme_plug", PLUG)
     load("acme_app", WRAPS_CACHE)
@@ -283,22 +270,10 @@ async def test_the_order_does_not_depend_on_what_was_loaded_first(load, sdk, ord
 
 
 @pytest.mark.parametrize("backwards", [False, True])
-async def test_the_order_does_not_depend_on_the_disks(
-    written, sdk, monkeypatch, backwards
-):
-    """One distribution's lines are read in the order that the disk gives them."""
-    written.write("acme_one", HEAD + PLUG + wrapper("one"))
-    written.write("acme_two", HEAD + wrapper("two"))
-    written.load("acme_api", "from acme_sdk import Client")
-    written.install(
-        "acme-plug", acme_sdk__Client="acme_one", acme_api__Client="acme_two"
-    )
-    real = metadata.entry_points
-
-    def listed(**wanted: Any) -> Any:
-        return sorted(real(**wanted), reverse=backwards)
-
-    monkeypatch.setattr(metadata, "entry_points", listed)
+async def test_the_order_does_not_depend_on_which_came_first(load, sdk, backwards):
+    sources = [("acme_one", (PLUG, wrapper("one"))), ("acme_two", (wrapper("two"),))]
+    for name, source in reversed(sources) if backwards else sources:
+        load(name, *source)
     assert (await app().resolve(sdk.Client)).of == "two(one(plug))"
 
 

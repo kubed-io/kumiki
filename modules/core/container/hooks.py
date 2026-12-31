@@ -18,6 +18,12 @@ from .meanings import Meanings
 
 
 @dataclass(frozen=True)
+class Starting:
+    """The app is about to run a command, and hasn't looked for it yet. A plugin that is
+    loaded at this moment is told of it too."""
+
+
+@dataclass(frozen=True)
 class Stopping:
     """The container was told to close, and nothing is closed yet."""
 
@@ -42,24 +48,42 @@ class Hooks:
     def __init__(self, meanings: Meanings) -> None:
         self.meanings = meanings
         self.run: list[hooks.Hook] = []
+        self.brought: list[tuple[type, hooks.Hook]] = []  # by a plugin in on_load
+
+    def add(self, hook: hooks.Hook, plugin: type | None) -> None:
+        if plugin is None:
+            self.run.append(hook)
+        else:
+            self.brought.append((plugin, hook))
+
+    def forget(self, plugin: type) -> None:
+        self.brought = [each for each in self.brought if each[0] is not plugin]
 
     def next(
         self, moment: type, things: Iterable[Any], called: dict[tuple[int, str], Found]
     ) -> Found | None:
         """The one to call now, of those that aren't in ``called``. It is worked out for
         each, since the one before may have loaded a plugin that brings more."""
-        left = [f for f in self._of(moment, things) if f.key not in called]
+        left = [f for f in self.of(moment, things) if f.key not in called]
         if not left:
             return None
         left.sort(key=lambda found: found.order)
         return left[-1 if getattr(moment, "last_first", False) else 0]
 
-    def _of(self, moment: type, things: Iterable[Any]) -> Iterator[Found]:
+    def of(self, moment: type, things: Iterable[Any]) -> Iterator[Found]:
         for each in self.run:
             if each.moment is moment:
                 yield Found((-1, "", each.number), each.function, each)
+        for plugin, each in self.brought:
+            if each.moment is moment:
+                place = self.meanings.place(plugin.__module__)
+                yield Found((*place, each.number), each.function, each)
         for each in list(hooks.HOOKS):
-            if each.moment is moment and each.live:
+            if (
+                each.moment is moment
+                and each.live
+                and self.meanings.counts(each.module)
+            ):
                 place = self.meanings.place(each.module)
                 yield Found((*place, each.number), each.function, each)
         for thing in things:

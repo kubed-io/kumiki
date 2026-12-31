@@ -327,18 +327,20 @@ class Salad:
 
 
 async def test_what_works_on_a_trait_gets_everything_that_has_it(written, make):
-    written.install("penne", acme__main__Pasta="penne_plug:Penne")
-    written.write(
+    app, module = make(DISHES)
+    plug = written.load(
         "penne_plug",
         """
         from acme.main import Pasta
-        from kubed.core import traits
+        from kubed.core import Plugin, traits
+        class Plug(Plugin): ...
         @traits(Pasta)
         class Penne:
             noodles = "tubes"
         """,
     )
-    app, module = make(DISHES)
+    assert len(await app.container.having(module.Pasta)) == 2  # it isn't loaded yet
+    app.load(plug.Plug)
     box = app.container
     for pasta in await box.having(module.Pasta):
         pasta.cook_noodles()

@@ -245,26 +245,6 @@ async def test_a_plugin_that_a_hook_loads_still_comes_before_the_app(written, sd
     assert sdk.SEEN == ["plug", "app"]
 
 
-async def test_two_plugins_that_name_a_moment_are_both_loaded(written, sdk):
-    for name in ("one", "two"):
-        written.write(f"plug_{name}", HEAD + says(name))
-        written.install(f"plug-{name}", acme_sdk__Listening=f"plug_{name}")
-    await Container().tell(sdk.Listening(1))
-    assert sdk.SEEN == ["one", "two"]
-
-
-async def test_a_plugin_that_cannot_be_loaded_keeps_no_hook_from_being_called(
-    written, sdk
-):
-    written.write("plug_bad", "raise RuntimeError('no')")
-    written.install("plug-bad", acme_sdk__Listening="plug_bad")
-    written.load("acme_app.main", HEAD + says("app"))
-    with pytest.raises(ExceptionGroup, match="Listening") as raised:
-        await Container(app="acme_app").tell(sdk.Listening(1))
-    assert sdk.SEEN == ["app"]
-    assert "plug-bad" in str(raised.value.exceptions[0])
-
-
 async def test_a_module_that_is_loaded_again_hooks_once(written, sdk):
     importlib.reload(written.load("plug", HEAD + says("plug")))
     await Container().tell(sdk.Listening(1))

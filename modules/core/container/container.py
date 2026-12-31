@@ -50,6 +50,7 @@ from ..registry.annotations import _parameters, is_kit, takes_the_rest
 from ..registry.hooks import Hook, check_called_once, check_moment
 from ..registry.inputs import Arguments, input_of, inputs_of
 from ..registry.named import Named
+from ..registry.plugin import BRINGING
 from ..registry.symbols import (
     SESSION,
     SINGLETON,
@@ -292,6 +293,18 @@ def _needs_the_loop(factory: Any) -> bool:
     return inspect.isclass(factory) and hasattr(factory, "__aenter__")
 
 
+class _Giving:
+    """Gives a value that a plugin brought, and says whose it is."""
+
+    def __init__(self, value: Any, plugin: type) -> None:
+        self.value = value
+        self.__module__, self.__qualname__ = plugin.__module__, plugin.__qualname__
+        self.__firstlineno__ = getattr(plugin, "__firstlineno__", None)
+
+    def __call__(self) -> Any:
+        return self.value
+
+
 async def _made(factory: Any, kwargs: dict[str, Any]) -> Any:
     made = make(factory, kwargs)
     return await made if inspect.isawaitable(made) else made
@@ -326,6 +339,8 @@ class Container(_Keeper):
         """This container's own, before what any module registers. An error once ``key``
         is built (RULE-35)."""
         symbol = symbol_of(key)
+        if self.meanings.bring(symbol, recipe):
+            return
         kept = self.building.get(symbol)
         was = kept.meaning if kept else self.meanings.built.get(symbol)
         # A plain class can be built already, as this.
@@ -337,6 +352,11 @@ class Container(_Keeper):
 
     def provide(self, key: Any, value: Any) -> None:
         """``key`` resolves to ``value``, built by its caller and never torn down."""
+        if (plugin := BRINGING.get()) is not None:
+            self.meanings.bring(
+                symbol_of(key), Recipe(_Giving(value, plugin), SINGLETON)
+            )
+            return
         symbol = self._replaceable(key)
         self.recipes.pop(symbol, None)
         self.values[symbol] = value
@@ -382,6 +402,7 @@ class Container(_Keeper):
             + (f": {hint}" if hint else self._why_not(key, asker))
             + self.meanings.nothing_below(key)
             + self.meanings.unreadable()
+            + self.meanings.left_out(key)
         )
 
     def _why_not(self, key: Any, asker: Any) -> str:
@@ -408,11 +429,8 @@ class Container(_Keeper):
         """The ``trait`` of each shared thing that has it, built if nobody has asked for
         it before. What is made for one call or one session isn't among them.
 
-        This is for what works on a trait and knows none of the classes. A plugin that
-        names the trait in its ``clients.kubed.io`` is loaded first.
+        This is for what works on a trait and knows none of the classes.
         """
-        for error in self.meanings.load_naming(trait):
-            raise error
         having = self.meanings.having(trait)
         things: dict[Any, Any] = {}
         for symbol in sorted(having, key=having.__getitem__, reverse=True):
@@ -654,6 +672,7 @@ class Container(_Keeper):
                         + self._why_not(wanted, factory)
                         + self.meanings.nothing_below(wanted)
                         + self.meanings.unreadable()
+                        + self.meanings.left_out(wanted)
                     )
 
     def build_now(self, factory: Any, path: tuple[Any, ...] = ()) -> Any:
@@ -765,7 +784,7 @@ class Container(_Keeper):
         ``@hook`` registers for all."""
         check_moment(moment, "container.hook")
         check_called_once(function, "container.hook")
-        self.hooks.run.append(Hook(moment, function))
+        self.hooks.add(Hook(moment, function), BRINGING.get())
 
     async def tell(self, moment: Any) -> None:
         """Calls every hook of ``moment``'s type, one after another, each with its needs
@@ -774,11 +793,10 @@ class Container(_Keeper):
         First come this container's own, then the plugins' and then the app's, and the
         other way round for a moment whose class says ``last_first`` (RULE-41). A method
         is called on what is built: whatever is kept here, and the transients of the
-        call that tells (RULE-42). A plugin that names the moment in its
-        ``clients.kubed.io`` is loaded first. All are called, and then the errors come
-        as one ``ExceptionGroup``, for whoever tells to decide what they mean (RULE-40).
+        call that tells (RULE-42). All are called, and then the errors come as one
+        ``ExceptionGroup``, for whoever tells to decide what they mean (RULE-40).
         """
-        errors: list[BaseException] = [*self.meanings.load_naming(type(moment))]
+        errors: list[BaseException] = []
         called: dict[tuple[int, str], Found] = {}
         while found := self.hooks.next(type(moment), self._there(), called):
             called[found.key] = found

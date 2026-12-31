@@ -19,7 +19,11 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Have several of one type, and ask for one by its label: `Annotated[Redis, Label("cache")]`. `Container.set_default` says which one the type alone means.
 - Register a class or a function where it is defined, with `@provide`. Every container then builds it when it is asked for.
 - Replace what a plugin registers with your app's own, whichever is loaded first: `Container(app="my_app")`.
-- Fill another library's type from a plugin that is imported only when that type is asked for: name the type in `clients.kubed.io`.
+- Load plugins with your app. A package lists its `Plugin` in `plugins.kubed.io`, and `App` loads all that are installed before the first command. Nothing is built for it. With `App(autoload=False)`, load one by name or by class: `app.load("broker")`, `app.load(OurPlugin)`. Anything can decide, by needing `Plugins`.
+- Import a plugin's modules without loading it. What they register counts once the plugin is loaded, and only in the app that loaded it.
+- Give a plugin a lifecycle: `on_load()`, and methods with `@hook(Starting)` or `@hook(Stopping)`. Its methods with `@provide` make things for the app that loaded it.
+- Do something before a command runs, with `@hook(Starting)`.
+- Start a worker while what it needs is down: say `Unavailable`, and the next round tries again.
 - Leave a class of your own unregistered when all it needs is typed, and the container builds it for whoever asks in its package. When it can't, the error says why.
 - Ask for something that may not be there: `tracer: Tracer | None` is filled when anything fills `Tracer`, and is left when nothing does.
 - Add to what someone else registers with `@wrap`: a function that takes a `Redis` and gives one is handed the original, and everyone who asks gets yours.

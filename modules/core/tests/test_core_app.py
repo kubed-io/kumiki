@@ -71,13 +71,15 @@ def make(written):
 
 def test_what_only_the_apps_file_imports_replaces_the_plugins(written):
     written.write("sdk", "class Client: ...")
-    plug = "from sdk import Client\nfrom kubed.core import command, provide\n"
-    written.write("plug", plug + "@provide\ndef client() -> Client: return 'plug'")
-    written.install("plug", sdk__Client="plug")
-    written.write("acme_app.own", plug + "@provide\ndef c() -> Client: return 'app'")
+    head = "from sdk import Client\nfrom kubed.core import Plugin, command, provide\n"
+    theirs = "class Plug(Plugin): ...\n@provide\ndef client() -> Client: return 'plug'"
+    plug = written.load("plug", head + theirs)
+    written.write("acme_app.own", head + "@provide\ndef c() -> Client: return 'app'")
     ask = "@command\ndef ask(client: Client): SEEN.append(client)\n"
-    written.write("acme_app.main", f"{plug}from acme_app import own\nSEEN=[]\n{ask}")
-    assert App("acme-app", file="acme_app.main").run("ask") == 0
+    written.write("acme_app.main", f"{head}from acme_app import own\nSEEN=[]\n{ask}")
+    app = App("acme-app", file="acme_app.main")
+    app.load(plug.Plug)
+    assert app.run("ask") == 0
     assert sys.modules["acme_app.main"].SEEN == ["app"]
 
 
@@ -414,6 +416,25 @@ def test_the_round_that_has_begun_is_finished_and_a_waiting_one_is_not(make):
     app.run("serve")
     assert module.SEEN == ["finished"]
     assert time.monotonic() - began < 2
+
+
+def test_a_worker_waits_for_what_is_only_out_of_reach(make):
+    app, module = make("""
+        from collections.abc import AsyncIterator
+        from kubed.core import App, Unavailable, provide, worker
+        SEEN = []
+        class Sdk: ...
+        @provide
+        async def sdk() -> AsyncIterator[Sdk]:
+            SEEN.append("try")
+            if len(SEEN) < 3: raise Unavailable("it is down")
+            yield Sdk()
+            SEEN.append("closed")
+        @worker(every=0.01)
+        def poll(sdk: Sdk, app: App): SEEN.append("round"); app.stop()
+        """)
+    assert app.run("serve") == 0
+    assert module.SEEN == ["try", "try", "try", "round", "closed"]
 
 
 def test_a_plugins_worker_does_not_start(written, make):

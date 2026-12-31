@@ -18,7 +18,7 @@ from typing import Any
 from ..container.container import _CALL, Container, _made
 from ..container.limit import held
 from ..container.moments import between
-from ..errors import Missing, in_full, known
+from ..errors import Missing, Unavailable, in_full, known
 from ..interfaces import Server
 from ..registry.running import Worker, command
 from ..run import Run
@@ -122,7 +122,8 @@ class _Serving:
 
     async def _rounds(self, worker: Worker) -> None:
         """Round after round. One that fails is logged, and the next one comes. But when
-        its needs can't be met at first, the app doesn't start."""
+        its needs can't be met at first, the app doesn't start, unless what is missing
+        is only out of reach for now."""
         every, begun = worker.every, False
         failed = 0  # rounds since the last one that worked
         seen: set[type] = set()  # and the errors that were foreseen in them
@@ -154,7 +155,7 @@ class _Serving:
                 failed = 0
                 seen.clear()
             except Exception as error:
-                if not begun:
+                if not begun and not isinstance(error, Unavailable):
                     raise
                 failed += 1
                 _failed(worker.name, error, seen)

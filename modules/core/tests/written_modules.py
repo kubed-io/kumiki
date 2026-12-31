@@ -10,11 +10,8 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from entrypoint_dists import dist
 
-from kubed.core.registry import hooks, registry
-
-CLIENTS = "clients.kubed.io"
+from kubed.core.registry import hooks, plugin, registry
 
 
 class Written:
@@ -38,18 +35,13 @@ class Written:
         self.write(name, source)
         return importlib.import_module(name)
 
-    def install(self, name: str, **lines: str) -> None:
-        """A distribution whose ``clients.kubed.io`` has ``lines``, with ``__`` for a dot
-        in a type's name."""
-        points = {key.replace("__", "."): value for key, value in lines.items()}
-        dist(self.root, name, CLIENTS, points)
-        importlib.invalidate_caches()
-
 
 @pytest.fixture
 def written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Written]:
     """The modules go, and what they registered goes with the copy it was put in."""
     monkeypatch.setattr(registry, "CLASSIFIERS", list(registry.CLASSIFIERS))
+    monkeypatch.setattr(registry, "APPS", set(registry.APPS))
+    monkeypatch.setattr(plugin, "PLUGINS", list(plugin.PLUGINS))
     monkeypatch.setattr(hooks, "HOOKS", list(hooks.HOOKS))
     monkeypatch.setattr(registry, "TRAITED", list(registry.TRAITED))
     monkeypatch.syspath_prepend(str(tmp_path))

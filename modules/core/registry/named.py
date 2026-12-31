@@ -28,6 +28,7 @@ class Named:
         self.implies = implies
         self._points: dict[str, list[metadata.EntryPoint]] | None = None
         self._made: dict[str, dict[str, Classifier]] = {}
+        self.used: list[str] = []  # the entries that were followed
 
     @property
     def names(self) -> list[str]:
@@ -65,6 +66,7 @@ class Named:
                     f"more than one plugin has a {name_of(self.symbol(name))}: {by}. "
                     "What the app registers itself replaces them"
                 )
+            self.used.append(name)  # what is beside it counts from here on
             try:
                 found = point.load()
             except Exception as error:

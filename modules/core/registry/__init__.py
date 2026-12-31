@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .hooks import hook
 from .inputs import Arguments
+from .plugin import Plugin
 from .registry import Classifier, provide, wrap
 from .running import Command, command, commands, worker
 from .symbols import SESSION, SINGLETON, TRANSIENT, Host, Label, Recipe, name_of
@@ -18,6 +19,7 @@ __all__ = [
     "Command",
     "Host",
     "Label",
+    "Plugin",
     "Recipe",
     "command",
     "commands",

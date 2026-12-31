@@ -23,19 +23,24 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import IntEnum
 from importlib import import_module
-from typing import Any
+from typing import Any, TypeVar
 
 from . import serving  # noqa: F401 - what the core brings is registered there
 from .container.container import Container
-from .container.hooks import Stopping
+from .container.hooks import Starting, Stopping
 from .container.limit import LIMIT, Limit, held
 from .container.moments import also, between, collected
 from .container.plain import package_of
 from .errors import Invalid, KubedError, Missing, SetupError, in_full, known, more_of
 from .interfaces import Server
+from .plugins import Plugins
+from .registry import registry
 from .registry.inputs import Arguments
+from .registry.plugin import Plugin
 from .registry.running import Command, Worker, classified, implied
 from .run import Run
+
+P = TypeVar("P", bound=Plugin)
 
 __all__ = [
     "App",
@@ -79,17 +84,31 @@ class App:
 
     ``stop_within`` is the seconds from being told to stop until the process ends,
     whatever hangs (RULE-46). It is less than the 30 that Kubernetes gives.
+
+    Before the first command it loads every plugin that is installed. With ``autoload``
+    off it loads none, and whatever decides calls ``load`` (RULE-91).
     """
 
     def __init__(
-        self, name: str, *, file: str | None = None, stop_within: float = 25.0
+        self,
+        name: str,
+        *,
+        file: str | None = None,
+        stop_within: float = 25.0,
+        autoload: bool = True,
     ) -> None:
         file = file or self._maker()
         if file != "__main__":
             import_module(file)
         self.name = name
         self.container = Container(name="app", app=_package_of(file))
+        self.container.meanings.file = file
+        if file != "__main__":
+            registry.APPS.add(_package_of(file))
         self.container.provide(Container, self.container)
+        self.plugins = Plugins(self.container)
+        self.container.provide(Plugins, self.plugins)
+        self.autoload = autoload
         group = f"commands.{name.replace('-', '_')}.kubed.io"
         self.container.open_to(Command, group, classified, implied)
         self.container.open_to(Worker, None, classified)  # a plugin's start nothing
@@ -100,6 +119,11 @@ class App:
         for each in type(self).__mro__:
             if issubclass(each, App):
                 self.container.provide(each, self)
+
+    def load(self, plugin: str | type[P]) -> P:
+        """Loads one plugin, by the name that its package lists it under or by its
+        class. Whatever has no app at hand needs the ``Plugins`` for it."""
+        return self.plugins.load(plugin)
 
     def _maker(self) -> str:
         """The module that makes this, past the ``__init__`` of any subclass."""
@@ -117,6 +141,8 @@ class App:
         core's, as ``serve`` is. What is ``given`` goes before the command line, an env
         var and a default.
         """
+        if self.autoload:
+            self.plugins.load_all()
         return self._until_stopped(lambda: self._running(words, given))
 
     def report(self, error: Exception) -> int:
@@ -152,6 +178,7 @@ class App:
                 return asyncio.run(self._life(run, what))
         finally:
             self._run, self._serves = None, run.serves
+            self.plugins.started = False
             self.container.values.pop(Arguments, None)  # the line was for this run
             self.container.closing = False
 
@@ -207,6 +234,9 @@ class App:
 
     async def _running(self, words: tuple[str, ...], given: dict[str, Any]) -> int:
         box, failed = self.container, None
+        self.plugins.started = False
+        await box.tell(Starting())
+        self.plugins.started = True
         names = list(dict.fromkeys(n.partition(" ")[0] for n in box.names(Command)))
         name = words[0] if words else ""
         if name not in names:

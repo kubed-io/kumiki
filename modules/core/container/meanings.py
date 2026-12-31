@@ -11,16 +11,17 @@ from __future__ import annotations
 
 import inspect
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from typing import Annotated, Any, NamedTuple
 
 from ..errors import Missing, TooLate
+from ..registry import plugin as plugins
 from ..registry import registry
 from ..registry.annotations import _parameters, module_of, takes_the_rest
-from ..registry.clients import GROUP, Clients, described, load
 from ..registry.inputs import Input, inputs_of
 from ..registry.named import Named, implied_by
+from ..registry.plugin import BRINGING, plugins_of
 from ..registry.registry import Classifier
 from ..registry.symbols import (
     SINGLETON,
@@ -88,18 +89,107 @@ class Meanings:
         # What each symbol stood for when it was built, which can't change (RULE-35).
         self.built: dict[Any, Meaning] = {}
         self.named: dict[Any, Named] = {}
-        self._clients = Clients()
         self._said: set[str] = set()
-        self._found: tuple[int, dict[Any, Meaning | None]] = (0, {})
+        # The plugins that were loaded into it, or None when nothing says who may.
+        self.loaded: dict[Any, Any] | None = None
+        self.unloaded: Callable[[], list[str]] = list
+        self.file = ""
+        self._brought: list[registry.Brought] = []
+        self._theirs: list[tuple[type, Any, Any]] = []  # defaults that plugins set
+        self._counted: tuple[Any, dict[str, bool]] = (None, {})
+        self._there: tuple[Any, list[Classifier]] = (None, [])
+        self._found: tuple[Any, dict[Any, Meaning | None]] = (None, {})
+
+    def _state(self) -> Any:
+        """What decides which classifiers are this one's. It only ever grows, but for a
+        plugin that fails to load."""
+        used = sum(len(named.used) for named in self.named.values())
+        loaded = -1 if self.loaded is None else len(self.loaded)
+        brought = len(self._brought)
+        there = len(registry.CLASSIFIERS), len(registry.APPS), len(plugins.PLUGINS)
+        return *there, brought, loaded, used
+
+    def _classifiers(self) -> list[Classifier]:
+        """What is registered and was loaded into this one."""
+        if self._there[0] != (state := self._state()):
+            there = [*registry.CLASSIFIERS, *self._brought]
+            self._there = state, [c for c in there if self.counts(c.module)]
+        return self._there[1]
+
+    def counts(self, module: str) -> bool:
+        """Whether what ``module`` registers is for this one (RULE-90): a plugin's when
+        that is loaded, and never another app's. With nothing that loads, all of it."""
+        if self._counted[0] != (state := self._state()):
+            self._counted = state, {}
+        counted = self._counted[1]
+        if module not in counted:
+            counted[module] = self._counts(module)
+        return counted[module]
+
+    def _counts(self, module: str) -> bool:
+        if self.loaded is None or module in ("__main__", self.file):
+            return True
+        if owners := plugins_of(module, self.app):
+            loaded = any(issubclass(cls, p) for cls in self.loaded for p in owners)
+            return loaded or self._was_named(module)
+        if self._layer(module) != _PLUGIN:
+            return True
+        return not any(_within(module, app) for app in registry.APPS)
+
+    def _was_named(self, module: str) -> bool:
+        """Whether ``module`` is in a package that one of the groups led to, as the one
+        of a command does when its word is typed."""
+        led = [
+            named.entries[name][0].module
+            for named in self.named.values()
+            for name in named.used
+        ]
+        return self.home(module) in map(self.home, led)
+
+    def left_out(self, bare: Any) -> str:
+        """What isn't loaded and may have ``bare``, to add to an error."""
+        if self.loaded is None:
+            return ""
+        out = [
+            place_of(c.made)
+            for c in list(registry.CLASSIFIERS)
+            if c.live
+            and not c.wraps
+            and type_of(_read(c)) == type_of(bare)
+            and not self.counts(c.module)
+        ]
+        if out:
+            return f". {' and '.join(out)} gives it, and isn't loaded"
+        left = ", ".join(self.unloaded())
+        return f". There are plugins installed and not loaded: {left}" if left else ""
+
+    def bring(self, symbol: Any, recipe: Recipe) -> bool:
+        """Whether a plugin gives ``symbol``, which is then kept as the plugin's."""
+        if (plugin := BRINGING.get()) is None:
+            return False
+        self._brought.append(registry.Brought(symbol, recipe, plugin))
+        self.changed()
+        return True
+
+    def forget(self, plugin: type) -> None:
+        """What ``plugin`` brought before it failed. Others that it loaded stay."""
+        self._brought = [c for c in self._brought if c.plugin is not plugin]
+        self._theirs = [each for each in self._theirs if each[0] is not plugin]
+        self.values.pop(plugin, None)
+        self._there = self._counted = (None, {})  # type: ignore[assignment]
+        self.changed()
+
+    def keep(self, cls: type, thing: Any) -> None:
+        self.values[cls] = thing
+        self.changed()
 
     def changed(self) -> None:
-        self._found = (0, {})
+        self._found = (None, {})
 
     def of(self, key: Any) -> Meaning | None:
         """What ``key`` stands for now, or None when nothing fills it."""
-        length = len(registry.CLASSIFIERS)
-        if self._found[0] != length:
-            self._found = (length, {})
+        if self._found[0] != (state := self._state()):
+            self._found = (state, {})
         found = self._found[1]
         if key not in found:
             found[key] = self._checked(key)
@@ -189,7 +279,7 @@ class Meanings:
         for symbol, recipe in self.recipes.items():
             if recipe.factory is cls:
                 return symbol
-        for classifier in list(registry.CLASSIFIERS):
+        for classifier in self._classifiers():
             if classifier.made is cls and classifier.live and classifier.stands_for:
                 return _read(classifier)
         return None
@@ -269,7 +359,7 @@ class Meanings:
     def _wrappers(self, symbol: Any) -> list[Classifier]:
         """What wraps ``symbol``, the innermost first."""
         bare, found = type_of(symbol), []
-        for classifier in list(registry.CLASSIFIERS):
+        for classifier in self._classifiers():
             if classifier.wraps and classifier.live:
                 read = _read(classifier)
                 if isinstance(read, _Unreadable):  # or it would be left out unnoticed
@@ -298,10 +388,6 @@ class Meanings:
             return Meaning(key, self.recipes.get(key))
         bare = type_of(key)
         found = self._registered(bare)
-        if not any(self._layer(c.module) == _APP for c in found.get(key, ())):
-            # What is installed counts, loaded or not, so the answer doesn't depend on
-            # what else was asked for before (RULE-26).
-            found = self._with_plugins(bare, found)
         if (named := self.named.get(bare)) is not None:
             found = self._with_named(named, found)
         own = [s for s in (*self.values, *self.recipes) if type_of(s) == bare]
@@ -323,7 +409,7 @@ class Meanings:
         elif len(symbols) == 1:
             (symbol,) = symbols
         else:
-            symbol = self.defaults.get(bare)
+            symbol = self._default_of(bare)
             if symbol not in symbols:
                 told = f" and none has {label_of(symbol)!r}" if symbol else ""
                 raise Missing(
@@ -347,11 +433,18 @@ class Meanings:
             return Meaning(symbol, self._top(symbol, found[symbol]).recipe)
         return Meaning(symbol, self.recipes.get(symbol))
 
+    def _decorated(self, named: Named, module: str) -> bool:
+        if self._layer(module) != _PLUGIN:
+            return True
+        theirs = self.loaded is not None and named.group is not None
+        return theirs and bool(plugins_of(module, self.app))
+
     def _with_named(self, named: Named, found: dict[Any, list[Classifier]]) -> Any:
-        """``found`` without what a plugin decorates, which counts only when the group
-        names it, and with a place for each name there. Loads nothing."""
+        """``found``, with a place for each name in the group. What isn't the app's or
+        the core's counts when it is a loaded plugin's, and else only when the group
+        names it, and never for what has no group. Loads nothing."""
         for symbol, same in list(found.items()):
-            found[symbol] = [c for c in same if self._layer(c.module) != _PLUGIN]
+            found[symbol] = [c for c in same if self._decorated(named, c.module)]
             if not found[symbol]:
                 del found[symbol]
         for name in named.names:
@@ -398,7 +491,7 @@ class Meanings:
         go (RULE-41). What is registered counts by its type there, or by its class."""
         places: dict[Any, tuple[int, str]] = {}
         known: set[Any] = set()
-        for each in list(registry.CLASSIFIERS):
+        for each in self._classifiers():
             if each.live and each.stands_for and not each.wraps:
                 symbol = _read(each)
                 known |= {type_of(symbol), each.made}
@@ -413,6 +506,8 @@ class Meanings:
         registered = set(places)
         for cls in with_traits():
             if cls in known or is_trait(cls) or inspect.isabstract(cls):
+                continue
+            if not self.counts(cls.__module__):
                 continue
             if has_trait(cls, trait):
                 places[cls] = self.place(cls.__module__)
@@ -430,7 +525,7 @@ class Meanings:
 
     def has_commands(self, cls: Any) -> bool:
         """Whether ``cls`` is there for anybody, since commands are made from it."""
-        made = [c for c in list(registry.CLASSIFIERS) if c.live]
+        made = [c for c in list(registry.CLASSIFIERS) if c.live]  # loaded or not
         made += [
             c
             for each in self.named.values()
@@ -442,36 +537,11 @@ class Meanings:
     def _registered(self, bare: Any) -> dict[Any, list[Classifier]]:
         """What modules registered of the type ``bare``, by symbol."""
         found: dict[Any, list[Classifier]] = {}
-        for classifier in list(registry.CLASSIFIERS):
+        for classifier in self._classifiers():
             if classifier.wraps or not classifier.live:
                 continue
             if type_of(_read(classifier)) == bare:
                 found.setdefault(classifier.symbol, []).append(classifier)
-        return found
-
-    def _with_plugins(
-        self, bare: Any, found: dict[Any, list[Classifier]]
-    ) -> dict[Any, list[Classifier]]:
-        """``found``, with what the plugin that names ``bare`` in its metadata adds."""
-        points = self._clients.naming(bare)
-        if not points:
-            return found
-        named = " and ".join(described(point) for point in points)
-        if len({point.dist.name if point.dist else None for point in points}) > 1:
-            raise Missing(
-                f"{GROUP}: more than one plugin fills {name_of(bare)}: {named}. "
-                "What the app registers itself replaces them"
-            )
-        for point in points:
-            load(point)
-        found = self._registered(bare)
-        layers = {self._layer(c.module) for same in found.values() for c in same}
-        for point in points:
-            if self._layer(point.module) not in layers:
-                raise Missing(
-                    f"{GROUP}: {described(point)} was loaded, and it doesn't register "
-                    f"{name_of(bare)}{self.unreadable()}"
-                )
         return found
 
     def place(self, module: str) -> tuple[int, str]:
@@ -481,17 +551,6 @@ class Meanings:
 
     def of_the_app(self, module: str) -> bool:
         return self._layer(module) == _APP
-
-    def load_naming(self, bare: type) -> list[Exception]:
-        """Loads every plugin whose metadata names ``bare``, and gives the errors of
-        those that can't be."""
-        errors: list[Exception] = []
-        for point in self._clients.naming(bare):
-            try:
-                load(point)
-            except ImportError as error:
-                errors.append(error)
-        return errors
 
     def _layer(self, module: str) -> int:
         if self.app and (module == "__main__" or _within(module, self.app)):
@@ -537,7 +596,7 @@ class Meanings:
             return False
 
     def knows(self, key: Any) -> bool:
-        """Whether anything provides ``key``'s type, or a plugin's metadata names it."""
+        """Whether anything provides ``key``'s type."""
         try:
             if key in self.overrides or key in self.values or key in self.recipes:
                 return True
@@ -547,7 +606,6 @@ class Meanings:
         return (
             any(type_of(s) == bare for s in (*self.values, *self.recipes))
             or bool(self._registered(bare))
-            or bool(self._clients.naming(bare))
             or bool(bare in self.named and self.named[bare].names)
         )
 
@@ -555,8 +613,16 @@ class Meanings:
         symbol, was = Annotated[bare, Label(label)], self.built.get(bare)
         if was is not None and was.symbol not in (bare, symbol):
             raise _too_late(bare, was)
-        self.defaults[bare] = symbol
+        if (plugin := BRINGING.get()) is not None:
+            self._theirs.append((plugin, bare, symbol))
+        else:
+            self.defaults[bare] = symbol
         self.changed()
+
+    def _default_of(self, bare: Any) -> Any:
+        """The app's, or else the one that a plugin set last."""
+        theirs = {each: symbol for _, each, symbol in self._theirs}
+        return self.defaults.get(bare, theirs.get(bare))
 
     def refuse_late(self, symbol: Any) -> None:
         """An error when the container's own ``symbol`` would change what a built one
@@ -567,14 +633,14 @@ class Meanings:
         was = self.built.get(bare)
         if was is None or (was.symbol == bare and self.knows(bare)):
             return
-        if self.defaults.get(bare) != was.symbol:
+        if self._default_of(bare) != was.symbol:
             raise _too_late(bare, was)
 
     def unreadable(self) -> str:
         """The factories whose type can't be read, to add to an error that one of them
         may be the reason for."""
         said = []
-        for classifier in list(registry.CLASSIFIERS):
+        for classifier in self._classifiers():
             if classifier.live and isinstance(why := _read(classifier), _Unreadable):
                 said.append(f"{place_of(classifier.made)}: {why}")
         if not said:

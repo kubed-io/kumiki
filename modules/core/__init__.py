@@ -17,7 +17,7 @@ if TYPE_CHECKING:
         CommandStarting,
         Exit,
     )
-    from .container import Container, Stopping
+    from .container import Container, Starting, Stopping
     from .errors import (
         Conflict,
         Denied,
@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     )
     from .extensions import Group, Implementations
     from .interfaces import Server
+    from .plugins import Plugins
     from .registry import (
         SESSION,
         SINGLETON,
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
         Command,
         Host,
         Label,
+        Plugin,
         Recipe,
         command,
         commands,
@@ -77,11 +79,14 @@ __all__ = [
     "KubedError",
     "Label",
     "NotFound",
+    "Plugin",
+    "Plugins",
     "Recipe",
     "RoundEnded",
     "RoundStarting",
     "Server",
     "SetupError",
+    "Starting",
     "Stopping",
     "Unavailable",
     "command",
@@ -112,9 +117,10 @@ _HOMES = {
     **dict.fromkeys(__all__, "registry"),
     **dict.fromkeys(("App", "CommandEnded", "CommandStarting", "Exit"), "app"),
     **dict.fromkeys(("RoundEnded", "RoundStarting"), "serving"),
+    "Plugins": "plugins",
     "Server": "interfaces",
     **dict.fromkeys(_ERRORS, "errors"),
-    **dict.fromkeys(("Container", "Stopping"), "container"),
+    **dict.fromkeys(("Container", "Starting", "Stopping"), "container"),
     **dict.fromkeys(("Group", "Implementations"), "extensions"),
     **dict.fromkeys(("Connection", "ConnectionProvider", "Connections"), "resources"),
 }
