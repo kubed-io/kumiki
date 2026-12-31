@@ -19,6 +19,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Have several of one type, and ask for one by its label: `Annotated[Redis, Label("cache")]`. `Container.set_default` says which one the type alone means.
 - Register a class or a function where it is defined, with `@provide`. Every container then builds it when it is asked for.
 - Replace what a plugin registers with your app's own, whichever is loaded first: `Container(app="my_app")`.
+- Do without what a plugin or the core brings, or call it something else: `remove(Redis)`, `remove(Command, "serve")`, `move(Command, "serve", "run")`. It holds whenever the plugin is loaded, and whoever asks by the old label gets the same thing. `container.remove` and `container.move` are for one app alone.
 - Load plugins with your app. A package lists its `Plugin` in `plugins.kubed.io`, and `App` loads all that are installed before the first command. Nothing is built for it. With `App(autoload=False)`, load one by name or by class: `app.load("broker")`, `app.load(OurPlugin)`. Anything can decide, by needing `Plugins`.
 - Import a plugin's modules without loading it. What they register counts once the plugin is loaded, and only in the app that loaded it.
 - Give a plugin a lifecycle: `on_load()`, and methods with `@before("serve")`, `@after()` or `@hook(Stopping)`. Its methods with `@provide` make things for the app that loaded it.

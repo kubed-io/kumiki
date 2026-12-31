@@ -4,7 +4,7 @@ The container's own comes first, then the app's, a plugin's and the core's (RULE
 Within one layer, two for one symbol is an error for whoever asks (RULE-30). A class
 that nothing registers may stand for itself (RULE-32). What wraps it goes around that
 (RULE-36). It is worked out when something is asked for, and again when something was
-registered since.
+registered since. ``changes.py`` says what was removed or moved.
 """
 
 from __future__ import annotations
@@ -17,14 +17,15 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Annotated, Any, NamedTuple
 
-from ..errors import Missing, TooLate
+from ..errors import Missing
+from ..registry import changes as recorded
 from ..registry import plugin as plugins
 from ..registry import registry
 from ..registry.annotations import _parameters, module_of, takes_the_rest
 from ..registry.inputs import Input, inputs_of
-from ..registry.named import Named, implied_by
+from ..registry.named import Entry, Named, implied_by
 from ..registry.plugin import BRINGING, plugins_of
-from ..registry.registry import Classifier
+from ..registry.registry import Classifier, Unreadable, read_of
 from ..registry.symbols import (
     SINGLETON,
     TRANSIENT,
@@ -34,15 +35,15 @@ from ..registry.symbols import (
     name_of,
     need_of,
     place_of,
+    same,
     symbol_of,
     type_of,
 )
 from ..registry.traits import has_trait, is_trait, with_traits
+from .changes import APP, CORE, PLUGIN, Changes, Traced, too_late
 from .plain import is_candidate, package_of, why_not
 
 log = logging.getLogger("kubed.core")
-
-_CORE, _PLUGIN, _APP = range(3)
 
 
 class Meaning(NamedTuple):
@@ -96,24 +97,25 @@ class Meanings:
         self.loaded: dict[Any, Any] | None = None
         self.unloaded: Callable[[], list[str]] = list
         self.file = ""
+        self.changes = Changes(self)
         self._brought: list[registry.Brought] = []
         self._theirs: list[tuple[type, Any, Any]] = []  # defaults that plugins set
         self._counted: tuple[Any, dict[str, bool]] = (None, {})
         self._there: tuple[Any, list[Classifier]] = (None, [])
         self._found: tuple[Any, dict[Any, Meaning | None]] = (None, {})
 
-    def _state(self) -> Any:
+    def state(self) -> Any:
         """What decides which classifiers are this one's. It only ever grows, but for a
         plugin that fails to load."""
         used = sum(len(named.used) for named in self.named.values())
         loaded = -1 if self.loaded is None else len(self.loaded)
         brought = len(self._brought)
         there = len(registry.CLASSIFIERS), len(registry.APPS), len(plugins.PLUGINS)
-        return *there, brought, loaded, used
+        return *there, len(recorded.CHANGES), brought, loaded, used
 
     def _classifiers(self) -> list[Classifier]:
         """What is registered and was loaded into this one."""
-        if self._there[0] != (state := self._state()):
+        if self._there[0] != (state := self.state()):
             there = [*registry.CLASSIFIERS, *self._brought]
             self._there = state, [c for c in there if self.counts(c.module)]
         return self._there[1]
@@ -121,7 +123,7 @@ class Meanings:
     def counts(self, module: str) -> bool:
         """Whether what ``module`` registers is for this one (RULE-90): a plugin's when
         that is loaded, and never another app's. With nothing that loads, all of it."""
-        if self._counted[0] != (state := self._state()):
+        if self._counted[0] != (state := self.state()):
             self._counted = state, {}
         counted = self._counted[1]
         if module not in counted:
@@ -134,7 +136,7 @@ class Meanings:
         if owners := plugins_of(module, self.app):
             loaded = any(issubclass(cls, p) for cls in self.loaded for p in owners)
             return loaded or self._was_named(module)
-        if self._layer(module) != _PLUGIN:
+        if self.layer(module) != PLUGIN:
             return True
         return not any(_within(module, app) for app in registry.APPS)
 
@@ -157,7 +159,7 @@ class Meanings:
             for c in list(registry.CLASSIFIERS)
             if c.live
             and not c.wraps
-            and type_of(_read(c)) == type_of(bare)
+            and type_of(read_of(c)) == type_of(bare)
             and not self.counts(c.module)
         ]
         if out:
@@ -177,6 +179,7 @@ class Meanings:
         """What ``plugin`` brought before it failed. Others that it loaded stay."""
         self._brought = [c for c in self._brought if c.plugin is not plugin]
         self._theirs = [each for each in self._theirs if each[0] is not plugin]
+        self.changes.forget(plugin)
         self.values.pop(plugin, None)
         self._there = self._counted = (None, {})  # type: ignore[assignment]
         self.changed()
@@ -187,10 +190,11 @@ class Meanings:
 
     def changed(self) -> None:
         self._found = (None, {})
+        self.changes.changed()
 
     def of(self, key: Any) -> Meaning | None:
         """What ``key`` stands for now, or None when nothing fills it."""
-        if self._found[0] != (state := self._state()):
+        if self._found[0] != (state := self.state()):
             self._found = (state, {})
         found = self._found[1]
         if key not in found:
@@ -321,26 +325,48 @@ class Meanings:
         for symbol, recipe in self.recipes.items():
             if recipe.factory is cls:
                 return symbol
-        for classifier in self._classifiers():
-            if classifier.made is cls and classifier.live and classifier.stands_for:
-                return _read(classifier)
-        return None
+        traces = map(self.changes.trace, self.made_from(cls))
+        return next((traced.symbol for traced in traces if not traced.gone), None)
+
+    def made_from(self, cls: Any) -> list[Classifier]:
+        """What modules registered that gives ``cls`` itself."""
+        there = self._classifiers()
+        return [c for c in there if c.made is cls and c.live and c.stands_for]
 
     def _checked(self, key: Any) -> Meaning | None:
+        was = self.built.get(key)
+        if was is not None and self._outlasts(key, was):
+            return was
         try:
-            meaning = self._choose(key)
+            meaning = self.anew(key)
         except LookupError as error:
-            if key not in self.built:
+            if was is None:
                 raise
             # A plugin that came late can make it unclear, and changes nothing for
             # whoever uses it: only the next container is refused.
-            was = self.built[key]
-            self._warn(
-                f"{name_of(key)} goes on as what was built from {_place(was.recipe)}: "
-                f"{error}"
-            )
+            self._go_on(key, was, error)
             return was
-        return meaning and self._settled(key, self._wrapped(meaning))
+        return meaning and self._settled(key, meaning)
+
+    def anew(self, key: Any) -> Meaning | None:
+        """What ``key`` stands for by what is registered, whatever was built."""
+        meaning = self._choose(key)
+        return meaning and self._wrapped(meaning)
+
+    def _outlasts(self, key: Any, was: Meaning) -> bool:
+        """Whether ``was`` goes on though a plugin removed or moved it since. An error
+        when it was the app."""
+        if (step := self.changes.since(was)) is None:
+            return False
+        if step.rank > PLUGIN:
+            raise too_late(key, was, step)
+        self._go_on(was.symbol, was, step)
+        return True
+
+    def _go_on(self, key: Any, was: Meaning, why: Any) -> None:
+        self._warn(
+            f"{name_of(key)} goes on as what was built from {_place(was.recipe)}: {why}"
+        )
 
     def _warn(self, text: str) -> None:
         """Once in this container, however often it is worked out again."""
@@ -351,14 +377,23 @@ class Meanings:
     def _settled(self, key: Any, now: Meaning) -> Meaning:
         """What ``key`` stands for: what was built, or ``now`` when nothing is. An error
         when what is registered by now would change it for whoever has it (RULE-35)."""
-        for asked in (key, now.symbol):
+        traced = self.changes.trace_of(now)
+        for asked in dict.fromkeys((key, now.symbol, *(traced.had if traced else ()))):
             was = self.built.get(asked)
             if was is None:
                 continue
-            late = [r for r in now.steps if not any(_same(r, w) for w in was.steps)]
+            if asked not in (key, now.symbol) and not same(was.steps[0], now.steps[0]):
+                continue  # it had that label, and by now something else has it
+            if self._outlasts(asked, was):
+                return was
+            late = [r for r in now.steps if not any(same(r, w) for w in was.steps)]
             if not self.goes_on(was, now):
+                if traced and traced.moved and traced.moved.rank == PLUGIN:
+                    place = traced.moved.change.place
+                    self._go_on(asked, was, f"{place} moves another one there")
+                    return was
                 came = _place(late[0] if late else now.recipe)
-                raise _too_late(asked, was, f"{came} was registered too late")
+                raise too_late(asked, was, f"{came} was registered too late")
             for recipe in late:
                 self._warn(
                     f"{name_of(now.symbol)} goes on without {_place(recipe)}, which "
@@ -371,11 +406,11 @@ class Meanings:
         """Whether what is built as ``was`` can be handed to whoever asks for ``now``:
         nothing differs but a plugin's wrappers, which break nobody by coming late."""
         one, other = self._firm(was), self._firm(now)
-        return len(one) == len(other) and all(map(_same, one, other))
+        return len(one) == len(other) and all(map(same, one, other))
 
     def _firm(self, meaning: Meaning) -> list[Recipe | None]:
         base, *wrappers = meaning.steps
-        return [base, *(w for w in wrappers if self._layer(_module(w)) == _APP)]
+        return [base, *(w for w in wrappers if self.layer(_module(w)) == APP)]
 
     def handed_out(self, key: Any, meaning: Meaning) -> None:
         """Records what ``key`` stood for. An error when what was built meanwhile is
@@ -403,19 +438,23 @@ class Meanings:
         bare, found = type_of(symbol), []
         for classifier in self._classifiers():
             if classifier.wraps and classifier.live:
-                read = _read(classifier)
-                if isinstance(read, _Unreadable):  # or it would be left out unnoticed
+                read = read_of(classifier)
+                if isinstance(read, Unreadable):  # or it would be left out unnoticed
                     place = place_of(classifier.made)
                     self._warn(f"what {place} wraps can't be read: {read}")
-                elif read == symbol or (read == bare and self._means(bare, symbol)):
+                elif read == symbol or (
+                    (read == bare or self.changes.now(read) == symbol)
+                    and self._means(read, symbol)
+                ):
                     found.append(classifier)
         # A module registers in the order that it is written in, whenever it is loaded.
         return sorted(found, key=lambda c: self.place(c.module))
 
-    def _means(self, bare: Any, symbol: Any) -> bool:
-        """Whether the type alone stands for ``symbol``, which has a label."""
+    def _means(self, key: Any, symbol: Any) -> bool:
+        """Whether ``key``, the type alone or a label that was moved, stands for
+        ``symbol``."""
         try:
-            chosen = self._choose(bare)
+            chosen = self._choose(key)
         except (LookupError, ImportError):  # for whoever asks for the type alone
             return False
         return chosen is not None and chosen.symbol == symbol
@@ -428,15 +467,18 @@ class Meanings:
     def _choose(self, key: Any) -> Meaning | None:
         if key in self.values or key in self.recipes:
             return Meaning(key, self.recipes.get(key))
-        bare = type_of(key)
-        found = self._registered(bare)
-        if (named := self.named.get(bare)) is not None:
-            found = self._with_named(named, found)
-        own = [s for s in (*self.values, *self.recipes) if type_of(s) == bare]
+        bare, named = type_of(key), self.named.get(type_of(key))
+        own, found = self.there_are(bare)
         symbols = dict.fromkeys((*own, *found))
-        implies = named.implies if named is not None and key not in symbols else None
-        if implies and label_of(key) in implied_by(self._labels_of(symbols)):
-            stands = implies(label_of(key))
+        implied = []
+        if named is not None and named.implies:
+            implied = implied_by(self._labels_of(symbols))
+        if key not in symbols and label_of(key) is not None:
+            now = self.changes.follow(key)
+            if now in symbols or (label_of(now) in implied):
+                key = now
+        if named is not None and key not in symbols and label_of(key) in implied:
+            stands = named.implied(label_of(key))
             stands.read()
             return Meaning(key, stands.recipe)
         if key in symbols:
@@ -446,12 +488,25 @@ class Meanings:
         elif label_of(key) is not None:
             raise _NoSuchLabel(
                 f"nothing provides {name_of(key)}: {_labels(symbols)}"
+                + self.changes.why(key)
                 + self.nothing_below(key)
+            )
+        elif (default := self._default_of(bare)) in symbols:
+            symbol = default
+        elif (now := self.changes.follow(bare)) in symbols:
+            symbol = now
+        elif self.changes.lost(bare):
+            # Another one that is left may be anything, and nobody said that it will do.
+            raise _NoSuchLabel(
+                f"nothing provides {name_of(bare)} alone: {_labels(symbols)}. Ask for "
+                "one by its label, or name the default with container.set_default(...)"
+                + self.changes.why(bare)
+                + self.nothing_below(bare)
             )
         elif len(symbols) == 1:
             (symbol,) = symbols
         else:
-            symbol = self._default_of(bare)
+            symbol = default
             if symbol not in symbols:
                 told = f" and none has {label_of(symbol)!r}" if symbol else ""
                 raise Missing(
@@ -460,51 +515,84 @@ class Meanings:
                     "default with container.set_default(...)"
                 )
         if symbol in found and symbol not in own:
-            label = label_of(symbol)
-            apps = any(self._layer(c.module) == _APP for c in found[symbol])
-            if named is not None and label in named.names and not apps:
-                brought = named.get(label)
-                if brought is None and named.implies:  # it stands before its own
-                    brought = named.implies(label)
-                if brought is None:
-                    raise _NoSuchLabel(
-                        f"nothing provides {name_of(key)}: {_labels(symbols)}"
-                    )
-                brought.read()
-                found[symbol].append(brought)
-            return Meaning(symbol, self._top(symbol, found[symbol]).recipe)
+            traces, top = [], max(map(self._rank, found[symbol]))
+            for traced in found[symbol]:
+                if isinstance(traced.made, Entry):
+                    if self._rank(traced) != top:
+                        continue  # nor is it loaded, since something goes before it
+                    assert named is not None
+                    brought = named.get(traced.made.label)
+                    if brought is None and named.implies:  # it stands before its own
+                        brought = named.implied(label_of(symbol) or "")
+                    if brought is None:
+                        raise _NoSuchLabel(
+                            f"nothing provides {name_of(key)}: {_labels(symbols)}"
+                        )
+                    brought.read()
+                    traced = traced._replace(made=brought)
+                traces.append(traced)
+            return Meaning(symbol, self._top(symbol, traces).made.recipe)
         return Meaning(symbol, self.recipes.get(symbol))
 
     def _decorated(self, named: Named, module: str) -> bool:
-        if self._layer(module) != _PLUGIN:
+        if self.layer(module) != PLUGIN:
             return True
         theirs = self.loaded is not None and named.group is not None
         return theirs and bool(plugins_of(module, self.app))
 
-    def _with_named(self, named: Named, found: dict[Any, list[Classifier]]) -> Any:
-        """``found``, with a place for each name in the group. What isn't the app's or
-        the core's counts when it is a loaded plugin's, and else only when the group
-        names it, and never for what has no group. Loads nothing."""
-        for symbol, same in list(found.items()):
-            found[symbol] = [c for c in same if self._decorated(named, c.module)]
-            if not found[symbol]:
-                del found[symbol]
-        for name in named.names:
-            found.setdefault(named.symbol(name), [])
-        return found
+    def registered(self, bare: Any) -> list[Classifier | Entry]:
+        """What modules registered of the type ``bare``, as they did, and what is named
+        in its group. Loads nothing."""
+        named = self.named.get(bare)
+        found = [
+            c
+            for c in self._classifiers()
+            if not c.wraps and type_of(read_of(c)) == bare and c.live
+        ]
+        return [*found, *(named.names if named is not None else ())]
+
+    def there_are(self, bare: Any) -> tuple[list[Any], dict[Any, list[Traced]]]:
+        """The symbols of the type ``bare`` that are this container's own, and what else
+        is registered, by the symbol that it has by now. Of what plugins name one by
+        one, what isn't the app's or the core's counts when it is a loaded plugin's, and
+        else only when the group names it, and never for what has no group."""
+        found: dict[Any, list[Traced]] = {}
+        named = self.named.get(bare)
+        for each in self.registered(bare):
+            if (
+                named is not None
+                and isinstance(each, Classifier)
+                and not self._decorated(named, each.module)
+            ):
+                continue
+            traced = self.changes.trace(each)
+            if traced.gone is None:
+                found.setdefault(traced.symbol, []).append(traced)
+        own = [s for s in (*self.values, *self.recipes) if type_of(s) == bare]
+        return own, found
+
+    def in_words(self, bare: Any) -> bool:
+        """Whether labels of ``bare`` are words, and one can stand before another's."""
+        named = self.named.get(bare)
+        return named is not None and named.implies is not None
+
+    def apps_own(self, bare: Any) -> frozenset[Any]:
+        """The symbols of the type ``bare`` that the app has its own for."""
+        there = [c for c in self.registered(bare) if isinstance(c, Classifier)]
+        apps = [read_of(c) for c in there if self.of_the_app(c.module)]
+        return frozenset((*self.values, *self.recipes, *apps))
 
     def labels(self, bare: Any) -> list[str]:
         """The labels that there are of the type ``bare``: the core's, a plugin's and
         then the app's, each by module and as it is written. Loads nothing."""
-        found, named = self._registered(bare), self.named.get(bare)
-        if named is not None:
-            found = self._with_named(named, found)
+        own, found = self.there_are(bare)
+        named = self.named.get(bare)
 
         def place(symbol: Any) -> tuple[int, str]:
-            places = (self.place(c.module) for c in found[symbol])
-            return max(places, default=(_PLUGIN, ""))
+            made = [traced.made for traced in found[symbol]]
+            places = (self.place(c.module) for c in made if isinstance(c, Classifier))
+            return max(places, default=(PLUGIN, ""))
 
-        own = [s for s in (*self.values, *self.recipes) if type_of(s) == bare]
         labels = self._labels_of(dict.fromkeys((*sorted(found, key=place), *own)))
         if named is not None and named.implies:
             labels += implied_by(labels)
@@ -516,14 +604,15 @@ class Meanings:
     def owners(self, bare: Any, prefix: str) -> list[type]:
         """The classes whose commands have ``prefix`` right before their names, of what
         is loaded."""
-        made = [c for same in self._registered(bare).values() for c in same]
+        made = self.registered(bare)
         if (named := self.named.get(bare)) is not None:
             made += [c for each in named._made.values() for c in each.values()]
         found = {
-            c.owner: None
-            for c in made
-            if getattr(c, "owner", None)
-            and (label_of(c.given) or "").rpartition(" ")[0] == prefix
+            traced.made.owner: None
+            for traced in map(self.changes.trace, made)
+            if getattr(traced.made, "owner", None)
+            and traced.gone is None
+            and (label_of(traced.symbol) or "").rpartition(" ")[0] == prefix
         }
         return list(found)
 
@@ -535,8 +624,12 @@ class Meanings:
         known: set[Any] = set()
         for each in self._classifiers():
             if each.live and each.stands_for and not each.wraps:
-                symbol = _read(each)
+                symbol = read_of(each)
                 known |= {type_of(symbol), each.made}
+                traced = self.changes.trace(each)
+                if traced.gone is not None:
+                    continue
+                symbol = traced.symbol
                 if has_trait(type_of(symbol), trait) or has_trait(each.made, trait):
                     places.setdefault(symbol, self.place(each.module))
         own = {symbol: recipe.factory for symbol, recipe in self.recipes.items()}
@@ -544,7 +637,7 @@ class Meanings:
         for symbol, made in own.items():
             known |= {type_of(symbol), made}
             if has_trait(type_of(symbol), trait) or has_trait(made, trait):
-                places[symbol] = (_APP, "")
+                places[symbol] = (APP, "")
         registered = set(places)
         for cls in with_traits():
             if cls in known or is_trait(cls) or inspect.isabstract(cls):
@@ -576,23 +669,13 @@ class Meanings:
         ]
         return any(getattr(c, "owner", None) is cls for c in made)
 
-    def _registered(self, bare: Any) -> dict[Any, list[Classifier]]:
-        """What modules registered of the type ``bare``, by symbol."""
-        found: dict[Any, list[Classifier]] = {}
-        for classifier in self._classifiers():
-            if classifier.wraps or not classifier.live:
-                continue
-            if type_of(_read(classifier)) == bare:
-                found.setdefault(classifier.symbol, []).append(classifier)
-        return found
-
     def place(self, module: str) -> tuple[int, str]:
         """Where ``module`` goes among all that have something to say of one thing: by
         its layer, and then by its name."""
-        return self._layer(module), module
+        return self.layer(module), module
 
     def of_the_app(self, module: str) -> bool:
-        return self._layer(module) == _APP
+        return self.layer(module) == APP
 
     def _beside(self, module: str) -> bool:
         """Whether the app is a script, in no package, and ``module`` lies beside it: a
@@ -608,25 +691,39 @@ class Meanings:
             top.parent if top.name == "__init__.py" else top
         ).parent == script.parent
 
-    def _layer(self, module: str) -> int:
-        if self.app and (module == "__main__" or _within(module, self.app)):
-            return _APP
-        if self._beside(module):
-            return _APP
-        return _CORE if _within(module, "kubed.core") else _PLUGIN
+    def owner(self, module: str) -> Any:
+        """Whose ``module`` is, to tell one plugin from another."""
+        return plugins_of(module, self.app) or self.home(module)
 
-    def _top(self, symbol: Any, found: list[Classifier]) -> Classifier:
-        layer = max(self._layer(c.module) for c in found)
-        top = [c for c in found if self._layer(c.module) == layer]
+    def _rank(self, traced: Traced) -> int:
+        """The layer that something counts in: its own, or that of what moved it."""
+        moved = traced.moved.rank if traced.moved else CORE
+        return max(self.layer(traced.made.module), moved)
+
+    def layer(self, module: str) -> int:
+        if self.app and (module == "__main__" or _within(module, self.app)):
+            return APP
+        if self._beside(module):
+            return APP
+        return CORE if _within(module, "kubed.core") else PLUGIN
+
+    def _top(self, symbol: Any, found: list[Traced]) -> Traced:
+        layer = max(map(self._rank, found))
+        top = [traced for traced in found if self._rank(traced) == layer]
         if len(top) == 1:
             return top[0]
-        places = " and ".join(place_of(c.made) for c in top)
-        if layer == _PLUGIN:
+        places = " and ".join(traced.made.place for traced in top)
+        if layer == PLUGIN:
             raise Missing(
                 f"more than one plugin fills {name_of(symbol)}: {places}. What the app "
                 "registers itself replaces them"
             )
-        who = "the app" if layer == _APP else "the core"
+        who = "the core" if layer == CORE else "the app"
+        if moved := [traced.moved.change.place for traced in top if traced.moved]:
+            raise Missing(
+                f"{who} has more than one for {name_of(symbol)}: {places}. One was "
+                f"moved there in {' and '.join(dict.fromkeys(moved))}"
+            )
         raise Missing(f"{who} registers {name_of(symbol)} twice: {places}")
 
     def need(self, parameter: inspect.Parameter, asker: Any) -> Any:
@@ -646,8 +743,10 @@ class Meanings:
     def has(self, key: Any) -> bool:
         """Whether something fills ``key`` with the label that it names, which only the
         plugin itself can tell. ``knows`` answers for the type, and loads nothing."""
-        if label_of(key) is None or key in self.overrides:
-            return self.knows(key)
+        if key in self.overrides or not self.knows(key):
+            return key in self.overrides
+        if label_of(key) is None and not self.changes.lost(key):
+            return True
         try:
             return self.of(key) is not None
         except _NoSuchLabel:
@@ -661,16 +760,14 @@ class Meanings:
         except TypeError:  # an unhashable annotation is never a key
             return False
         bare = type_of(key)
-        return (
-            any(type_of(s) == bare for s in (*self.values, *self.recipes))
-            or bool(self._registered(bare))
-            or bool(bare in self.named and self.named[bare].names)
+        return any(type_of(s) == bare for s in (*self.values, *self.recipes)) or any(
+            not self.changes.trace(e).gone for e in self.registered(bare)
         )
 
     def set_default(self, bare: Any, label: str) -> None:
         symbol, was = Annotated[bare, Label(label)], self.built.get(bare)
-        if was is not None and was.symbol not in (bare, symbol):
-            raise _too_late(bare, was)
+        if was is not None and was.symbol not in (bare, self.changes.now(symbol)):
+            raise too_late(bare, was)
         if (plugin := BRINGING.get()) is not None:
             self._theirs.append((plugin, bare, symbol))
         else:
@@ -680,53 +777,38 @@ class Meanings:
     def _default_of(self, bare: Any) -> Any:
         """The app's, or else the one that a plugin set last."""
         theirs = {each: symbol for _, each, symbol in self._theirs}
-        return self.defaults.get(bare, theirs.get(bare))
+        default = self.defaults.get(bare, theirs.get(bare))
+        return default and self.changes.now(default)
+
+    def followed(self, kind: Any, label: str) -> str:
+        """The label that what had ``label`` was moved to, or itself."""
+        if not self.changes.of(kind):
+            return label
+        now = label_of(self.changes.now(Annotated[kind, Label(label)]))
+        return now if now is not None and now in self.labels(kind) else label
 
     def refuse_late(self, symbol: Any) -> None:
         """An error when the container's own ``symbol`` would change what a built one
         stands for: itself, or the type alone when another's label is its default."""
         if symbol in self.built:
-            raise _too_late(symbol, self.built[symbol])
+            raise too_late(symbol, self.built[symbol])
         bare = type_of(symbol)
         was = self.built.get(bare)
         if was is None or (was.symbol == bare and self.knows(bare)):
             return
         if self._default_of(bare) != was.symbol:
-            raise _too_late(bare, was)
+            raise too_late(bare, was)
 
     def unreadable(self) -> str:
         """The factories whose type can't be read, to add to an error that one of them
         may be the reason for."""
         said = []
         for classifier in self._classifiers():
-            if classifier.live and isinstance(why := _read(classifier), _Unreadable):
+            if classifier.live and isinstance(why := read_of(classifier), Unreadable):
                 said.append(f"{place_of(classifier.made)}: {why}")
         if not said:
             return ""
         return ". What these give can't be read: " + "; ".join(said)
-
-
-class _Unreadable(str):
-    """Why a classifier's symbol can't be read. No type is equal to it."""
-
-
-def _read(classifier: Classifier) -> Any:
-    try:
-        return classifier.read()
-    except Exception as error:  # noqa: BLE001 - it is for whoever finds nothing
-        return _Unreadable(error)
-
-
-def _same(one: Recipe | None, other: Recipe | None) -> bool:
-    """Whether two recipes make one thing. What a module defines is the same thing when
-    a reload registers it again."""
-    if one == other:
-        return True
-    names = [
-        (getattr(f, "__module__", None), getattr(f, "__qualname__", "<none>"))
-        for f in (recipe.factory if recipe else None for recipe in (one, other))
-    ]
-    return names[0] == names[1] and "<" not in names[0][1]
 
 
 def _below(symbol: Any, factory: Any) -> Below:
@@ -751,10 +833,3 @@ def _labels(symbols: dict[Any, None]) -> str:
     if any(label_of(s) is None for s in symbols):
         listed.append("there is one with no label")
     return ", and ".join(listed)
-
-
-def _too_late(key: Any, was: Meaning, now: str = "") -> TooLate:
-    return TooLate(
-        f"{name_of(key)} is built already, from {place_of(was.recipe.factory)}, so it "
-        "can't stand for something else now" + (f": {now}" if now else "")
-    )

@@ -228,7 +228,10 @@ class App:
         names = list(dict.fromkeys(n.partition(" ")[0] for n in box.names(Command)))
         name = words[0] if words else ""
         if name not in names:
-            raise Missing(f"there is no command {name!r}: it has {', '.join(names)}")
+            was, name = name, box.meanings.followed(Command, name)
+            if name == was:
+                has = ", ".join(names) or "none"
+                raise Missing(f"there is no command {name!r}: it has {has}")
         box.values[Arguments] = Arguments(words[1:])
         try:
             async with box.in_call():

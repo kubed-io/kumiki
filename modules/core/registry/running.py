@@ -224,13 +224,16 @@ def implied(prefix: str) -> registry.Classifier:
         for owner in box.meanings.owners(Command, prefix):
             line.read(prefix, box.meanings.flags_of(owner))
         word = line.word()
-        if f"{prefix} {word}" not in labels:
+        label = f"{prefix} {word}"
+        if label not in labels:
+            label = box.meanings.followed(Command, label)
+        if label == f"{prefix} {word}" and label not in labels:
             subs = dict.fromkeys(
                 each.removeprefix(prefix).split()[0] for each in labels
             )
             asked = f"{prefix} {word}".strip()
             raise Missing(f"there is no command {asked!r}: it has {', '.join(subs)}")
-        found = await box.get(Command, f"{prefix} {word}")
+        found = await box.get(Command, label)
         return await found(**given)
 
     choose.__annotations__ = {"box": registry.THE_CONTAINER, "line": Arguments}
@@ -263,7 +266,7 @@ def _marked(cls: type, attribute: str) -> tuple[str, ...]:
 
 def _owner(container: Any, trait: type, label: str) -> type:
     """The class whose commands ``label`` is beside."""
-    prefix = label.rpartition(" ")[0]
+    prefix = container.meanings.followed(Command, label.rpartition(" ")[0])
     if not (found := container.meanings.owners(Command, prefix)):
         # A plugin's class counts once it is loaded, and nothing asked for it yet.
         for each in container.names(Command):
@@ -298,6 +301,9 @@ class _Made(registry.Classifier):
         self.owner, self.attribute = owner, attribute
 
         def give(container: Any) -> Command:
+            # By the name that it has there, which hooks and messages say.
+            now = container.meanings.changes.trace(self).symbol
+            name = label if stands_in else label_of(now) or label
             if trait is not None:  # a plugin adds it to a class of somebody else
                 host = _owner(container, trait, label)
 
@@ -310,10 +316,10 @@ class _Made(registry.Classifier):
                 builds = [each for each in (host, kit_of(trait)) if each]
                 call = trait.__call__  # type: ignore[operator]
                 return Command(
-                    call, label, container, builds=builds, bind=lend, method=True
+                    call, name, container, builds=builds, bind=lend, method=True
                 )
             if owner is None:
-                return Command(made, label, container, stands_in=stands_in)
+                return Command(made, name, container, stands_in=stands_in)
 
             async def bind() -> Any:
                 thing = await container.resolve(owner, (), owner)
@@ -325,7 +331,7 @@ class _Made(registry.Classifier):
             found = inspect.getattr_static(owner, attribute)
             return Command(
                 getattr(owner, attribute),
-                label,
+                name,
                 container,
                 builds=[owner],
                 bind=bind,

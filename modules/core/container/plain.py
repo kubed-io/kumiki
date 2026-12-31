@@ -57,6 +57,8 @@ def why_not(
         return f"{name} is {kind}. Register what gives it with @provide"
     if (symbol := meanings.registered_as(cls)) is not None:
         return f"{name} is registered as {name_of(symbol)}. Ask for that"
+    if removed := meanings.changes.class_removed(cls):
+        return meanings.changes.removed(removed[0])
     anyone = is_kit(cls) or meanings.has_commands(cls)  # whoever has the trait asks
     if meanings.home(cls.__module__) != package and not anyone:
         return f"{name} is in {meanings.home(cls.__module__)}, and {who}. {register}"

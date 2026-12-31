@@ -23,6 +23,18 @@ class Recipe:
     ttl: float = math.inf
 
 
+def same(one: Recipe | None, other: Recipe | None) -> bool:
+    """Whether two recipes make one thing. What a module defines is the same thing when
+    a reload registers it again."""
+    if one == other:
+        return True
+    names = [
+        (getattr(f, "__module__", None), getattr(f, "__qualname__", "<none>"))
+        for f in (recipe.factory if recipe else None for recipe in (one, other))
+    ]
+    return names[0] == names[1] and "<" not in names[0][1]
+
+
 @dataclass(frozen=True)
 class Label:
     """Tells one of a type from another: ``Annotated[Redis, Label("cache")]``.

@@ -11,7 +11,7 @@ from types import ModuleType
 
 import pytest
 
-from kubed.core.registry import hooks, plugin, registry
+from kubed.core.registry import changes, hooks, plugin, registry
 
 
 class Written:
@@ -40,6 +40,7 @@ class Written:
 def written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Written]:
     """The modules go, and what they registered goes with the copy it was put in."""
     monkeypatch.setattr(registry, "CLASSIFIERS", list(registry.CLASSIFIERS))
+    monkeypatch.setattr(changes, "CHANGES", list(changes.CHANGES))
     monkeypatch.setattr(registry, "APPS", set(registry.APPS))
     monkeypatch.setattr(plugin, "PLUGINS", list(plugin.PLUGINS))
     monkeypatch.setattr(hooks, "HOOKS", list(hooks.HOOKS))

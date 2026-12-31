@@ -44,9 +44,10 @@ from dataclasses import dataclass, field
 from time import monotonic
 from typing import TYPE_CHECKING, Annotated, Any, TypeVar
 
-from ..errors import Missing, Miswired, TooLate, known
+from ..errors import Missing, Miswired, known
 from ..registry import registry
 from ..registry.annotations import _parameters, is_kit, takes_the_rest
+from ..registry.changes import Change
 from ..registry.hooks import Hook, check_called_once, check_moment
 from ..registry.inputs import Arguments, input_of, inputs_of
 from ..registry.named import Named
@@ -65,6 +66,7 @@ from ..registry.symbols import (
     type_of,
 )
 from ..registry.traits import has_trait, make, trait_of
+from .changes import being_built
 from .hooks import Found, Hooks, Stopping
 from .limit import limited
 from .meanings import Meaning, Meanings
@@ -277,12 +279,6 @@ def _cycle(steps: Iterable[Any]) -> Miswired:
     return Miswired(" -> ".join(name_of(k) for k in steps) + " is a cycle")
 
 
-def _being_built(symbol: Any) -> TooLate:
-    return TooLate(
-        f"{name_of(symbol)} is being built, so it can't stand for something else now"
-    )
-
-
 _LOOP = "{} needs the event loop to build: it can't be built before serving"
 
 
@@ -365,9 +361,27 @@ class Container(_Keeper):
     def _replaceable(self, key: Any) -> Any:
         symbol = symbol_of(key)
         if symbol in self.building:
-            raise _being_built(symbol)
+            raise being_built(symbol)
         self.meanings.refuse_late(symbol)
         return symbol
+
+    def remove(self, kind: Any, label: str | None = None) -> None:
+        """Has nothing provide ``kind``, or the one of it with ``label``, in this
+        container. That is for all that is there and for what a plugin brings later.
+        What is registered here afterwards counts. An error once it is built
+        (RULE-35)."""
+        self._change(Change.removes(kind, label, own=True))
+
+    def move(self, kind: Any, old: str | None, new: str | None) -> None:
+        """Gives what has the label ``old`` the label ``new`` in this container, and
+        replaces what has that. Whoever asks by the old one gets the very same thing.
+        ``None`` is no label. An error once either is built (RULE-35)."""
+        self._change(Change.moves(kind, old, new, own=True))
+
+    def _change(self, change: Change) -> None:
+        keepers = (self, *self.sessions.values())
+        building = [key for each in keepers for key in each.building]
+        self.meanings.changes.do(change, building)
 
     def set_default(self, key: Any, label: str) -> None:
         """The type ``key`` alone means the one with ``label``, when several have a
@@ -399,15 +413,20 @@ class Container(_Keeper):
         hint = self.hints.get(f"{getattr(bare, '__module__', '')}.{name_of(bare)}")
         return Missing(
             f"{name_of(key)} is not registered with this {self.kind}"
-            + (f": {hint}" if hint else self._why_not(key, asker))
-            + self.meanings.nothing_below(key)
-            + self.meanings.unreadable()
-            + self.meanings.left_out(key)
+            + self._why_not(key, asker, hint)
         )
 
-    def _why_not(self, key: Any, asker: Any) -> str:
-        why = self.meanings.why_not(key, asker)
-        return f". {name_of(key)} isn't built by itself: {why}" if why else ""
+    def _why_not(self, key: Any, asker: Any, hint: str | None = None) -> str:
+        """Why nothing gives ``key``, to add to an error."""
+        meanings, changes = self.meanings, self.meanings.changes
+        said, below = changes.why(key), meanings.nothing_below(key)
+        if changes.removed(key):  # and nothing that is loaded or mended gives it
+            return said + below
+        if hint:
+            said += f": {hint}"
+        elif why := meanings.why_not(key, asker):
+            said += f". {name_of(key)} isn't built by itself: {why}"
+        return said + below + meanings.unreadable() + meanings.left_out(key)
 
     async def get(self, kind: TypeForm[T], label: str | None = None) -> T:
         """The thing of type ``kind``, and of several the one with ``label``. It is
@@ -530,7 +549,7 @@ class Container(_Keeper):
             return keeper.built[key]
         kept = keeper.building[key]
         if not self.meanings.goes_on(kept.meaning, meaning):
-            raise _being_built(key)
+            raise being_built(key)
         return await kept.result(path)
 
     async def _session(self, meaning: Meaning, path: tuple[Any, ...]) -> Any:
@@ -676,9 +695,6 @@ class Container(_Keeper):
                         f"{name_of(factory)} needs {parameter.name!r}, "
                         "which has no registered type and no default"
                         + self._why_not(wanted, factory)
-                        + self.meanings.nothing_below(wanted)
-                        + self.meanings.unreadable()
-                        + self.meanings.left_out(wanted)
                     )
 
     def build_now(self, factory: Any, path: tuple[Any, ...] = ()) -> Any:

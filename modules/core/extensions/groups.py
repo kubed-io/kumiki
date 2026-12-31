@@ -321,7 +321,9 @@ class Implementations(Generic[B]):
     async def _build(self, cls: Any) -> B:
         from ..container import SINGLETON, TRANSIENT, Recipe
 
-        if not self._container.meanings.knows(cls):  # a plain class has no lifetime yet
+        meanings = self._container.meanings
+        # A plain class has no lifetime yet. One that was removed isn't brought back.
+        if not meanings.knows(cls) and not meanings.changes.removed(cls):
             lifetime = SINGLETON if self._group.lifetime == "singleton" else TRANSIENT
             self._container.register(cls, Recipe(cls, lifetime))
         try:

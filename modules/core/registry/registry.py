@@ -29,7 +29,7 @@ from contextlib import (
 from typing import Any, TypeVar, overload
 
 from .annotations import returned
-from .symbols import SESSION, SINGLETON, TRANSIENT, Recipe, name_of, symbol_of
+from .symbols import SESSION, SINGLETON, TRANSIENT, Recipe, name_of, place_of, symbol_of
 
 T = TypeVar("T")
 
@@ -40,9 +40,9 @@ _OPENS = (AbstractContextManager, AbstractAsyncContextManager)
 class Recorded:
     """Something that a decorator recorded when its module was imported."""
 
-    def __init__(self, function: Any) -> None:
+    def __init__(self, function: Any, module: str | None = None) -> None:
         self.function = function
-        self.module: str = getattr(function, "__module__", None) or ""
+        self.module: str = module or getattr(function, "__module__", None) or ""
         self._load = load_of(self.module)
 
     @property
@@ -79,6 +79,10 @@ class Classifier(Recorded):
         self.given = symbol
         self._how = (lifetime, by, ttl)
 
+    @property
+    def place(self) -> str:
+        return place_of(self.made)
+
     def read(self) -> Any:
         """The symbol. Whatever evaluating the annotation raises comes through, and it
         is read again the next time."""
@@ -112,6 +116,17 @@ class Classifier(Recorded):
         else:
             factory = made
         return symbol_of(gives), factory
+
+
+class Unreadable(str):
+    """Why a classifier's symbol can't be read. No type is equal to it."""
+
+
+def read_of(classifier: Any) -> Any:
+    try:
+        return classifier.read()
+    except Exception as error:  # noqa: BLE001 - it is for whoever finds nothing
+        return Unreadable(error)
 
 
 def load_of(module: str) -> Any:

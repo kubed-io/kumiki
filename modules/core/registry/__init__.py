@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .changes import move, remove
 from .hooks import hook
 from .inputs import Arguments
 from .plugin import Plugin
@@ -26,8 +27,10 @@ __all__ = [
     "command",
     "commands",
     "hook",
+    "move",
     "name_of",
     "provide",
+    "remove",
     "trait_of",
     "traits",
     "worker",

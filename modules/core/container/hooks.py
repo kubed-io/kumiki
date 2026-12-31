@@ -14,6 +14,7 @@ from typing import Any, ClassVar, NamedTuple
 from weakref import WeakKeyDictionary
 
 from ..registry import hooks
+from ..registry.running import Command
 from .meanings import Meanings
 
 
@@ -66,7 +67,11 @@ class Hooks:
 
     def _of(self, moment: Any, things: Iterable[Any]) -> Iterator[Found]:
         def meant(kind: type, names: hooks.Names) -> bool:
-            return kind is type(moment) and (names is None or moment.command in names)
+            if kind is not type(moment) or names is None:
+                return kind is type(moment)
+            # A command that was moved is meant by the name that it had as well.
+            now = (self.meanings.followed(Command, name) for name in names)
+            return moment.command in now
 
         for each in self.run:
             if meant(each.moment, each.names):
