@@ -49,10 +49,11 @@ from ..registry.symbols import (
     label_of,
     name_of,
     need_of,
+    place_of,
     symbol_of,
     type_of,
 )
-from .meanings import Meaning, Meanings, differs
+from .meanings import Meaning, Meanings
 
 _RANK = {TRANSIENT: 0, SESSION: 1, SINGLETON: 2}
 
@@ -262,7 +263,8 @@ class Container(_Keeper):
         symbol = symbol_of(key)
         kept = self.building.get(symbol)
         was = kept.meaning if kept else self.meanings.built.get(symbol)
-        if was != Meaning(symbol, recipe):  # a plain class can be built as this already
+        # A plain class can be built already, as this.
+        if was is None or was.symbol != symbol or was.steps[0] != recipe:
             self._replaceable(symbol)
         self.values.pop(symbol, None)
         self.recipes[symbol] = recipe
@@ -313,6 +315,7 @@ class Container(_Keeper):
         return LookupError(
             f"{name_of(key)} is not registered with this {self.name}"
             + (f": {hint}" if hint else self._why_not(key, asker))
+            + self.meanings.nothing_below(key)
             + self.meanings.unreadable()
         )
 
@@ -339,30 +342,30 @@ class Container(_Keeper):
             return (
                 await self.resolve(wanted, path) if self.meanings.has(wanted) else None
             )
-        symbol, recipe = meaning
+        symbol = meaning.symbol
         if symbol in self.overrides:
             return self.overrides[symbol]
-        if recipe is None:
+        if symbol in self.built and self.meanings.built.get(key) is meaning:
+            return self.built[symbol]  # as _once would, without a coroutine for it
+        if meaning.recipe is None:
             return self.values[symbol]
         if symbol in path:
             raise _cycle((*path, symbol))
-        if symbol in self.built and self.meanings.built.get(key) is meaning:
-            return self.built[symbol]  # as _once would, without a coroutine for it
         value = await self._resolved(meaning, (*path, symbol))
         self.meanings.handed_out(key, meaning)
         return value
 
     async def _resolved(self, meaning: Meaning, path: tuple[Any, ...]) -> Any:
-        key, recipe = meaning
+        key, recipe = meaning.symbol, meaning.recipe
         if recipe.lifetime == SINGLETON:
             return await self._once(self, meaning, path)
         if recipe.lifetime == SESSION:
             return await self._session(meaning, path)
         call = _CALL.get()
         if call is None or call.container is not self:  # no call: nothing to share
-            return await self._build(key, recipe, path, self.stack)
+            return await self._build(meaning, path, self.stack)
         if key not in call.built:  # one call resolves its parameters one at a time
-            call.built[key] = await self._build(key, recipe, path, call.stack)
+            call.built[key] = await self._build(meaning, path, call.stack)
         return call.built[key]
 
     async def _once(self, keeper: _Keeper, meaning: Meaning, path) -> Any:
@@ -372,14 +375,14 @@ class Container(_Keeper):
         no build waits for one that its factory's signature names, and whoever asks for
         a loop finds it in their own path (RULE-3).
         """
-        key, recipe = meaning
+        key = meaning.symbol
         if key in keeper.built:
             return keeper.built[key]
         if key not in keeper.building:
             if keeper.closing:
                 raise keeper._refusal(key)
             stack = keeper.stack
-            kwargs = await self._needs(key, recipe, path)
+            kwargs = await self._needs(meaning, path)
             if key not in keeper.built and key not in keeper.building:
                 if keeper.closing or keeper.stack is not stack:  # kwargs has closed too
                     raise keeper._refusal(key)
@@ -387,12 +390,12 @@ class Container(_Keeper):
         if key in keeper.built:
             return keeper.built[key]
         kept = keeper.building[key]
-        if differs(kept.meaning, meaning):
+        if not self.meanings.goes_on(kept.meaning, meaning):
             raise _being_built(key)
         return await kept.result(path)
 
     async def _session(self, meaning: Meaning, path: tuple[Any, ...]) -> Any:
-        key, recipe = meaning
+        key, recipe = meaning.symbol, meaning.recipe
         if not self.meanings.knows(symbol_of(recipe.by)):
             # Never a class that is built by itself: all would share the one session.
             raise self._missing(recipe.by)
@@ -411,40 +414,67 @@ class Container(_Keeper):
         session.used, session.ttl = now, min(session.ttl, recipe.ttl)
         return await self._once(session, meaning, path)
 
-    async def _build(self, key, recipe: Recipe, path, stack: AsyncExitStack) -> Any:
+    async def _build(self, meaning: Meaning, path, stack: AsyncExitStack) -> Any:
         """A transient, in its caller's task and context."""
         if self.closing:
-            raise self._refusal(key)
-        built = await _made(recipe.factory, await self._needs(key, recipe, path))
+            raise self._refusal(meaning.symbol)
+        kwargs = await self._needs(meaning, path)
+        built = await _made(meaning.recipe.factory, kwargs)
         if isinstance(built, AbstractAsyncContextManager):
             built = await stack.enter_async_context(built)
         return built
 
-    async def _needs(self, key: Any, recipe: Recipe, path) -> dict[str, Any]:
+    async def _needs(self, meaning: Meaning, path) -> dict[str, Any]:
+        key, recipe = meaning.symbol, meaning.recipe
         return await self._arguments(
             recipe.factory,
             path,
             lambda wanted: self._check_order(key, recipe, wanted),
+            meaning,
         )
 
-    async def _arguments(self, factory: Any, path, check=None) -> dict[str, Any]:
+    async def _arguments(
+        self, factory: Any, path, check=None, meaning: Meaning | None = None
+    ) -> dict[str, Any]:
         """``factory``'s needs, resolved; any other parameter must have a default."""
         kwargs = {}
-        for name, wanted in self._asked(factory):
+        for name, wanted in self._asked(factory, meaning):
             if wanted is None:
                 kwargs[name] = None
-                continue
-            if check is not None:
-                check(wanted)
-            kwargs[name] = await self.resolve(wanted, path, factory)
+            elif isinstance(wanted, Meaning):
+                kwargs[name] = await self._below(wanted, path)
+            else:
+                if check is not None:
+                    check(wanted)
+                kwargs[name] = await self.resolve(wanted, path, factory)
         return kwargs
 
-    def _asked(self, factory: Any) -> Iterator[tuple[str, Any]]:
+    async def _below(self, below: Meaning, path: tuple[Any, ...]) -> Any:
+        """What a wrapper is handed, which nobody else is (RULE-36)."""
+        if below.recipe is None:
+            return self.values[below.symbol]
+        return await self._resolved(below, (*path, below.symbol))
+
+    def _asked(
+        self, factory: Any, meaning: Meaning | None
+    ) -> Iterator[tuple[str, Any]]:
         """The parameters of ``factory`` that are ours to fill, each with the symbol to
-        fill it with, or None for one that may be ``None`` and that nothing fills."""
-        for parameter in _parameters(factory):
-            need = self.meanings.need(parameter, factory)
+        fill it with, or None for one that may be ``None`` and that nothing fills. A
+        wrapper's own is with the meaning of the one below."""
+        parameters = _parameters(factory)
+        below = meaning.below if meaning else None
+        if below and all(need_of(p.annotation)[0] != meaning.wraps for p in parameters):
+            name = name_of(meaning.wraps)
+            raise TypeError(
+                f"{place_of(factory)} wraps {name}, and no parameter of it asks for "
+                f"{name}: it has to be handed the one below"
+            )
+        for parameter in parameters:
             wanted, optional = need_of(parameter.annotation)
+            if below and wanted == meaning.wraps:
+                yield parameter.name, below
+                continue
+            need = self.meanings.need(parameter, factory)
             if need is None and not optional and label_of(wanted) is not None:
                 # Asked for all the same, so that a label that nothing has is an error
                 # and never the parameter's default (RULE-27).
@@ -459,6 +489,7 @@ class Container(_Keeper):
                         f"{name_of(factory)} needs {parameter.name!r}, "
                         "which has no registered type and no default"
                         + self._why_not(wanted, factory)
+                        + self.meanings.nothing_below(wanted)
                         + self.meanings.unreadable()
                     )
 
@@ -473,11 +504,20 @@ class Container(_Keeper):
         """
         return factory(**self._arguments_now(factory, path))
 
-    def _arguments_now(self, factory: Any, path: tuple[Any, ...]) -> dict[str, Any]:
-        return {
-            name: None if wanted is None else self._now(wanted, path, factory)
-            for name, wanted in self._asked(factory)
-        }
+    def _arguments_now(
+        self, factory: Any, path: tuple[Any, ...], meaning: Meaning | None = None
+    ) -> dict[str, Any]:
+        kwargs = {}
+        for name, wanted in self._asked(factory, meaning):
+            if wanted is None:
+                kwargs[name] = None
+            elif not isinstance(wanted, Meaning):
+                kwargs[name] = self._now(wanted, path, factory)
+            elif wanted.recipe is None:
+                kwargs[name] = self.values[wanted.symbol]
+            else:
+                kwargs[name] = self._resolved_now(wanted, path)
+        return kwargs
 
     def _now(self, key: Any, path: tuple[Any, ...], asker: Any) -> Any:
         if key in self.overrides:
@@ -485,7 +525,7 @@ class Container(_Keeper):
         meaning = self.meanings.of(key) or self.meanings.plain(key, asker)
         if meaning is None:
             raise self._missing(key, asker)
-        symbol, recipe = meaning
+        symbol, recipe = meaning.symbol, meaning.recipe
         if symbol in self.overrides:
             return self.overrides[symbol]
         if recipe is None:
@@ -495,7 +535,7 @@ class Container(_Keeper):
         return value
 
     def _resolved_now(self, meaning: Meaning, path: tuple[Any, ...]) -> Any:
-        key, recipe = meaning
+        key, recipe = meaning.symbol, meaning.recipe
         if key in self.built:
             return self.built[key]
         if key in path:
@@ -510,7 +550,7 @@ class Container(_Keeper):
             raise self._refusal(key)
         if _needs_the_loop(recipe.factory):
             raise LookupError(_LOOP.format(name_of(key)))
-        kwargs = self._arguments_now(recipe.factory, (*path, key))
+        kwargs = self._arguments_now(recipe.factory, (*path, key), meaning)
         if recipe.lifetime != SINGLETON:
             return self._made_now(key, recipe.factory(**kwargs))
         # Its needs are there by now, so two threads never wait for each other's.

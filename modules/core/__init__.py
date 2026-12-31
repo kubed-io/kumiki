@@ -21,6 +21,7 @@ if TYPE_CHECKING:
         Recipe,
         name_of,
         provide,
+        wrap,
     )
     from .resources import Connection, ConnectionProvider, Connections
 
@@ -40,6 +41,7 @@ __all__ = [
     "Recipe",
     "name_of",
     "provide",
+    "wrap",
 ]
 
 # The folder each name is in.

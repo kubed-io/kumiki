@@ -1,4 +1,5 @@
-"""``@provide``, and what it records: one classifier for each thing that is registered.
+"""``@provide`` and ``@wrap``, and what they record: one classifier for each thing that
+is registered.
 
 The list belongs to the module, so every container sees what a plugin adds, however late
 it is loaded. It holds nothing that was built, and nothing can be asked of it: what is
@@ -40,11 +41,22 @@ class Classifier:
     """What is known of one thing before it is built.
 
     ``symbol`` and ``recipe`` are there once ``read`` has read the annotation, which is
-    when something is looked for and not when this is made (RULE-28).
+    when something is looked for and not when this is made (RULE-28). One that ``wraps``
+    adds to what its symbol stands for, and doesn't fill it.
     """
 
-    def __init__(self, made: Any, symbol: Any, lifetime: str, by: Any, ttl: float):
+    def __init__(
+        self,
+        made: Any,
+        symbol: Any,
+        lifetime: str = SINGLETON,
+        by: Any = None,
+        ttl: float = math.inf,
+        *,
+        wraps: bool = False,
+    ):
         self.made = made
+        self.wraps = wraps
         self.module: str = made.__module__
         self.recipe: Recipe | None = None
         self._given = symbol
@@ -146,28 +158,56 @@ def provide(
         raise TypeError(f"only a session takes by= and ttl=, and not a {lifetime}")
 
     def record(made: T) -> T:
-        _check(made)
+        _check(made, "@provide")
         CLASSIFIERS.append(Classifier(made, symbol, lifetime, by, ttl))
         return made
 
     return record if made is None else record(made)
 
 
-def _check(made: Any) -> None:
+@overload
+def wrap(made: T, /) -> T: ...
+@overload
+def wrap(*, symbol: Any = None) -> Callable[[T], T]: ...
+def wrap(made: Any = None, /, *, symbol: Any = None) -> Any:
+    """Registers a function, or a class, that adds to what a symbol stands for.
+
+    What it gives says the symbol, as with ``provide``, and a class says it by
+    ``symbol``. Its parameter of that symbol gets the one below, whoever registered it,
+    and everyone else gets what this gives (RULE-36). It lives as long as the one below,
+    and is closed before it. A plugin's go inside the app's. Within a layer the modules
+    go by name, and in a module each goes around those that are written before it.
+    """
+
+    def record(made: T) -> T:
+        if inspect.isclass(made) and symbol is None:
+            name = name_of(made)
+            raise TypeError(
+                f"{name} doesn't say what it wraps: decorate it with @wrap(symbol=...)"
+            )
+        _check(made, "@wrap")
+        CLASSIFIERS.append(Classifier(made, symbol, wraps=True))
+        return made
+
+    return record if made is None else record(made)
+
+
+def _check(made: Any, decorator: str) -> None:
     if not callable(made) or not hasattr(made, "__qualname__"):
-        raise TypeError(f"@provide takes a class or a function, not {made!r}")
+        raise TypeError(f"{decorator} takes a class or a function, not {made!r}")
     if "<locals>" in made.__qualname__:
         # It would stay registered for every container, each time the function runs.
+        instead = ": use container.register(...) for it"
         raise TypeError(
-            f"{made.__qualname__} is defined inside a function, and @provide is for "
-            "what a module defines: use container.register(...) for it"
+            f"{made.__qualname__} is defined inside a function, and {decorator} is for "
+            "what a module defines" + (instead if decorator == "@provide" else "")
         )
     if inspect.isclass(made):
         found = vars(sys.modules.get(made.__module__, object)).get(made.__qualname__)
         if found is made:  # a decorator runs before its class has that name
             name = name_of(made)
             raise TypeError(
-                f"@provide goes where {name} is defined: to register a type from "
+                f"{decorator} goes where {name} is defined: to register a type from "
                 "somewhere else, decorate a function that returns it, or give "
-                f"@provide(symbol={name})"
+                f"{decorator}(symbol={name})"
             )

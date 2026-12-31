@@ -2,14 +2,16 @@
 
 The container's own comes first, then the app's, a plugin's and the core's (RULE-29).
 Within one layer, two for one symbol is an error for whoever asks (RULE-30). A class
-that nothing registers may stand for itself (RULE-32). It is worked out when something
-is asked for, and again when something was registered since.
+that nothing registers may stand for itself (RULE-32). What wraps it goes around that
+(RULE-36). It is worked out when something is asked for, and again when something was
+registered since.
 """
 
 from __future__ import annotations
 
 import inspect
 import logging
+from dataclasses import dataclass, replace
 from typing import Annotated, Any, NamedTuple
 
 from ..registry import registry
@@ -35,10 +37,35 @@ _CORE, _PLUGIN, _APP = range(3)
 
 
 class Meaning(NamedTuple):
-    """The symbol that a thing is kept under, and its recipe: ``None`` for a value."""
+    """The symbol that a thing is kept under, and its recipe: ``None`` for a value.
+
+    For a wrapper, ``below`` is what it is handed, and ``wraps`` is the symbol that it
+    asks for that by.
+    """
 
     symbol: Any
     recipe: Recipe | None
+    below: Meaning | None = None
+    wraps: Any = None
+
+    @property
+    def steps(self) -> list[Recipe | None]:
+        """The recipe of what is wrapped, and then of each wrapper."""
+        below = self.below.steps if self.below else []
+        return [*below, self.recipe]
+
+
+@dataclass(frozen=True)
+class Below:
+    """What something that is wrapped is kept under, as its symbol is the wrapper's. It
+    is told by its factory, which is in use for as long as this is."""
+
+    symbol: Any
+    factory: int
+    name: str
+
+    def __repr__(self) -> str:
+        return f"{name_of(self.symbol)} from {self.name}"
 
 
 class _NoSuchLabel(LookupError):
@@ -55,6 +82,7 @@ class Meanings:
         # What each symbol stood for when it was built, which can't change (RULE-35).
         self.built: dict[Any, Meaning] = {}
         self._clients = Clients()
+        self._said: set[str] = set()
         self._found: tuple[int, dict[Any, Meaning | None]] = (0, {})
 
     def changed(self) -> None:
@@ -81,7 +109,8 @@ class Meanings:
         if asked not in found:
             if self.why_not(key, asker) is not None:
                 return None  # not kept: an override can change it, and nothing says so
-            found[asked] = Meaning(key, Recipe(key, SINGLETON))
+            meaning = self._wrapped(Meaning(key, Recipe(key, SINGLETON)))
+            found[asked] = self._settled(key, meaning)
         return found[asked]
 
     def why_not(self, key: Any, asker: Any) -> str | None:
@@ -128,31 +157,95 @@ class Meanings:
             # A plugin that came late can make it unclear, and changes nothing for
             # whoever uses it: only the next container is refused.
             was = self.built[key]
-            log.warning(
-                "%s goes on as what was built from %s: %s",
-                name_of(key),
-                place_of(was.recipe.factory) if was.recipe else "a value",
-                error,
+            self._warn(
+                f"{name_of(key)} goes on as what was built from {_place(was.recipe)}: "
+                f"{error}"
             )
             return was
-        if meaning is not None:
-            self._compare(key, meaning)
-        return meaning
+        return meaning and self._settled(key, self._wrapped(meaning))
 
-    def _compare(self, key: Any, meaning: Meaning) -> None:
-        for asked in (key, meaning.symbol):
+    def _warn(self, text: str) -> None:
+        """Once in this container, however often it is worked out again."""
+        if text not in self._said:
+            self._said.add(text)
+            log.warning(text)
+
+    def _settled(self, key: Any, now: Meaning) -> Meaning:
+        """What ``key`` stands for: what was built, or ``now`` when nothing is. An error
+        when what is registered by now would change it for whoever has it (RULE-35)."""
+        for asked in (key, now.symbol):
             was = self.built.get(asked)
-            if was is not None and differs(was, meaning):
-                now = meaning.recipe
-                came = place_of(now.factory) if now else "a value"
+            if was is None:
+                continue
+            late = [r for r in now.steps if not any(_same(r, w) for w in was.steps)]
+            if not self.goes_on(was, now):
+                came = _place(late[0] if late else now.recipe)
                 raise _too_late(asked, was, f"{came} was registered too late")
+            for recipe in late:
+                self._warn(
+                    f"{name_of(now.symbol)} goes on without {_place(recipe)}, which "
+                    "wraps it and came after it was built"
+                )
+            return was
+        return now
+
+    def goes_on(self, was: Meaning, now: Meaning) -> bool:
+        """Whether what is built as ``was`` can be handed to whoever asks for ``now``:
+        nothing differs but a plugin's wrappers, which break nobody by coming late."""
+        one, other = self._firm(was), self._firm(now)
+        return len(one) == len(other) and all(map(_same, one, other))
+
+    def _firm(self, meaning: Meaning) -> list[Recipe | None]:
+        base, *wrappers = meaning.steps
+        return [base, *(w for w in wrappers if self._layer(_module(w)) == _APP)]
 
     def handed_out(self, key: Any, meaning: Meaning) -> None:
         """Records what ``key`` stood for. An error when what was built meanwhile is
         from something else."""
         if self.built.get(key) is not meaning:
-            self._compare(key, meaning)
+            meaning = self._settled(key, meaning)
             self.built[key] = self.built[meaning.symbol] = meaning
+
+    def _wrapped(self, meaning: Meaning) -> Meaning:
+        """``meaning`` with every wrapper around it, each kept as long as it is."""
+        wrappers = self._wrappers(meaning.symbol)
+        if not wrappers:
+            return meaning
+        symbol, kept = meaning.symbol, meaning.recipe or Recipe(None, SINGLETON)
+        if meaning.recipe is not None:
+            meaning = meaning._replace(symbol=_below(symbol, meaning.recipe.factory))
+        for each in wrappers:
+            factory = each.recipe.factory
+            own = symbol if each is wrappers[-1] else _below(symbol, factory)
+            meaning = Meaning(own, replace(kept, factory=factory), meaning, each.symbol)
+        return meaning
+
+    def _wrappers(self, symbol: Any) -> list[Classifier]:
+        """What wraps ``symbol``, the innermost first."""
+        bare, found = type_of(symbol), []
+        for classifier in list(registry.CLASSIFIERS):
+            if classifier.wraps and classifier.live:
+                read = _read(classifier)
+                if isinstance(read, _Unreadable):  # or it would be left out unnoticed
+                    place = place_of(classifier.made)
+                    self._warn(f"what {place} wraps can't be read: {read}")
+                elif read == symbol or (read == bare and self._means(bare, symbol)):
+                    found.append(classifier)
+        # A module registers in the order that it is written in, whenever it is loaded.
+        return sorted(found, key=lambda c: (self._layer(c.module), c.module))
+
+    def _means(self, bare: Any, symbol: Any) -> bool:
+        """Whether the type alone stands for ``symbol``, which has a label."""
+        try:
+            chosen = self._choose(bare)
+        except (LookupError, ImportError):  # for whoever asks for the type alone
+            return False
+        return chosen is not None and chosen.symbol == symbol
+
+    def nothing_below(self, key: Any) -> str:
+        """The wrappers of ``key``, which nothing fills, to add to the error."""
+        places = " and ".join(place_of(c.made) for c in self._wrappers(key))
+        return f". There is nothing to wrap for {places}" if places else ""
 
     def _choose(self, key: Any) -> Meaning | None:
         if key in self.values or key in self.recipes:
@@ -170,7 +263,10 @@ class Meanings:
         elif not symbols:
             return None
         elif label_of(key) is not None:
-            raise _NoSuchLabel(f"nothing provides {name_of(key)}: {_labels(symbols)}")
+            raise _NoSuchLabel(
+                f"nothing provides {name_of(key)}: {_labels(symbols)}"
+                + self.nothing_below(key)
+            )
         elif len(symbols) == 1:
             (symbol,) = symbols
         else:
@@ -190,7 +286,9 @@ class Meanings:
         """What modules registered of the type ``bare``, by symbol."""
         found: dict[Any, list[Classifier]] = {}
         for classifier in list(registry.CLASSIFIERS):
-            if classifier.live and type_of(_read(classifier)) == bare:
+            if classifier.wraps or not classifier.live:
+                continue
+            if type_of(_read(classifier)) == bare:
                 found.setdefault(classifier.symbol, []).append(classifier)
         return found
 
@@ -318,16 +416,28 @@ def _read(classifier: Classifier) -> Any:
         return _Unreadable(error)
 
 
-def differs(one: Meaning, other: Meaning) -> bool:
-    """Whether two meanings of one symbol are two things. What a module defines is the
-    same thing when a reload registers it again."""
-    if one.recipe == other.recipe:
-        return False
+def _same(one: Recipe | None, other: Recipe | None) -> bool:
+    """Whether two recipes make one thing. What a module defines is the same thing when
+    a reload registers it again."""
+    if one == other:
+        return True
     names = [
         (getattr(f, "__module__", None), getattr(f, "__qualname__", "<none>"))
-        for f in (m.recipe.factory if m.recipe else None for m in (one, other))
+        for f in (recipe.factory if recipe else None for recipe in (one, other))
     ]
-    return names[0] != names[1] or "<" in names[0][1]
+    return names[0] == names[1] and "<" not in names[0][1]
+
+
+def _below(symbol: Any, factory: Any) -> Below:
+    return Below(symbol, id(factory), name_of(factory))
+
+
+def _place(recipe: Recipe | None) -> str:
+    return place_of(recipe.factory) if recipe else "a value"
+
+
+def _module(recipe: Recipe | None) -> str:
+    return getattr(recipe.factory, "__module__", "") if recipe else ""
 
 
 def _within(module: str, package: str) -> bool:

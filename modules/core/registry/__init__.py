@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .registry import Classifier, provide
+from .registry import Classifier, provide, wrap
 from .symbols import SESSION, SINGLETON, TRANSIENT, Label, Recipe, name_of
 
 __all__ = [
@@ -14,4 +14,5 @@ __all__ = [
     "Recipe",
     "name_of",
     "provide",
+    "wrap",
 ]
