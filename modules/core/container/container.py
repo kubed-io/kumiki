@@ -28,8 +28,12 @@ import inspect
 import math
 import threading
 import typing
-from collections.abc import Iterable, Mapping
-from contextlib import AbstractAsyncContextManager, AsyncExitStack
+from collections.abc import AsyncIterator, Iterable, Mapping
+from contextlib import (
+    AbstractAsyncContextManager,
+    AsyncExitStack,
+    asynccontextmanager,
+)
 from contextvars import Context, ContextVar
 from dataclasses import dataclass, field
 from time import monotonic
@@ -521,6 +525,24 @@ class Container(_Keeper):
         if inspect.isawaitable(built):
             built = await built
         return built
+
+    def needs_of(self, fn: Any) -> dict[str, Any]:
+        """The parameters of ``fn`` that this container fills, each with its symbol.
+        Nothing is built. The rest are for whoever calls ``fn``."""
+        symbols = {p.name: symbol_of(p.annotation) for p in _parameters(fn)}
+        return {name: each for name, each in symbols.items() if self.knows(each)}
+
+    @asynccontextmanager
+    async def in_call(self) -> AsyncIterator[None]:
+        """One call, such as a request: its transients are built once in it, and closed
+        when it ends."""
+        call = _Call(self)
+        token = _CALL.set(call)
+        try:
+            async with call.stack:
+                yield
+        finally:
+            _CALL.reset(token)
 
     def _check_order(self, key: Any, recipe: Recipe, wanted: Any) -> None:
         lifetime = self.lifetime_of(wanted)

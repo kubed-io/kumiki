@@ -1,6 +1,6 @@
 [project]
 name = "kubed-http"
-description = "HTTP routes described as an OpenAPI 3.1 document, and the answers of /health and /ready probes."
+description = "HTTP endpoints on FastAPI with their needs filled in, OpenAPI documents, and health probe answers."
 readme = "README.md"
 dynamic = ["version"]
 requires-python = ">=3.11"
@@ -25,6 +25,10 @@ classifiers = [
 authors = [{ name = "kubed-io" }]
 maintainers = [{ name = "kubed-io" }]
 dependencies = [
+  # Endpoints are filled in by the container.
+  "kubed-core>=0.1.dev0",
+  # Endpoints are served by FastAPI. app.mcp() came in 0.169.
+  "fastapi>=0.169,<1",
   # A part's key on the probes is its config section's.
   "kubed-config>=0.1.dev0",
   # The bodies of the routes and the probes' answers are pydantic models.
@@ -58,6 +62,7 @@ git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--mat
 package-dir = { "kubed.http" = "." }
 packages = [
   "kubed.http",
+  "kubed.http.endpoints",
   "kubed.http.routes",
   "kubed.http.document",
   "kubed.http.answers",

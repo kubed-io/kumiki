@@ -13,6 +13,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 
 ### Added
 
+- `Container.needs_of(fn)` says which parameters the container fills, and `Container.in_call()` opens a call, such as a request.
 - Build what you ask for, and what it needs, with `Container` (singleton, session and transient lifetimes), and load installed plugins with `Group`.
 - Register backends by URL prefix and read from them with `Connections`, through providers installed beside your code.
 - Have several of one type, and ask for one by its label: `Annotated[Redis, Label("cache")]`. `Container.set_default` says which one the type alone means.

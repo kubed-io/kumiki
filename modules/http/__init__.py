@@ -1,4 +1,4 @@
-"""kubed-http: routes, their OpenAPI document, and the answers of a server's probes.
+"""kubed-http: endpoints on FastAPI, routes and their document, and a server's probes.
 
 Each public name but ``__version__`` is imported on first use, so an import loads only
 what is used.
@@ -23,6 +23,15 @@ if TYPE_CHECKING:
         as_json,
         as_yaml,
         build_document,
+    )
+    from .endpoints import (
+        delete,
+        endpoint,
+        get,
+        make_app,
+        patch,
+        post,
+        put,
     )
     from .probes import (
         PROBE_PATHS,
@@ -59,7 +68,14 @@ __all__ = [
     "as_yaml",
     "build_document",
     "check_route",
+    "delete",
+    "endpoint",
+    "get",
     "health_model",
+    "make_app",
+    "patch",
+    "post",
+    "put",
     "quiet_probes",
 ]
 
@@ -77,6 +93,9 @@ _HOMES = {
         "answers",
     ),
     **dict.fromkeys(("as_json", "as_yaml", "build_document"), "document"),
+    **dict.fromkeys(
+        ("delete", "endpoint", "get", "make_app", "patch", "post", "put"), "endpoints"
+    ),
     **dict.fromkeys(("PROBE_PATHS", "Probes", "quiet_probes"), "probes"),
     **dict.fromkeys(
         ("Error", "NamedSchema", "Param", "Route", "Routes", "Shape", "check_route"),

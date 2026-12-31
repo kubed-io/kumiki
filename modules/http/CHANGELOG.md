@@ -13,4 +13,5 @@ All notable changes to `kubed-http` are listed here, in the format of
 
 ### Added
 
+- Register an endpoint with `@get`, `@post`, `@put`, `@patch` or `@delete`, and get FastAPI's own app with all of them from `make_app(container)`. The container fills in what an endpoint needs.
 - Declare routes and build their OpenAPI 3.1 document, and answer `/health` and `/ready` from a server's parts, without MCP.
