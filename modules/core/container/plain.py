@@ -1,0 +1,105 @@
+"""Which class is built though nothing registers it (RULE-32).
+
+One that only has parts that can be built too, for someone in its own package. Without
+these limits a missing plugin's client would be built from its defaults, as a Redis on
+``localhost``.
+"""
+
+from __future__ import annotations
+
+import enum
+import inspect
+import sys
+from typing import TYPE_CHECKING, Any
+
+from ..registry.annotations import _parameters, module_of, takes_the_rest
+from ..registry.symbols import name_of, need_of
+
+if TYPE_CHECKING:
+    from .meanings import Meanings
+
+
+def package_of(module: str) -> str:
+    """The topmost package of ``module`` that is a regular one: ``kubed.hotline`` for
+    ``kubed.hotline.hub``, since many distributions share the namespace ``kubed``."""
+    parts = module.split(".")
+    tops = (".".join(parts[:end]) for end in range(1, len(parts)))
+    return next((top for top in tops if not _is_namespace(top)), module)
+
+
+def _is_namespace(name: str) -> bool:
+    module = sys.modules.get(name)
+    return hasattr(module, "__path__") and getattr(module, "__file__", None) is None
+
+
+def is_candidate(key: Any) -> bool:
+    """Whether ``key`` is a class that somebody defined, so that there is a reason to
+    give when it isn't built."""
+    if not inspect.isclass(key) or key is inspect.Parameter.empty:
+        return False
+    return key.__module__ not in ("builtins", "typing")
+
+
+def why_not(
+    cls: Any, package: str, who: str, meanings: Meanings, seen: set[Any] | None = None
+) -> str | None:
+    """Why ``cls`` isn't built for someone in ``package``, and what its author can do.
+    None when it is built. ``who`` says who asks. ``seen`` is what was found to be good
+    on the way, or is being looked at."""
+    seen = set() if seen is None else seen
+    seen.add(cls)
+    name = name_of(cls)
+    register = f"Register {name} with @provide"
+    if kind := _kind(cls):
+        return f"{name} is {kind}. Register what gives it with @provide"
+    if (symbol := meanings.registered_as(cls)) is not None:
+        return f"{name} is registered as {name_of(symbol)}. Ask for that"
+    if meanings.home(cls.__module__) != package:
+        return f"{name} is in {meanings.home(cls.__module__)}, and {who}. {register}"
+    try:
+        parameters = _parameters(cls)
+    except Exception as error:  # noqa: BLE001 - its author reads why
+        return f"what {name} needs can't be read: {error}. {register}"
+    if module_of(cls) in ("typing", "typing_extensions"):
+        return None  # a protocol gives (*args, **kwargs) to a class with no __init__
+    for parameter in parameters:
+        wanted, optional = need_of(parameter.annotation)
+        fills = meanings.has if optional else meanings.knows
+        rest = takes_the_rest(parameter)
+        if not rest and fills(wanted):
+            continue
+        required = not optional and parameter.default is parameter.empty
+        if rest or not required or not is_candidate(wanted):
+            return f"nothing fills {_written(parameter)!r} of {name}. {register}"
+        if wanted in seen:  # for a loop too, which the build names step by step
+            continue
+        asks = meanings.home(module_of(cls))
+        who = f"{name} of {asks} asks for it"
+        if why := why_not(wanted, asks, who, meanings, seen):
+            return why
+    return None
+
+
+def _kind(cls: Any) -> str | None:
+    """What ``cls`` is, when that is nothing to build from its needs alone."""
+    if getattr(cls, "_is_protocol", False):
+        return "a protocol"
+    if inspect.isabstract(cls):
+        return "abstract"
+    if isinstance(cls, enum.EnumMeta):
+        return "an enum"
+    if hasattr(cls, "__pydantic_validator__"):  # so that pydantic isn't imported here
+        return "a pydantic model"
+    if issubclass(cls, BaseException):
+        return "an exception"
+    if any(b.__module__ == "builtins" and b is not object for b in cls.__mro__):
+        return "a plain value"  # as a str is, and a NamedTuple
+    return None
+
+
+def _written(parameter: inspect.Parameter) -> str:
+    stars = {parameter.VAR_POSITIONAL: "*", parameter.VAR_KEYWORD: "**"}
+    named = stars.get(parameter.kind, "") + parameter.name
+    if parameter.annotation is parameter.empty:
+        return named
+    return f"{named}: {name_of(parameter.annotation)}"

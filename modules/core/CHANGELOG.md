@@ -20,6 +20,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Register a class or a function where it is defined, with `@provide`. Every container then builds it when it is asked for.
 - Replace what a plugin registers with your app's own, whichever is loaded first: `Container(app="my_app")`.
 - Fill another library's type from a plugin that is imported only when that type is asked for: name the type in `clients.kubed.io`.
+- Leave a class of your own unregistered when all it needs is typed, and the container builds it for whoever asks in its package. When it can't, the error says why.
 - Ask for something that may not be there: `tracer: Tracer | None` is filled when anything fills `Tracer`, and is left when nothing does.
 
 ### Changed

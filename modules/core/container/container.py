@@ -2,9 +2,10 @@
 
 A recipe is a factory and a lifetime. A factory's parameters annotated with a
 registered type are built first and passed in, one that may be ``None`` too; any other
-parameter must have a default. A factory may be sync or async, and when what it returns
-is an async context manager, the container enters it and exits it at teardown. Three
-lifetimes, longest first:
+parameter must have a default. A class that nothing registers is built too, as a
+singleton, when that is safe: ``plain.py`` says when. A factory may be sync or async,
+and when what it returns is an async context manager, the container enters it and exits
+it at teardown. Three lifetimes, longest first:
 
 - **singleton:** once per container, kept until the container is closed;
 - **session:** once per value of its ``by`` key, kept until the value goes unused
@@ -39,7 +40,7 @@ from dataclasses import dataclass, field
 from time import monotonic
 from typing import Any
 
-from ..registry.annotations import _parameters
+from ..registry.annotations import _parameters, takes_the_rest
 from ..registry.symbols import (
     SESSION,
     SINGLETON,
@@ -258,7 +259,11 @@ class Container(_Keeper):
     def register(self, key: Any, recipe: Recipe) -> None:
         """This container's own, before what any module registers. An error once ``key``
         is built (RULE-35)."""
-        symbol = self._replaceable(key)
+        symbol = symbol_of(key)
+        kept = self.building.get(symbol)
+        was = kept.meaning if kept else self.meanings.built.get(symbol)
+        if was != Meaning(symbol, recipe):  # a plain class can be built as this already
+            self._replaceable(symbol)
         self.values.pop(symbol, None)
         self.recipes[symbol] = recipe
         self.meanings.changed()
@@ -282,15 +287,19 @@ class Container(_Keeper):
         label and none is without (RULE-26)."""
         self.meanings.set_default(key, label)
 
-    def knows(self, key: Any) -> bool:
-        """Whether anything provides ``key``'s type, or a plugin's metadata names it."""
-        return self.meanings.knows(symbol_of(key))
+    def knows(self, key: Any, asker: Any = None) -> bool:
+        """Whether ``key`` is there for ``asker``, the function or class that needs it:
+        something provides its type, a plugin's metadata names it, or it is a class that
+        can be built as it is. With no ``asker``, the app asks."""
+        key = symbol_of(key)
+        return self.meanings.knows(key) or self.meanings.plain(key, asker) is not None
 
     def lifetime_of(self, key: Any) -> str | None:
         """The lifetime ``key`` is built with, or None for a value or an override."""
         if key in self.overrides:
             return None
-        meaning = self.meanings.of(symbol_of(key))
+        symbol = symbol_of(key)
+        meaning = self.meanings.of(symbol) or self.meanings.plain(symbol, None)
         if meaning is None:
             wanted, optional = need_of(key)
             return self.lifetime_of(wanted) if optional else None
@@ -298,24 +307,35 @@ class Container(_Keeper):
             return None
         return meaning.recipe.lifetime if meaning.recipe else None
 
-    def _missing(self, key: Any) -> LookupError:
+    def _missing(self, key: Any, asker: Any = None) -> LookupError:
         bare = type_of(key)
         hint = self.hints.get(f"{getattr(bare, '__module__', '')}.{name_of(bare)}")
         return LookupError(
             f"{name_of(key)} is not registered with this {self.name}"
-            + (f": {hint}" if hint else "")
+            + (f": {hint}" if hint else self._why_not(key, asker))
             + self.meanings.unreadable()
         )
 
-    async def resolve(self, key: Any, path: tuple[Any, ...] = ()) -> Any:
+    def _why_not(self, key: Any, asker: Any) -> str:
+        why = self.meanings.why_not(key, asker)
+        return f". {name_of(key)} isn't built by itself: {why}" if why else ""
+
+    async def resolve(
+        self, key: Any, path: tuple[Any, ...] = (), asker: Any = None
+    ) -> Any:
+        """``key``, built with what it needs. ``asker`` is the function or class whose
+        signature names it, and with none it is the app: a class that nothing registers
+        is built only for its own package (RULE-32)."""
         key = symbol_of(key)
         if key in self.overrides:
             return self.overrides[key]
         meaning = self.meanings.of(key)
         if meaning is None:
+            meaning = self.meanings.plain(key, asker)
+        if meaning is None:
             wanted, optional = need_of(key)
             if not optional:
-                raise self._missing(key)
+                raise self._missing(key, asker)
             return (
                 await self.resolve(wanted, path) if self.meanings.has(wanted) else None
             )
@@ -373,6 +393,9 @@ class Container(_Keeper):
 
     async def _session(self, meaning: Meaning, path: tuple[Any, ...]) -> Any:
         key, recipe = meaning
+        if not self.meanings.knows(symbol_of(recipe.by)):
+            # Never a class that is built by itself: all would share the one session.
+            raise self._missing(recipe.by)
         slot = (recipe.by, await self.resolve(recipe.by, path))
         now = monotonic()
         stale = [
@@ -413,14 +436,14 @@ class Container(_Keeper):
                 continue
             if check is not None:
                 check(wanted)
-            kwargs[name] = await self.resolve(wanted, path)
+            kwargs[name] = await self.resolve(wanted, path, factory)
         return kwargs
 
     def _asked(self, factory: Any) -> Iterator[tuple[str, Any]]:
         """The parameters of ``factory`` that are ours to fill, each with the symbol to
         fill it with, or None for one that may be ``None`` and that nothing fills."""
         for parameter in _parameters(factory):
-            need = self.meanings.need(parameter)
+            need = self.meanings.need(parameter, factory)
             wanted, optional = need_of(parameter.annotation)
             if need is None and not optional and label_of(wanted) is not None:
                 # Asked for all the same, so that a label that nothing has is an error
@@ -431,13 +454,11 @@ class Container(_Keeper):
             elif parameter.default is parameter.empty:
                 if optional:
                     yield parameter.name, None
-                elif parameter.kind not in (
-                    parameter.VAR_POSITIONAL,
-                    parameter.VAR_KEYWORD,
-                ):
+                elif not takes_the_rest(parameter):
                     raise TypeError(
                         f"{name_of(factory)} needs {parameter.name!r}, "
                         "which has no registered type and no default"
+                        + self._why_not(wanted, factory)
                         + self.meanings.unreadable()
                     )
 
@@ -454,16 +475,16 @@ class Container(_Keeper):
 
     def _arguments_now(self, factory: Any, path: tuple[Any, ...]) -> dict[str, Any]:
         return {
-            name: None if wanted is None else self._now(wanted, path)
+            name: None if wanted is None else self._now(wanted, path, factory)
             for name, wanted in self._asked(factory)
         }
 
-    def _now(self, key: Any, path: tuple[Any, ...]) -> Any:
+    def _now(self, key: Any, path: tuple[Any, ...], asker: Any) -> Any:
         if key in self.overrides:
             return self.overrides[key]
-        meaning = self.meanings.of(key)
+        meaning = self.meanings.of(key) or self.meanings.plain(key, asker)
         if meaning is None:
-            raise self._missing(key)
+            raise self._missing(key, asker)
         symbol, recipe = meaning
         if symbol in self.overrides:
             return self.overrides[symbol]
@@ -536,8 +557,9 @@ class Container(_Keeper):
 
     def needs_of(self, fn: Any) -> dict[str, Any]:
         """The parameters of ``fn`` that this container fills, each with its symbol.
-        Nothing is built. The rest are for whoever calls ``fn``."""
-        needs = {p.name: self.meanings.need(p) for p in _parameters(fn)}
+        Nothing is built. The rest are for whoever calls ``fn``. Pass ``fn`` on as the
+        ``asker`` when one is resolved."""
+        needs = {p.name: self.meanings.need(p, fn) for p in _parameters(fn)}
         return {name: need for name, need in needs.items() if need is not None}
 
     @asynccontextmanager

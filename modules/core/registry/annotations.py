@@ -42,6 +42,13 @@ def _globals_of(factory: Any) -> dict[str, Any]:
     return getattr(factory, "__globals__", {})
 
 
+def module_of(factory: Any) -> str:
+    """The module that ``factory``'s signature is written in: whoever asks for what it
+    names. A class that inherits its ``__init__`` asks from where that is written."""
+    written = _globals_of(factory).get("__name__")
+    return written or getattr(factory, "__module__", None) or ""
+
+
 def _parameters(factory: Any) -> list[inspect.Parameter]:
     """A factory's parameters, string annotations evaluated; never its return."""
     options: dict[str, Any] = {}
@@ -58,6 +65,11 @@ def _parameters(factory: Any) -> list[inspect.Parameter]:
         return []
     namespace = _globals_of(factory)
     return [p.replace(annotation=_evaluated(p.annotation, namespace)) for p in found]
+
+
+def takes_the_rest(parameter: inspect.Parameter) -> bool:
+    """Whether it is ``*args`` or ``**kwargs``, which nothing of ours can fill."""
+    return parameter.kind in (parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD)
 
 
 def _evaluated(annotation: Any, namespace: dict[str, Any]) -> Any:

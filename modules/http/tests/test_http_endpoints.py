@@ -5,10 +5,12 @@ from __future__ import annotations
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Iterator
+from dataclasses import dataclass
 from typing import Annotated, Any
 
 import httpx2
 import pytest
+from fastapi import Depends
 from pydantic import BaseModel
 from starlette.requests import Request
 from starlette.responses import StreamingResponse
@@ -175,11 +177,88 @@ def test_two_on_one_method_and_path_are_refused_by_name(container):
 
 def test_a_type_that_nothing_provides_names_the_endpoint():
     @get("/agents")
-    async def lost(agents: Agents) -> None: ...
+    async def lost(client: Client) -> None: ...
 
     with pytest.raises(Exception) as failed:
         make_app(Container())
     assert "GET /agents" in "".join(failed.value.__notes__)
+
+
+class Client:
+    """Isn't built by itself: nothing gives it a host."""
+
+    def __init__(self, host: str) -> None: ...
+
+
+class Roster:
+    """Nobody registers it, and it is built (RULE-32)."""
+
+    def __init__(self, agents: Agents) -> None:
+        self.agents = agents
+
+
+@dataclass
+class Note:
+    text: str
+    urgent: bool = False
+
+
+async def test_a_class_that_nobody_registered_is_a_need_and_a_body_is_a_body():
+    """A model and a dataclass of plain values stay the request's."""
+
+    @post("/cards")
+    async def cards(card: Card, roster: Roster) -> Card:
+        return await roster.agents.card(card.name, "added")
+
+    @post("/notes")
+    async def notes(note: Note, roster: Roster) -> str:
+        return f"{note.text} {note.urgent} {type(roster).__name__}"
+
+    @post("/both")
+    async def both(request: Request, card: Card, note: Note, roster: Roster) -> str:
+        return f"{request.method} {card.name} {note.text} {type(roster).__name__}"
+
+    container = Container()
+    card = {"name": "bob", "status": "all"}
+    async with _client(container) as http:
+        made = await http.post("/cards", json=card)
+        note = await http.post("/notes", json={"text": "hi", "urgent": True})
+        two = await http.post("/both", json={"card": card, "note": {"text": "hi"}})
+        wrong = await http.post("/notes", json={"urgent": True})
+        document = (await http.get("/openapi.json")).json()
+
+    assert made.json() == {"name": "bob", "status": "added"}
+    assert note.json() == "hi True Roster"
+    assert two.json() == "POST bob hi Roster"
+    assert wrong.status_code == 422
+    assert Roster in container.built
+    assert not {"Roster", "Agents"} & set(document["components"]["schemas"])
+
+
+def named(who: str) -> Roster:
+    roster = Roster(Agents())
+    roster.who = who
+    return roster
+
+
+async def test_what_is_marked_as_the_requests_stays_fastapis():
+    """FastAPI builds it by the function that it was given, or reads it."""
+
+    @get("/who")
+    async def who(roster: Annotated[Roster, Depends(named)], agents: Agents) -> str:
+        return roster.who
+
+    async with _client(Container()) as http:
+        assert (await http.get("/who", params={"who": "bob"})).json() == "bob"
+
+
+async def test_a_need_that_may_be_none_is_filled_when_it_can_be(container):
+    @get("/maybe")
+    async def maybe(agents: Agents | None = None, name: str | None = None) -> str:
+        return f"{type(agents).__name__} {name}"
+
+    async with _client(container) as http:
+        assert (await http.get("/maybe", params={"name": "bob"})).json() == "Agents bob"
 
 
 def test_registering_an_endpoint_loads_no_fastapi():

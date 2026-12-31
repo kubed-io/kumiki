@@ -304,7 +304,8 @@ UNREADABLE = """
     """
 
 
-class Unfilled: ...
+class Unfilled:
+    def __init__(self, host: str) -> None: ...
 
 
 @pytest.fixture

@@ -55,6 +55,8 @@ def written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Written
     before = set(sys.modules)
     yield Written(tmp_path)
     for name in set(sys.modules) - before:
-        if str(tmp_path) in str(getattr(sys.modules[name], "__file__", "")):
+        module = sys.modules[name]  # a namespace has a path, and no file
+        where = getattr(module, "__file__", None) or getattr(module, "__path__", "")
+        if str(tmp_path) in str(where):
             del sys.modules[name]
     importlib.invalidate_caches()

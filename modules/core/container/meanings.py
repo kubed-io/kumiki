@@ -1,8 +1,9 @@
 """What each symbol stands for in one container: which of all that is registered.
 
 The container's own comes first, then the app's, a plugin's and the core's (RULE-29).
-Within one layer, two for one symbol is an error for whoever asks (RULE-30). It is
-worked out when something is asked for, and again when something was registered since.
+Within one layer, two for one symbol is an error for whoever asks (RULE-30). A class
+that nothing registers may stand for itself (RULE-32). It is worked out when something
+is asked for, and again when something was registered since.
 """
 
 from __future__ import annotations
@@ -12,9 +13,11 @@ import logging
 from typing import Annotated, Any, NamedTuple
 
 from ..registry import registry
+from ..registry.annotations import module_of, takes_the_rest
 from ..registry.clients import GROUP, Clients, described, load
 from ..registry.registry import Classifier
 from ..registry.symbols import (
+    SINGLETON,
     Label,
     Recipe,
     label_of,
@@ -24,6 +27,7 @@ from ..registry.symbols import (
     symbol_of,
     type_of,
 )
+from .plain import is_candidate, package_of, why_not
 
 log = logging.getLogger("kubed.core")
 
@@ -65,6 +69,55 @@ class Meanings:
         if key not in found:
             found[key] = self._checked(key)
         return found[key]
+
+    def plain(self, key: Any, asker: Any) -> Meaning | None:
+        """``key`` as a class that nothing registers, when ``asker`` can have it built
+        (RULE-32): a function or a class, or None for the app itself. It is for what
+        ``of`` finds nothing for."""
+        if not is_candidate(key):
+            return None
+        # Kept for each module that asks, since it is for its own package alone.
+        found, asked = self._found[1], (key, self._asking(asker))
+        if asked not in found:
+            if self.why_not(key, asker) is not None:
+                return None  # not kept: an override can change it, and nothing says so
+            found[asked] = Meaning(key, Recipe(key, SINGLETON))
+        return found[asked]
+
+    def why_not(self, key: Any, asker: Any) -> str | None:
+        """Why ``key`` isn't built for ``asker`` though nothing registers it, or None
+        when it is, or when it is no class that anyone would expect to be."""
+        if not is_candidate(key):
+            return None
+        module = self._asking(asker)
+        if not module:
+            return (
+                "nobody is named who asks for it, and this container doesn't know its "
+                f"app: Container(app=...). Register {name_of(key)} with @provide"
+            )
+        package = self.home(module)
+        if asker is None:
+            who = f"the app, which asks for it, is {package}"
+        else:
+            who = f"{name_of(asker)} of {package} asks for it"
+        return why_not(key, package, who, self)
+
+    def _asking(self, asker: Any) -> str | None:
+        return self.app if asker is None else module_of(asker)
+
+    def home(self, module: str) -> str:
+        """The package that ``module`` is in. ``__main__`` is the app's."""
+        return package_of(self.app if module == "__main__" and self.app else module)
+
+    def registered_as(self, cls: Any) -> Any:
+        """The symbol that ``cls`` is registered under, or None."""
+        for symbol, recipe in self.recipes.items():
+            if recipe.factory is cls:
+                return symbol
+        for classifier in list(registry.CLASSIFIERS):
+            if classifier.made is cls and classifier.live:
+                return _read(classifier)
+        return None
 
     def _checked(self, key: Any) -> Meaning | None:
         try:
@@ -185,13 +238,19 @@ class Meanings:
         who = "the app" if layer == _APP else "the core"
         raise LookupError(f"{who} registers {name_of(symbol)} twice: {places}")
 
-    def need(self, parameter: inspect.Parameter) -> Any:
-        """The symbol that fills ``parameter``, or None when nothing does."""
+    def need(self, parameter: inspect.Parameter, asker: Any) -> Any:
+        """The symbol that fills ``parameter`` of ``asker``, or None: nothing does."""
+        if takes_the_rest(parameter):
+            return None
         whole = symbol_of(parameter.annotation)
         if self.knows(whole):
             return whole
         wanted, optional = need_of(parameter.annotation)
-        return wanted if optional and self.has(wanted) else None
+        if optional:
+            return wanted if self.has(wanted) else None
+        if parameter.default is parameter.empty and self.plain(wanted, asker):
+            return wanted
+        return None
 
     def has(self, key: Any) -> bool:
         """Whether something fills ``key`` with the label that it names, which only the
@@ -231,7 +290,7 @@ class Meanings:
             raise _too_late(symbol, self.built[symbol])
         bare = type_of(symbol)
         was = self.built.get(bare)
-        if was is None or was.symbol in (bare, symbol):
+        if was is None or (was.symbol == bare and self.knows(bare)):
             return
         if self.defaults.get(bare) != was.symbol:
             raise _too_late(bare, was)
@@ -262,7 +321,7 @@ def _read(classifier: Classifier) -> Any:
 def differs(one: Meaning, other: Meaning) -> bool:
     """Whether two meanings of one symbol are two things. What a module defines is the
     same thing when a reload registers it again."""
-    if one.recipe is other.recipe:
+    if one.recipe == other.recipe:
         return False
     names = [
         (getattr(f, "__module__", None), getattr(f, "__qualname__", "<none>"))

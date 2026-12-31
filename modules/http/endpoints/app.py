@@ -56,20 +56,26 @@ def _filled(container: Container, function: Callable[..., Any]) -> Callable[...,
     They come by one dependency that yields, so that what lives for a request is closed
     after the answer is sent, a stream included.
     """
-    from fastapi import Depends
+    from fastapi import Depends, params
 
     symbols = container.needs_of(function)
     if not symbols:
         return function
+    signature = inspect.signature(function, eval_str=True)
+    # Whoever writes Annotated[X, Depends(...)] or Body() asks FastAPI for it.
+    marks = (params.Depends, params.Param, params.Body)
+    for name in list(symbols):
+        extras = getattr(signature.parameters[name].annotation, "__metadata__", ())
+        if any(isinstance(extra, marks) for extra in extras):
+            del symbols[name]
 
     async def needs() -> AsyncIterator[dict[str, Any]]:
         async with container.in_call():
             yield {
-                name: await container.resolve(symbol)
+                name: await container.resolve(symbol, asker=function)
                 for name, symbol in symbols.items()
             }
 
-    signature = inspect.signature(function, eval_str=True)
     asked = [p for p in signature.parameters.values() if p.name not in symbols]
     hidden = inspect.Parameter(
         _NEEDS,
