@@ -1,10 +1,10 @@
 """The container: recipes keyed by type, built on first use, kept for their lifetime.
 
 A recipe is a factory and a lifetime. A factory's parameters annotated with a
-registered type are built first and passed in; any other parameter must have a
-default. A factory may be sync or async, and when what it returns is an async context
-manager, the container enters it and exits it at teardown. Three lifetimes, longest
-first:
+registered type are built first and passed in, one that may be ``None`` too; any other
+parameter must have a default. A factory may be sync or async, and when what it returns
+is an async context manager, the container enters it and exits it at teardown. Three
+lifetimes, longest first:
 
 - **singleton:** once per container, kept until the container is closed;
 - **session:** once per value of its ``by`` key, kept until the value goes unused
@@ -28,7 +28,7 @@ import inspect
 import math
 import threading
 import typing
-from collections.abc import AsyncIterator, Iterable, Mapping
+from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from contextlib import (
     AbstractAsyncContextManager,
     AsyncExitStack,
@@ -47,6 +47,7 @@ from ..registry.symbols import (
     Recipe,
     label_of,
     name_of,
+    need_of,
     symbol_of,
     type_of,
 )
@@ -250,7 +251,7 @@ class Container(_Keeper):
         self.resolver = resolver
         self.recipes = self.meanings.recipes
         self.values = self.meanings.values
-        self.overrides: dict[Any, Any] = {}
+        self.overrides = self.meanings.overrides
         self.sessions: dict[tuple[Any, Any], _Session] = {}
         self.locks: dict[Any, threading.RLock] = {}  # build_now's, one for each key
 
@@ -283,17 +284,17 @@ class Container(_Keeper):
 
     def knows(self, key: Any) -> bool:
         """Whether anything provides ``key``'s type, or a plugin's metadata names it."""
-        try:
-            return key in self.overrides or self.meanings.knows(symbol_of(key))
-        except TypeError:  # an unhashable annotation is never a key
-            return False
+        return self.meanings.knows(symbol_of(key))
 
     def lifetime_of(self, key: Any) -> str | None:
         """The lifetime ``key`` is built with, or None for a value or an override."""
         if key in self.overrides:
             return None
         meaning = self.meanings.of(symbol_of(key))
-        if meaning is None or meaning.symbol in self.overrides:
+        if meaning is None:
+            wanted, optional = need_of(key)
+            return self.lifetime_of(wanted) if optional else None
+        if meaning.symbol in self.overrides:
             return None
         return meaning.recipe.lifetime if meaning.recipe else None
 
@@ -312,7 +313,12 @@ class Container(_Keeper):
             return self.overrides[key]
         meaning = self.meanings.of(key)
         if meaning is None:
-            raise self._missing(key)
+            wanted, optional = need_of(key)
+            if not optional:
+                raise self._missing(key)
+            return (
+                await self.resolve(wanted, path) if self.meanings.has(wanted) else None
+            )
         symbol, recipe = meaning
         if symbol in self.overrides:
             return self.overrides[symbol]
@@ -399,35 +405,41 @@ class Container(_Keeper):
         )
 
     async def _arguments(self, factory: Any, path, check=None) -> dict[str, Any]:
-        """``factory``'s parameters of a registered type, resolved; any other
-        parameter must have a default."""
+        """``factory``'s needs, resolved; any other parameter must have a default."""
         kwargs = {}
-        for parameter in _parameters(factory):
-            wanted = symbol_of(parameter.annotation)
-            if self._asks(wanted):
-                if check is not None:
-                    check(wanted)
-                kwargs[parameter.name] = await self.resolve(wanted, path)
-            else:
-                self._leave_out(factory, parameter)
+        for name, wanted in self._asked(factory):
+            if wanted is None:
+                kwargs[name] = None
+                continue
+            if check is not None:
+                check(wanted)
+            kwargs[name] = await self.resolve(wanted, path)
         return kwargs
 
-    def _asks(self, wanted: Any) -> bool:
-        """Whether a parameter is ours to fill. One with a label always is, so that a
-        label that nothing has is an error and never the parameter's default (RULE-27).
-        """
-        return self.knows(wanted) or label_of(wanted) is not None
-
-    def _leave_out(self, factory: Any, parameter: inspect.Parameter) -> None:
-        if parameter.default is parameter.empty and parameter.kind not in (
-            parameter.VAR_POSITIONAL,
-            parameter.VAR_KEYWORD,
-        ):
-            raise TypeError(
-                f"{name_of(factory)} needs {parameter.name!r}, "
-                "which has no registered type and no default"
-                + self.meanings.unreadable()
-            )
+    def _asked(self, factory: Any) -> Iterator[tuple[str, Any]]:
+        """The parameters of ``factory`` that are ours to fill, each with the symbol to
+        fill it with, or None for one that may be ``None`` and that nothing fills."""
+        for parameter in _parameters(factory):
+            need = self.meanings.need(parameter)
+            wanted, optional = need_of(parameter.annotation)
+            if need is None and not optional and label_of(wanted) is not None:
+                # Asked for all the same, so that a label that nothing has is an error
+                # and never the parameter's default (RULE-27).
+                need = wanted
+            if need is not None:
+                yield parameter.name, need
+            elif parameter.default is parameter.empty:
+                if optional:
+                    yield parameter.name, None
+                elif parameter.kind not in (
+                    parameter.VAR_POSITIONAL,
+                    parameter.VAR_KEYWORD,
+                ):
+                    raise TypeError(
+                        f"{name_of(factory)} needs {parameter.name!r}, "
+                        "which has no registered type and no default"
+                        + self.meanings.unreadable()
+                    )
 
     def build_now(self, factory: Any, path: tuple[Any, ...] = ()) -> Any:
         """``factory`` called with its registered-type parameters, with no event loop.
@@ -441,14 +453,10 @@ class Container(_Keeper):
         return factory(**self._arguments_now(factory, path))
 
     def _arguments_now(self, factory: Any, path: tuple[Any, ...]) -> dict[str, Any]:
-        kwargs = {}
-        for parameter in _parameters(factory):
-            wanted = symbol_of(parameter.annotation)
-            if self._asks(wanted):
-                kwargs[parameter.name] = self._now(wanted, path)
-            else:
-                self._leave_out(factory, parameter)
-        return kwargs
+        return {
+            name: None if wanted is None else self._now(wanted, path)
+            for name, wanted in self._asked(factory)
+        }
 
     def _now(self, key: Any, path: tuple[Any, ...]) -> Any:
         if key in self.overrides:
@@ -529,8 +537,8 @@ class Container(_Keeper):
     def needs_of(self, fn: Any) -> dict[str, Any]:
         """The parameters of ``fn`` that this container fills, each with its symbol.
         Nothing is built. The rest are for whoever calls ``fn``."""
-        symbols = {p.name: symbol_of(p.annotation) for p in _parameters(fn)}
-        return {name: each for name, each in symbols.items() if self.knows(each)}
+        needs = {p.name: self.meanings.need(p) for p in _parameters(fn)}
+        return {name: need for name, need in needs.items() if need is not None}
 
     @asynccontextmanager
     async def in_call(self) -> AsyncIterator[None]:

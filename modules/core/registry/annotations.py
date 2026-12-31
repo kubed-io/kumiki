@@ -8,7 +8,7 @@ import sys
 import typing
 from typing import Any
 
-from .symbols import name_of
+from .symbols import is_union, name_of
 
 
 def _globals_of(factory: Any) -> dict[str, Any]:
@@ -65,7 +65,13 @@ def _evaluated(annotation: Any, namespace: dict[str, Any]) -> Any:
     ``namespace``; an unknown name is a ``NameError``."""
     if isinstance(annotation, typing.ForwardRef):
         annotation = annotation.__forward_arg__
-    return eval(annotation, namespace) if isinstance(annotation, str) else annotation
+    if isinstance(annotation, str):
+        annotation = eval(annotation, namespace)
+    held = typing.get_args(annotation) if is_union(annotation) else ()
+    if any(isinstance(each, typing.ForwardRef) for each in held):  # Optional["Redis"]
+        read = tuple(_evaluated(each, namespace) for each in held)
+        annotation = typing.Union[read]  # noqa: UP007 - there is no other for a tuple
+    return annotation
 
 
 def returned(function: Any) -> Any:

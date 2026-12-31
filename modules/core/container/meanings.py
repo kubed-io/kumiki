@@ -7,13 +7,23 @@ worked out when something is asked for, and again when something was registered 
 
 from __future__ import annotations
 
+import inspect
 import logging
 from typing import Annotated, Any, NamedTuple
 
 from ..registry import registry
 from ..registry.clients import GROUP, Clients, described, load
 from ..registry.registry import Classifier
-from ..registry.symbols import Label, Recipe, label_of, name_of, place_of, type_of
+from ..registry.symbols import (
+    Label,
+    Recipe,
+    label_of,
+    name_of,
+    need_of,
+    place_of,
+    symbol_of,
+    type_of,
+)
 
 log = logging.getLogger("kubed.core")
 
@@ -27,11 +37,16 @@ class Meaning(NamedTuple):
     recipe: Recipe | None
 
 
+class _NoSuchLabel(LookupError):
+    """The type is there, and none of it has the label."""
+
+
 class Meanings:
     def __init__(self, app: str | None) -> None:
         self.app = app
         self.recipes: dict[Any, Recipe] = {}
         self.values: dict[Any, Any] = {}
+        self.overrides: dict[Any, Any] = {}
         self.defaults: dict[Any, Any] = {}
         # What each symbol stood for when it was built, which can't change (RULE-35).
         self.built: dict[Any, Meaning] = {}
@@ -102,7 +117,7 @@ class Meanings:
         elif not symbols:
             return None
         elif label_of(key) is not None:
-            raise LookupError(f"nothing provides {name_of(key)}: {_labels(symbols)}")
+            raise _NoSuchLabel(f"nothing provides {name_of(key)}: {_labels(symbols)}")
         elif len(symbols) == 1:
             (symbol,) = symbols
         else:
@@ -170,9 +185,31 @@ class Meanings:
         who = "the app" if layer == _APP else "the core"
         raise LookupError(f"{who} registers {name_of(symbol)} twice: {places}")
 
+    def need(self, parameter: inspect.Parameter) -> Any:
+        """The symbol that fills ``parameter``, or None when nothing does."""
+        whole = symbol_of(parameter.annotation)
+        if self.knows(whole):
+            return whole
+        wanted, optional = need_of(parameter.annotation)
+        return wanted if optional and self.has(wanted) else None
+
+    def has(self, key: Any) -> bool:
+        """Whether something fills ``key`` with the label that it names, which only the
+        plugin itself can tell. ``knows`` answers for the type, and loads nothing."""
+        if label_of(key) is None or key in self.overrides:
+            return self.knows(key)
+        try:
+            return self.of(key) is not None
+        except _NoSuchLabel:
+            return False
+
     def knows(self, key: Any) -> bool:
-        if key in self.values or key in self.recipes:
-            return True
+        """Whether anything provides ``key``'s type, or a plugin's metadata names it."""
+        try:
+            if key in self.overrides or key in self.values or key in self.recipes:
+                return True
+        except TypeError:  # an unhashable annotation is never a key
+            return False
         bare = type_of(key)
         return (
             any(type_of(s) == bare for s in (*self.values, *self.recipes))

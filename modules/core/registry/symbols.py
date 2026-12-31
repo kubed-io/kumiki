@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 import math
 import sys
+import types
 import typing
 from dataclasses import dataclass
 from typing import Annotated, Any
@@ -38,6 +39,23 @@ def symbol_of(annotation: Any) -> Any:
     label = label_of(annotation)
     bare = type_of(annotation)
     return bare if label is None else Annotated[bare, Label(label)]
+
+
+def need_of(annotation: Any) -> tuple[Any, bool]:
+    """The symbol that a parameter asks for, and whether it may be ``None`` (RULE-37).
+    A union of two types is itself, since neither is what it asks for."""
+    held = typing.get_args(type_of(annotation)) if is_union(type_of(annotation)) else ()
+    real = [each for each in held if each is not types.NoneType]
+    if len(real) != 1:
+        return symbol_of(annotation), False
+    (wanted,) = real
+    if label_of(wanted) is None and (label := label_of(annotation)) is not None:
+        wanted = Annotated[wanted, Label(label)]
+    return symbol_of(wanted), True
+
+
+def is_union(annotation: Any) -> bool:
+    return typing.get_origin(annotation) in (typing.Union, types.UnionType)
 
 
 def type_of(symbol: Any) -> Any:
