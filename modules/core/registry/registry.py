@@ -37,7 +37,22 @@ _YIELDS = (Iterator, AsyncIterator, Generator, AsyncGenerator)
 _OPENS = (AbstractContextManager, AbstractAsyncContextManager)
 
 
-class Classifier:
+class Recorded:
+    """Something that a decorator recorded when its module was imported."""
+
+    def __init__(self, function: Any) -> None:
+        self.function = function
+        self.module: str = getattr(function, "__module__", None) or ""
+        self._load = load_of(self.module)
+
+    @property
+    def live(self) -> bool:
+        """Whether its module is still the one that was loaded then. A reload records
+        everything in it again, and an import that failed records only a part."""
+        return self._load is load_of(self.module)
+
+
+class Classifier(Recorded):
     """What is known of one thing before it is built.
 
     ``symbol`` and ``recipe`` are there once ``read`` has read the annotation, which is
@@ -55,19 +70,12 @@ class Classifier:
         *,
         wraps: bool = False,
     ):
+        super().__init__(made)
         self.made = made
         self.wraps = wraps
-        self.module: str = made.__module__
         self.recipe: Recipe | None = None
         self._given = symbol
         self._how = (lifetime, by, ttl)
-        self._load = load_of(self.module)
-
-    @property
-    def live(self) -> bool:
-        """Whether its module is still the one that was loaded then. A reload records
-        everything in it again, and an import that failed records only a part."""
-        return self._load is load_of(self.module)
 
     def read(self) -> Any:
         """The symbol. Whatever evaluating the annotation raises comes through, and it

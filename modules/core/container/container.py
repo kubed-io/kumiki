@@ -44,7 +44,7 @@ from time import monotonic
 from typing import Any
 
 from ..registry.annotations import _parameters, takes_the_rest
-from ..registry.hooks import Hook, check_hook, check_moment
+from ..registry.hooks import Hook, check_called_once, check_moment
 from ..registry.symbols import (
     SESSION,
     SINGLETON,
@@ -58,6 +58,7 @@ from ..registry.symbols import (
     type_of,
 )
 from .hooks import Found, Hooks, Stopping
+from .limit import limited
 from .meanings import Meaning, Meanings
 
 _RANK = {TRANSIENT: 0, SESSION: 1, SINGLETON: 2}
@@ -88,7 +89,8 @@ class _Keeper:
             if self.building:
                 for kept in self.building.values():
                     kept.task.cancel()
-                await asyncio.wait([kept.ready for kept in self.building.values()])
+                ended = asyncio.wait([kept.ready for kept in self.building.values()])
+                await limited(ended, f"what the {self.name} was building")
         finally:
             await self.stack.aclose()
 
@@ -99,6 +101,17 @@ class _Session(_Keeper):
     def __init__(self, meanings: Meanings) -> None:
         super().__init__("session", meanings)
         self.ttl = math.inf
+        self.used = monotonic()
+        self.calls: set[int] = set()  # that use it now, so that it doesn't expire
+
+    def used_in(self, call: _Call) -> None:
+        """Kept until ``call`` ends, however long that takes."""
+        if id(call) not in self.calls and not call.ended:
+            self.calls.add(id(call))
+            call.stack.callback(self._left, id(call))
+
+    def _left(self, call: int) -> None:
+        self.calls.discard(call)
         self.used = monotonic()
 
 
@@ -195,7 +208,7 @@ class _Kept:
         self.keeper.built.pop(self.key, None)
         self.stop.set()
         if not self.task.cancelled():  # it is when its loop ended before this
-            await self.task
+            await limited(self.task, name_of(self.key))
 
 
 @dataclass
@@ -205,6 +218,10 @@ class _Call:
     container: Container
     built: dict[Any, Any] = field(default_factory=dict)
     stack: AsyncExitStack = field(default_factory=AsyncExitStack)
+    ended: bool = False  # a task that it left running still has it
+
+    def __post_init__(self) -> None:
+        self.stack.callback(setattr, self, "ended", True)
 
 
 _CALL: ContextVar[_Call | None] = ContextVar("kubed_core_call", default=None)
@@ -411,7 +428,7 @@ class Container(_Keeper):
         stale = [
             s
             for s, open_ in self.sessions.items()
-            if now - open_.used > open_.ttl and not open_.building
+            if now - open_.used > open_.ttl and not (open_.building or open_.calls)
         ]
         if stale:
             await self._end(stale)
@@ -419,6 +436,9 @@ class Container(_Keeper):
             raise self._refusal(key)
         session = self.sessions.setdefault(slot, _Session(self.meanings))
         session.used, session.ttl = now, min(session.ttl, recipe.ttl)
+        call = _CALL.get()
+        if call is not None and call.container is self:
+            session.used_in(call)
         return await self._once(session, meaning, path)
 
     async def _build(self, meaning: Meaning, path, stack: AsyncExitStack) -> Any:
@@ -614,7 +634,7 @@ class Container(_Keeper):
         """Has ``function`` called at ``moment`` in this container alone, before what
         ``@hook`` registers for all."""
         check_moment(moment, "container.hook")
-        check_hook(function, "container.hook")
+        check_called_once(function, "container.hook")
         self.hooks.run.append(Hook(moment, function))
 
     async def tell(self, moment: Any) -> None:
@@ -635,7 +655,8 @@ class Container(_Keeper):
             task = asyncio.current_task()
             cancels = task.cancelling() if task else 0
             try:
-                await self._tell_one(found.function, moment)
+                telling = self._tell_one(found.function, moment)
+                await limited(telling, place_of(found.function))
             except asyncio.CancelledError as error:
                 if task is None or task.cancelling() > cancels:
                     raise  # whoever tells is cancelled, and not something in the hook
@@ -719,14 +740,17 @@ class Container(_Keeper):
         try:
             await self.tell(Stopping())
         finally:
-            self.closing = True
+            await self._close_all()
+
+    async def _close_all(self) -> None:
+        self.closing = True
+        try:
+            await self._end(list(self.sessions))
+        finally:
             try:
-                await self._end(list(self.sessions))
+                await self._close()
             finally:
-                try:
-                    await self._close()
-                finally:
-                    self.built.clear()
-                    self.meanings.built.clear()
-                    self.stack = AsyncExitStack()
-                    self.closing = self.stopping = False
+                self.built.clear()
+                self.meanings.built.clear()
+                self.stack = AsyncExitStack()
+                self.closing = self.stopping = False

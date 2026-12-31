@@ -12,7 +12,7 @@ import itertools
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-from .registry import load_of
+from .registry import Recorded
 from .symbols import name_of
 
 T = TypeVar("T")
@@ -22,20 +22,13 @@ MARK = "__kubed_hooks__"  # on a method: its moments, each with its number
 _NUMBERS = itertools.count()  # within a module, the order that it is written in
 
 
-class Hook:
+class Hook(Recorded):
     """A function that is called at ``moment``, as it was written or put on a run."""
 
     def __init__(self, moment: type, function: Any) -> None:
+        super().__init__(function)
         self.moment = moment
-        self.function = function
-        self.module: str = getattr(function, "__module__", None) or ""
         self.number = next(_NUMBERS)
-        self._load = load_of(self.module)
-
-    @property
-    def live(self) -> bool:
-        """Whether its module is still the one that was loaded then."""
-        return self._load is load_of(self.module)
 
 
 # Append-only, as CLASSIFIERS is.
@@ -54,7 +47,7 @@ def hook(moment: type) -> Callable[[T], T]:
 
     def record(made: T) -> T:
         inner = made.__func__ if isinstance(made, (classmethod, staticmethod)) else made
-        check_hook(inner, "@hook")
+        check_called_once(inner, "@hook")
         outer = getattr(inner, "__qualname__", "").rpartition(".")[0]
         if not hasattr(inner, "__qualname__") or outer.endswith("<locals>"):
             raise TypeError(
@@ -78,13 +71,13 @@ def check_moment(moment: Any, where: str) -> None:
         )
 
 
-def check_hook(function: Any, where: str) -> None:
+def check_called_once(function: Any, where: str) -> None:
     """An error for what would be called and do nothing."""
     if inspect.isclass(function) or not callable(function):
         raise TypeError(f"{where} takes a function, not {name_of(function)}")
     inner = inspect.unwrap(function)
     if inspect.isgeneratorfunction(inner) or inspect.isasyncgenfunction(inner):
         raise TypeError(
-            f"{name_of(function)} yields, and a hook is called once: what opens and "
-            "closes something is for @provide"
+            f"{name_of(function)} yields, and {where} is for what is called and ends: "
+            "what opens and closes something is for @provide"
         )

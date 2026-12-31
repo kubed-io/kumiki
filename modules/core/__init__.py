@@ -11,17 +11,27 @@ from importlib.metadata import version
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from .app import (
+        App,
+        CommandEnded,
+        CommandStarting,
+        RoundEnded,
+        RoundStarting,
+    )
     from .container import Container, Stopping
     from .extensions import Group, Implementations
+    from .interfaces import Server
     from .registry import (
         SESSION,
         SINGLETON,
         TRANSIENT,
         Label,
         Recipe,
+        command,
         hook,
         name_of,
         provide,
+        worker,
         wrap,
     )
     from .resources import Connection, ConnectionProvider, Connections
@@ -32,6 +42,9 @@ __all__ = [
     "SESSION",
     "SINGLETON",
     "TRANSIENT",
+    "App",
+    "CommandEnded",
+    "CommandStarting",
     "Connection",
     "ConnectionProvider",
     "Connections",
@@ -40,16 +53,24 @@ __all__ = [
     "Implementations",
     "Label",
     "Recipe",
+    "RoundEnded",
+    "RoundStarting",
+    "Server",
     "Stopping",
+    "command",
     "hook",
     "name_of",
     "provide",
+    "worker",
     "wrap",
 ]
 
 # The folder each name is in.
 _HOMES = {
     **dict.fromkeys(__all__, "registry"),
+    **dict.fromkeys(("App", "CommandEnded", "CommandStarting"), "app"),
+    **dict.fromkeys(("RoundEnded", "RoundStarting"), "app"),
+    "Server": "interfaces",
     **dict.fromkeys(("Container", "Stopping"), "container"),
     **dict.fromkeys(("Group", "Implementations"), "extensions"),
     **dict.fromkeys(("Connection", "ConnectionProvider", "Connections"), "resources"),

@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
+
 import pytest
 
-from kubed.core import SINGLETON, TRANSIENT, Container, Recipe
+from kubed.core import SESSION, SINGLETON, TRANSIENT, Container, Recipe
+from kubed.core.container import container as module
 
 pytestmark = pytest.mark.unit
 
@@ -33,3 +38,59 @@ def test_the_needs_are_what_the_container_fills_and_none_is_built():
 
     assert c.needs_of(show) == {"hub": Hub}
     assert not c.built
+
+
+async def test_a_session_does_not_expire_while_a_call_uses_it(monkeypatch):
+    now, closed = [0.0], []
+    monkeypatch.setattr(module, "monotonic", lambda: now[0])
+
+    @asynccontextmanager
+    async def opened():
+        yield object()
+        closed.append(now[0])
+
+    class Browser: ...
+
+    who = ContextVar("who")
+    container = Container()
+    container.register(str, Recipe(who.get, TRANSIENT))
+    container.register(Browser, Recipe(opened, SESSION, by=str, ttl=10))
+
+    async def another() -> None:
+        who.set("other")
+        async with container.in_call():
+            await container.resolve(Browser)
+
+    who.set("one")
+    async with container.in_call():
+        mine = await container.resolve(Browser)
+        now[0] = 100.0
+        await asyncio.create_task(another())
+        assert closed == []
+        assert await container.resolve(Browser) is mine
+    now[0] = 109.0  # the time counts from when the call ended
+    await asyncio.create_task(another())
+    assert closed == []
+    now[0] = 120.0
+    await asyncio.create_task(another())
+    assert closed == [120.0, 120.0]
+
+
+async def test_a_task_that_outlives_its_call_keeps_no_session():
+    container, go = Container(), asyncio.Event()
+
+    class Browser: ...
+
+    container.provide(str, "one")
+    container.register(Browser, Recipe(Browser, SESSION, by=str, ttl=10))
+
+    async def late() -> None:
+        await go.wait()
+        await container.resolve(Browser)
+
+    async with container.in_call():
+        task = asyncio.create_task(late())
+    go.set()
+    await task
+    (session,) = container.sessions.values()
+    assert not session.calls

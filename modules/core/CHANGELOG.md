@@ -25,6 +25,10 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Add to what someone else registers with `@wrap`: a function that takes a `Redis` and gives one is handed the original, and everyone who asks gets yours.
 - Have a function or a method called when something happens: put `@hook(Moment)` on it, or `container.hook(Moment, fn)` for one container alone. `container.tell(Moment(...))` calls them all, each with its needs filled.
 - Let go of what waits before anything closes, with `@hook(Stopping)`.
+- Run your app with `App("my-app")`: `serve()` runs the server and every `@worker` until it is told to stop, `exec("name")` runs one `@command` and gives its exit code, and `stop()` ends either.
+- Have a function called round after round with `@worker(every=30)`, or `every=` a function that reads it from your settings. A round that fails is logged, and the next one comes.
+- Stop on SIGTERM or Ctrl+C with what was begun finished and everything closed, within 25 seconds whatever hangs: `App(..., stop_within=...)`. A second signal ends it at once.
+- Fill `Server` to serve in a way of your own, or install one that is named in `servers.kubed.io`.
 
 ### Changed
 
@@ -35,6 +39,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 
 ### Fixed
 
+- A session isn't closed by its `ttl` while a call still uses it.
 - Two tasks that ask for two things that need each other get the error that names the loop. They waited forever.
 - Closing the container goes on when a session fails to close, and ends a build that is under way.
 - Two threads that build with `build_now` at once get the same singleton, and it is built without the context of whoever asked.

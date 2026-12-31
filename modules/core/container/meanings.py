@@ -322,6 +322,9 @@ class Meanings:
         its layer, and then by its name."""
         return self._layer(module), module
 
+    def of_the_app(self, module: str) -> bool:
+        return self._layer(module) == _APP
+
     def load_naming(self, bare: type) -> list[Exception]:
         """Loads every plugin whose metadata names ``bare``, and gives the errors of
         those that can't be."""
