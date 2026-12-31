@@ -63,12 +63,14 @@ def _text(value: Any) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _is_reference(text: str, kind: _RefKind) -> bool:
+def _is_reference(
+    text: str, kind: _RefKind, prefixes: tuple[str, ...] = PREFIXES
+) -> bool:
     """Whether text at a following position is a reference: on a secret kind, any
     scheme is one (CFG-25); elsewhere, only a prefix a connection answers (CFG-23)."""
     if kind in _SECRET_KINDS:
         return SCHEME.match(text) is not None
-    return text.startswith(PREFIXES)
+    return text.startswith(prefixes)
 
 
 _DEFAULT_REFERENCE = (

@@ -122,6 +122,30 @@ def _kind(annotation: object) -> Literal["string", "array", "object"]:
     return "string"
 
 
+def _each_kind(
+    annotation: object, count: int
+) -> list[Literal["string", "array", "object"]]:
+    """How each of ``count`` raw elements of an array-typed ``annotation`` decodes."""
+    node = _strip(annotation)
+    members = _members(node)
+    if members:  # they all decode as an array, or the whole wouldn't
+        node = _strip(members[0])
+    if typing.get_origin(node) is Secret:
+        node = _strip(typing.get_args(node)[0])
+    args = typing.get_args(node)
+    if typing.get_origin(node) is tuple and args and args[-1] is not Ellipsis:
+        kinds = [_kind(arg) for arg in args[:count]]
+        return [*kinds, *["string"] * (count - len(kinds))]
+    return [_kind(args[0]) if args else "string"] * count
+
+
+def _is_switch(annotation: object) -> bool:
+    """Whether an annotation is a ``bool``, past ``Annotated`` and a ``None``."""
+    node = _strip(annotation)
+    members = _members(node) or (node,)
+    return all(_strip(member) is bool for member in members)
+
+
 def _takes(info: FieldInfo) -> Literal["string", "array", "object"]:
     """How a field's raw value decodes. ``NoDecode`` anywhere on it makes it text.
 

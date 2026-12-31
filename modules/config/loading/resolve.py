@@ -19,7 +19,7 @@ from ..references.markers import _model_positions, _ref_path, _with
 from ..references.positions import _REREAD_KINDS, _container, _Marker
 from ..references.readers import _ReadFailed
 from ..references.record import _Ref
-from ..references.resolver import _NO_CONNECTION, PREFIXES, Resolver
+from ..references.resolver import _NO_CONNECTION, Resolver
 from ..references.rules import _follows, _setting
 from ..sections.annotations import _members, _strip
 from ..sources.layers import _Layer, _source
@@ -134,6 +134,8 @@ def _resolve(
     data: dict[str, Any],
     resolver: Resolver,
     layers: Sequence[_Layer],
+    *,
+    starts: bool = True,
 ) -> _Resolved:
     """Read each marker the merge left (CFG-26, CFG-27). A secret that reads again
     holds a ``_Referenced*``, and one whose prefix isn't ``env://`` or ``file://``
@@ -141,7 +143,8 @@ def _resolve(
     text, to be validated as if written there. A reference that fails is an error
     line, and its position holds ``None``, whose own errors aren't reported. So does a
     ``Secret[T]`` of a collection holding a reference, whole or inside it (CFG-23),
-    with an error line at each one."""
+    with an error line at each one. Without ``starts`` no server start will come, so
+    nothing is held for it, and a prefix that nothing answers is an error line."""
     items = {item.loc: item.path for item in composition.items}
     refs: list[_Ref] = []
     lines: list[str] = []
@@ -155,7 +158,7 @@ def _resolve(
                     f"  {_ref_path((*at.keyed, *below))} "
                     f"({_source((*at.loc, *below), layers)}): {_COLLECTION_SECRET}"
                     for below, text in _strings(at.value)
-                    if text.startswith(PREFIXES)
+                    if text.startswith(resolver.prefixes)
                 ]
                 if inside:
                     lines += inside
@@ -179,7 +182,7 @@ def _resolve(
             and _secret_of_collection(at.node)
         ):
             lines.append(f"  {path} ({source}): {_COLLECTION_SECRET}")
-        elif until_start and at.kind != "secret":
+        elif until_start and (at.kind != "secret" or not starts):
             # A Secret[T] is read while the config validates (CON-6).
             reason = _NO_CONNECTION.format(
                 ", ".join(_userinfo_masked(p) for p in resolver.prefixes)

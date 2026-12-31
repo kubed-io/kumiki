@@ -11,6 +11,7 @@ from pydantic.fields import FieldInfo
 
 from ..references.markers import _ref_path
 from ..references.positions import _positions, _ref_kind, _RefKind
+from ..references.resolver import PREFIXES
 from ..references.rules import _follows, _is_reference, _setting, _text
 from ..sections.keys import _key
 from ..sections.section import Config
@@ -41,7 +42,10 @@ _IN_CODE = (
 
 
 def _references_in_code(
-    loaded: Config, layers: Sequence[_Layer], resolved: _Resolved | None
+    loaded: Config,
+    layers: Sequence[_Layer],
+    resolved: _Resolved | None,
+    prefixes: tuple[str, ...] = PREFIXES,
 ) -> list[str]:
     """A line for each value given in code, made by a ``default_factory`` or held by a
     hook's section that is a reference (CFG-24). The text sources' references are
@@ -53,6 +57,6 @@ def _references_in_code(
         if loc in read or not _follows(_setting(info), kind):
             continue
         text = _text(value)
-        if text is not None and _is_reference(text, kind):
+        if text is not None and _is_reference(text, kind, prefixes):
             lines.append(f"  {_ref_path(loc)} ({_source(loc, layers)}): {_IN_CODE}")
     return lines

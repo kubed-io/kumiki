@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import typing
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 
 from pydantic import BaseModel
@@ -117,6 +117,7 @@ def _check_names(
     hooked: AbstractSet[str],
     builtins: Sequence[str],
     top: type[Config],
+    reserved: Mapping[str, str] = _RESERVED,
 ) -> None:
     """Refuse a malformed name, one of quick-mcp's own, or one declared twice.
 
@@ -125,7 +126,8 @@ def _check_names(
     is hooked, so a hooked item declaring one is still refused. A name declared twice
     where one side is under a built-in's key says to hook that built-in, which takes
     its names out of the check. Where one side is the config's own item, which no
-    hook supplies, it says to drop the other's name instead.
+    hook supplies, it says to drop the other's name instead. ``reserved`` is the names
+    that are refused whoever declares them.
     """
     declared: dict[tuple[str, str], _Item] = {}
     for item in items:
@@ -150,7 +152,7 @@ def _check_names(
                     f"{item.path}: env={name!r} isn't an env var name: it must be a "
                     "non-empty str with no '=' or NUL character"
                 )
-            if name == _RESERVED[kind]:
+            if name == reserved.get(kind):
                 raise ValueError(
                     f"{item.path}: the {_NAME_KIND[kind]} {name} is quick-mcp's own: "
                     "it reads it for the config file"

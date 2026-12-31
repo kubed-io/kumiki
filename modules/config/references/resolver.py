@@ -6,8 +6,10 @@ import functools
 import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from types import MappingProxyType
 from typing import Protocol
 
+from ..errors.errors import ConfigError
 from ..masking.urls import _userinfo_masked
 from .readers import _env, _File, _ReadFailed
 
@@ -18,6 +20,20 @@ SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
 PREFIXES = ("env://", "file://")
 
 _NO_CONNECTION = "no connection answers this value's prefix; the prefixes are {}"
+
+
+def _read_brought(read: Callable[[str], str], reference: str) -> str:
+    """The text that a scheme of the caller's gives, blank being nothing (CFG-10)."""
+    shown = _userinfo_masked(reference)
+    try:
+        text = read(reference)
+    except LookupError:
+        raise _ReadFailed(f"nothing at {shown}") from None
+    except ConfigError as refused:
+        raise _ReadFailed(f"{shown}: {refused}", missing=False) from None
+    if not text.strip():
+        raise _ReadFailed(f"blank text at {shown}")
+    return text
 
 
 class _Connection(Protocol):
@@ -44,16 +60,34 @@ class Resolver:
     """A load's connections, found by the longest prefix a reference starts with
     (CFG-23): ``env://`` reads ``environ``, ``file://`` a path against ``cwd``
     (CFG-26). ``connections`` are the server's, once it has made them (CON-6).
+
+    ``schemes`` brings more of them, or takes the place of those two: ``{"op": read}``
+    calls ``read("op://vault/item")``, which gives the text. It is called for each read,
+    and a secret reads each time it is asked, so whatever is slow keeps its own cache.
+    It raises ``LookupError`` when nothing is there, and ``ConfigError`` with a reason
+    that may be shown. Whatever else it raises is a bug, and isn't caught.
     """
 
-    def __init__(self, environ: Mapping[str, str], cwd: Path) -> None:
+    def __init__(
+        self,
+        environ: Mapping[str, str],
+        cwd: Path,
+        schemes: Mapping[str, Callable[[str], str]] = MappingProxyType({}),
+    ) -> None:
+        for scheme in schemes:
+            if SCHEME.fullmatch(f"{scheme}://") is None:
+                raise ValueError(f"{scheme!r} isn't a scheme: write it as in 'op'")
         self._environ = environ
         self._cwd = cwd
+        self._schemes = schemes
         self.connections: _Connections | None = None
 
     @property
     def prefixes(self) -> tuple[str, ...]:
-        return PREFIXES
+        """The start of every reference that is read here."""
+        return tuple(
+            dict.fromkeys((*PREFIXES, *(f"{scheme}://" for scheme in self._schemes)))
+        )
 
     def prefix_of(self, text: str) -> str | None:
         found = [prefix for prefix in self.prefixes if text.startswith(prefix)]
@@ -66,6 +100,9 @@ class Resolver:
         prefix = self.prefix_of(reference)
         if prefix is None:
             return functools.partial(self._read_held, reference)
+        brought = self._schemes.get(prefix.removesuffix("://"))
+        if brought is not None:
+            return functools.partial(_read_brought, brought, reference)
         rest = reference[len(prefix) :]
         if prefix == "env://":
             return _env(self._environ, rest)

@@ -13,6 +13,7 @@ from ..sections.annotations import _members, _strip
 from ..sections.keys import _accepts, _key
 from ..sources.layers import _Layer, _source
 from .positions import _below, _container, _Marker, _positions, _ref_kind, _RefKind
+from .resolver import PREFIXES
 from .rules import _follows, _is_reference, _setting
 
 
@@ -144,7 +145,9 @@ def _with(data: Any, loc: tuple[int | str, ...], value: Any) -> Any:
     return items
 
 
-def _spot(model: type[BaseModel], layer: _Layer) -> _Layer:
+def _spot(
+    model: type[BaseModel], layer: _Layer, prefixes: tuple[str, ...] = PREFIXES
+) -> _Layer:
     """A text source's layer with each reference at a following position replaced by
     a marker. On a position that holds only secrets, any scheme is one, to be refused
     unless a connection answers it (CFG-25)."""
@@ -153,7 +156,7 @@ def _spot(model: type[BaseModel], layer: _Layer) -> _Layer:
         if (
             isinstance(at.value, str)
             and _follows(_setting(at.info), at.kind)
-            and _is_reference(at.value, at.kind)
+            and _is_reference(at.value, at.kind, prefixes)
         ):
             data = _with(data, at.loc, _Marker(at.value, _source(at.loc, [layer])))
     return layer._replace(data=data)

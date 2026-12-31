@@ -23,14 +23,14 @@ from ..sections.section import Config, _Top
 from ..sources.argv import _read_argv
 from ..sources.env import _read_env, _removed_env
 from ..sources.file import _read_file
-from ..sources.layers import _blank, _check_shapes, _Layer, _source, _without
-from ..sources.merge import _merge, _over_defaults
+from ..sources.layers import _blank, _Layer, _source, _without
 from ..sources.named import _named_layer
 from ..sources.source import Source
 from .boot_line import _boot_line
 from .given import _given
 from .hooks import _check_hook_mapping, _run_hooks
 from .in_code import _references_in_code
+from .merged import _merged
 from .resolve import _resolve, _Resolved
 from .validate import _validate
 
@@ -179,12 +179,8 @@ def _load(
         layers += [layer for layer in (env, arg) if layer.names]
         layers = [_spot(composition.model, layer) for layer in layers]
 
-    layers, shape_errors = _check_shapes(items, layers)
+    data, layers, shape_errors = _merged(composition, layers)
     lines += shape_errors
-    data: dict[str, Any] = {}
-    for layer in layers:
-        data = _merge(data, layer.data)
-    data = _over_defaults(composition.model, data)
     resolver = Resolver(os.environ if environ is None else environ, Path.cwd())
     resolved: _Resolved | None = None
     if values is None:
