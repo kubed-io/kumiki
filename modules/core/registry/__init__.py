@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from .symbols import SESSION, SINGLETON, TRANSIENT, Recipe, name_of
+from .symbols import SESSION, SINGLETON, TRANSIENT, Label, Recipe, name_of
 
 __all__ = [
     "SESSION",
     "SINGLETON",
     "TRANSIENT",
+    "Label",
     "Recipe",
     "name_of",
 ]

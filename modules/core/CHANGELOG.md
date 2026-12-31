@@ -15,12 +15,14 @@ All notable changes to `kubed-core` are listed here, in the format of
 
 - Build what you ask for, and what it needs, with `Container` (singleton, session and transient lifetimes), and load installed plugins with `Group`.
 - Register backends by URL prefix and read from them with `Connections`, through providers installed beside your code.
+- Have several of one type, and ask for one by its label: `Annotated[Redis, Label("cache")]`. `Container.set_default` says which one the type alone means.
 
 ### Changed
 
 - A singleton and a session are built, held and closed in a task of their own, so a loop that one starts doesn't go on as whoever asked first, and one that holds a task group closes cleanly.
 - Everyone who asks for something while it is being built gets that build's result or its error, and an asker that gives up doesn't end the build.
 - What is asked for while the container closes, and isn't built yet, is refused with a `RuntimeError`.
+- Registering something else for what a container has built is a `RuntimeError`. It was ignored, or gave whoever asked next another one.
 
 ### Fixed
 

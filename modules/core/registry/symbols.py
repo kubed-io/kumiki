@@ -1,11 +1,13 @@
-"""What a thing is asked for by, and how it is made."""
+"""What a thing is asked for by, a type or a type and a label, and how it is made."""
 
 from __future__ import annotations
 
+import inspect
 import math
+import sys
 import typing
 from dataclasses import dataclass
-from typing import Any
+from typing import Annotated, Any
 
 SINGLETON, SESSION, TRANSIENT = "singleton", "session", "transient"
 
@@ -18,7 +20,54 @@ class Recipe:
     ttl: float = math.inf
 
 
+@dataclass(frozen=True)
+class Label:
+    """Tells one of a type from another: ``Annotated[Redis, Label("cache")]``.
+
+    A class of ours, because FastMCP reads a bare string there as a description.
+    """
+
+    name: str
+
+
+def symbol_of(annotation: Any) -> Any:
+    """What an annotation asks for: its type, with its label when it has one. Whatever
+    else ``Annotated`` holds is left out, so one symbol is always one key."""
+    if not hasattr(annotation, "__metadata__"):
+        return annotation
+    label = label_of(annotation)
+    bare = type_of(annotation)
+    return bare if label is None else Annotated[bare, Label(label)]
+
+
+def type_of(symbol: Any) -> Any:
+    return symbol.__origin__ if hasattr(symbol, "__metadata__") else symbol
+
+
+def label_of(symbol: Any) -> str | None:
+    for extra in getattr(symbol, "__metadata__", ()):
+        if isinstance(extra, Label):
+            return extra.name
+    return None
+
+
 def name_of(key: Any) -> str:
+    if (label := label_of(key)) is not None:
+        return f"{name_of(type_of(key))} labelled {label!r}"
     if typing.get_origin(key) is not None:  # a subscripted key names its argument too
         return repr(key)
     return getattr(key, "__qualname__", None) or repr(key)
+
+
+def place_of(made: Any) -> str:
+    """Where a class or a function is defined, for a message."""
+    if not hasattr(made, "__qualname__"):  # a partial, or an object that is callable
+        return repr(made)
+    module = made.__module__
+    code = getattr(inspect.unwrap(made), "__code__", None)
+    file = getattr(sys.modules.get(module), "__file__", None)
+    line = getattr(made, "__firstlineno__", None)  # a class has it from 3.13
+    if code is not None:
+        file, line = code.co_filename, code.co_firstlineno
+    where = f"{file}:{line}" if file and line else file
+    return f"{module}.{name_of(made)}" + (f" ({where})" if where else "")

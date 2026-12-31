@@ -17,6 +17,7 @@ if TYPE_CHECKING:
         SESSION,
         SINGLETON,
         TRANSIENT,
+        Label,
         Recipe,
         name_of,
     )
@@ -34,6 +35,7 @@ __all__ = [
     "Container",
     "Group",
     "Implementations",
+    "Label",
     "Recipe",
     "name_of",
 ]

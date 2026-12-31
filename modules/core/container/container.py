@@ -33,7 +33,17 @@ from time import monotonic
 from typing import Any
 
 from ..registry.annotations import _parameters
-from ..registry.symbols import SESSION, SINGLETON, TRANSIENT, Recipe, name_of
+from ..registry.symbols import (
+    SESSION,
+    SINGLETON,
+    TRANSIENT,
+    Recipe,
+    label_of,
+    name_of,
+    symbol_of,
+    type_of,
+)
+from .meanings import Meaning, Meanings, differs
 
 _RANK = {TRANSIENT: 0, SESSION: 1, SINGLETON: 2}
 
@@ -42,8 +52,9 @@ class _Keeper:
     """What is kept together and closed together: a container's singletons, or the
     sessions of one value."""
 
-    def __init__(self, name: str) -> None:
+    def __init__(self, name: str, meanings: Meanings) -> None:
         self.name = name
+        self.meanings = meanings
         self.built: dict[Any, Any] = {}
         self.building: dict[Any, _Kept] = {}
         self.stack = AsyncExitStack()  # closes in reverse, and goes on when one fails
@@ -70,8 +81,8 @@ class _Keeper:
 class _Session(_Keeper):
     """Every session built for one value of one ``by`` key, ended together."""
 
-    def __init__(self) -> None:
-        super().__init__("session")
+    def __init__(self, meanings: Meanings) -> None:
+        super().__init__("session", meanings)
         self.ttl = math.inf
         self.used = monotonic()
 
@@ -85,18 +96,20 @@ class _Kept:
     """
 
     def __init__(
-        self, keeper: _Keeper, key: Any, factory: Any, kwargs: dict[str, Any]
+        self, keeper: _Keeper, meaning: Meaning, kwargs: dict[str, Any]
     ) -> None:
         self.keeper = keeper
-        self.key = key
+        self.meaning = meaning
+        self.key = meaning.symbol
         self.ready: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         self.stop = asyncio.Event()
         # What its factory waits for by itself, and the path it asked by.
         self.waits: tuple[_Kept, tuple[Any, ...]] | None = None
-        keeper.building[key] = self
+        keeper.building[self.key] = self
         context = Context()
         context.run(_BUILD.set, self)
-        self.task = asyncio.create_task(self._run(factory, kwargs), context=context)
+        running = self._run(meaning.recipe.factory, kwargs)
+        self.task = asyncio.create_task(running, context=context)
         self.task.add_done_callback(self._ended)
 
     async def _run(self, factory: Any, kwargs: dict[str, Any]) -> None:
@@ -121,6 +134,7 @@ class _Kept:
             raise self.keeper._refusal(self.key)
         del self.keeper.building[self.key]
         self.keeper.stack.push_async_callback(self.close)
+        self.keeper.meanings.built[self.key] = self.meaning
         # A thread in build_now may have been first: everyone gets that one (RULE-5).
         self.ready.set_result(self.keeper.built.setdefault(self.key, value))
 
@@ -189,11 +203,10 @@ def _cycle(steps: Iterable[Any]) -> TypeError:
     return TypeError(" -> ".join(name_of(k) for k in steps) + " is a cycle")
 
 
-def _key_of(annotation: Any) -> Any:
-    """The key a parameter asks for: its type, or the type inside ``Annotated``."""
-    if typing.get_origin(annotation) is typing.Annotated:
-        return typing.get_args(annotation)[0]
-    return annotation
+def _being_built(symbol: Any) -> RuntimeError:
+    return RuntimeError(
+        f"{name_of(symbol)} is being built, so it can't stand for something else now"
+    )
 
 
 _LOOP = "{} needs the event loop to build: it can't be built before serving"
@@ -223,55 +236,91 @@ class Container(_Keeper):
         owner's way in from outside a call. ``hints`` is what an unregistered key's
         ``LookupError`` adds, keyed by "module.qualname", so that nothing is imported
         for the types it names."""
-        super().__init__(name)
+        super().__init__(name, Meanings())
         self.hints = dict(hints or {})
         self.resolver = resolver
-        self.recipes: dict[Any, Recipe] = {}
-        self.values: dict[Any, Any] = {}
+        self.recipes = self.meanings.recipes
+        self.values = self.meanings.values
         self.overrides: dict[Any, Any] = {}
         self.sessions: dict[tuple[Any, Any], _Session] = {}
         self.locks: dict[Any, threading.RLock] = {}  # build_now's, one for each key
 
     def register(self, key: Any, recipe: Recipe) -> None:
-        self.values.pop(key, None)
-        self.recipes[key] = recipe
+        """How ``key`` is made. An error once it is built (RULE-35)."""
+        symbol = self._replaceable(key)
+        self.values.pop(symbol, None)
+        self.recipes[symbol] = recipe
+        self.meanings.changed()
 
     def provide(self, key: Any, value: Any) -> None:
         """``key`` resolves to ``value``, built by its caller and never torn down."""
-        self.recipes.pop(key, None)
-        self.values[key] = value
+        symbol = self._replaceable(key)
+        self.recipes.pop(symbol, None)
+        self.values[symbol] = value
+        self.meanings.changed()
+
+    def _replaceable(self, key: Any) -> Any:
+        symbol = symbol_of(key)
+        if symbol in self.building:
+            raise _being_built(symbol)
+        self.meanings.refuse_late(symbol)
+        return symbol
+
+    def set_default(self, key: Any, label: str) -> None:
+        """The type ``key`` alone means the one with ``label``, when several have a
+        label and none is without (RULE-26)."""
+        self.meanings.set_default(key, label)
 
     def knows(self, key: Any) -> bool:
+        """Whether anything provides ``key``'s type."""
         try:
-            return key in self.overrides or key in self.values or key in self.recipes
+            return key in self.overrides or self.meanings.knows(symbol_of(key))
         except TypeError:  # an unhashable annotation is never a key
             return False
 
     def lifetime_of(self, key: Any) -> str | None:
         """The lifetime ``key`` is built with, or None for a value or an override."""
-        if key in self.overrides or key in self.values:
+        if key in self.overrides:
             return None
-        recipe = self.recipes.get(key)
-        return recipe.lifetime if recipe else None
+        meaning = self.meanings.of(symbol_of(key))
+        if meaning is None or meaning.symbol in self.overrides:
+            return None
+        return meaning.recipe.lifetime if meaning.recipe else None
+
+    def _missing(self, key: Any) -> LookupError:
+        bare = type_of(key)
+        hint = self.hints.get(f"{getattr(bare, '__module__', '')}.{name_of(bare)}")
+        return LookupError(
+            f"{name_of(key)} is not registered with this {self.name}"
+            + (f": {hint}" if hint else "")
+        )
 
     async def resolve(self, key: Any, path: tuple[Any, ...] = ()) -> Any:
+        key = symbol_of(key)
         if key in self.overrides:
             return self.overrides[key]
-        if key in self.values:
-            return self.values[key]
-        if key not in self.recipes:
-            hint = self.hints.get(f"{getattr(key, '__module__', '')}.{name_of(key)}")
-            raise LookupError(
-                f"{name_of(key)} is not registered with this {self.name}"
-                + (f": {hint}" if hint else "")
-            )
-        if key in path:
-            raise _cycle((*path, key))
-        recipe, path = self.recipes[key], (*path, key)
+        meaning = self.meanings.of(key)
+        if meaning is None:
+            raise self._missing(key)
+        symbol, recipe = meaning
+        if symbol in self.overrides:
+            return self.overrides[symbol]
+        if recipe is None:
+            return self.values[symbol]
+        if symbol in path:
+            raise _cycle((*path, symbol))
+        if symbol in self.built and self.meanings.built.get(key) is meaning:
+            return self.built[symbol]  # as _once would, without a coroutine for it
+        value = await self._resolved(meaning, (*path, symbol))
+        self.meanings.handed_out(key, meaning)
+        return value
+
+    async def _resolved(self, meaning: Meaning, path: tuple[Any, ...]) -> Any:
+        key, recipe = meaning
         if recipe.lifetime == SINGLETON:
-            return await self._once(self, key, recipe, path)
+            return await self._once(self, meaning, path)
         if recipe.lifetime == SESSION:
-            return await self._session(key, recipe, path)
+            return await self._session(meaning, path)
         call = _CALL.get()
         if call is None or call.container is not self:  # no call: nothing to share
             return await self._build(key, recipe, path, self.stack)
@@ -279,13 +328,14 @@ class Container(_Keeper):
             call.built[key] = await self._build(key, recipe, path, call.stack)
         return call.built[key]
 
-    async def _once(self, keeper: _Keeper, key, recipe: Recipe, path) -> Any:
+    async def _once(self, keeper: _Keeper, meaning: Meaning, path) -> Any:
         """Built once into ``keeper``, however many ask for it at once (RULE-39).
 
         Each asker resolves what it needs, and the build starts when that is there. So
         no build waits for one that its factory's signature names, and whoever asks for
         a loop finds it in their own path (RULE-3).
         """
+        key, recipe = meaning
         if key in keeper.built:
             return keeper.built[key]
         if key not in keeper.building:
@@ -296,12 +346,16 @@ class Container(_Keeper):
             if key not in keeper.built and key not in keeper.building:
                 if keeper.closing or keeper.stack is not stack:  # kwargs has closed too
                     raise keeper._refusal(key)
-                _Kept(keeper, key, recipe.factory, kwargs)
+                _Kept(keeper, meaning, kwargs)
         if key in keeper.built:
             return keeper.built[key]
-        return await keeper.building[key].result(path)
+        kept = keeper.building[key]
+        if differs(kept.meaning, meaning):
+            raise _being_built(key)
+        return await kept.result(path)
 
-    async def _session(self, key: Any, recipe: Recipe, path: tuple[Any, ...]) -> Any:
+    async def _session(self, meaning: Meaning, path: tuple[Any, ...]) -> Any:
+        key, recipe = meaning
         slot = (recipe.by, await self.resolve(recipe.by, path))
         now = monotonic()
         stale = [
@@ -313,9 +367,9 @@ class Container(_Keeper):
             await self._end(stale)
         if self.closing:
             raise self._refusal(key)
-        session = self.sessions.setdefault(slot, _Session())
+        session = self.sessions.setdefault(slot, _Session(self.meanings))
         session.used, session.ttl = now, min(session.ttl, recipe.ttl)
-        return await self._once(session, key, recipe, path)
+        return await self._once(session, meaning, path)
 
     async def _build(self, key, recipe: Recipe, path, stack: AsyncExitStack) -> Any:
         """A transient, in its caller's task and context."""
@@ -338,20 +392,30 @@ class Container(_Keeper):
         parameter must have a default."""
         kwargs = {}
         for parameter in _parameters(factory):
-            wanted = _key_of(parameter.annotation)
-            if self.knows(wanted):
+            wanted = symbol_of(parameter.annotation)
+            if self._asks(wanted):
                 if check is not None:
                     check(wanted)
                 kwargs[parameter.name] = await self.resolve(wanted, path)
-            elif parameter.default is parameter.empty and parameter.kind not in (
-                parameter.VAR_POSITIONAL,
-                parameter.VAR_KEYWORD,
-            ):
-                raise TypeError(
-                    f"{name_of(factory)} needs {parameter.name!r}, "
-                    "which has no registered type and no default"
-                )
+            else:
+                self._leave_out(factory, parameter)
         return kwargs
+
+    def _asks(self, wanted: Any) -> bool:
+        """Whether a parameter is ours to fill. One with a label always is, so that a
+        label that nothing has is an error and never the parameter's default (RULE-27).
+        """
+        return self.knows(wanted) or label_of(wanted) is not None
+
+    def _leave_out(self, factory: Any, parameter: inspect.Parameter) -> None:
+        if parameter.default is parameter.empty and parameter.kind not in (
+            parameter.VAR_POSITIONAL,
+            parameter.VAR_KEYWORD,
+        ):
+            raise TypeError(
+                f"{name_of(factory)} needs {parameter.name!r}, "
+                "which has no registered type and no default"
+            )
 
     def build_now(self, factory: Any, path: tuple[Any, ...] = ()) -> Any:
         """``factory`` called with its registered-type parameters, with no event loop.
@@ -367,29 +431,34 @@ class Container(_Keeper):
     def _arguments_now(self, factory: Any, path: tuple[Any, ...]) -> dict[str, Any]:
         kwargs = {}
         for parameter in _parameters(factory):
-            wanted = _key_of(parameter.annotation)
-            if self.knows(wanted):
+            wanted = symbol_of(parameter.annotation)
+            if self._asks(wanted):
                 kwargs[parameter.name] = self._now(wanted, path)
-            elif parameter.default is parameter.empty and parameter.kind not in (
-                parameter.VAR_POSITIONAL,
-                parameter.VAR_KEYWORD,
-            ):
-                raise TypeError(
-                    f"{name_of(factory)} needs {parameter.name!r}, "
-                    "which has no registered type and no default"
-                )
+            else:
+                self._leave_out(factory, parameter)
         return kwargs
 
     def _now(self, key: Any, path: tuple[Any, ...]) -> Any:
         if key in self.overrides:
             return self.overrides[key]
-        if key in self.values:
-            return self.values[key]
+        meaning = self.meanings.of(key)
+        if meaning is None:
+            raise self._missing(key)
+        symbol, recipe = meaning
+        if symbol in self.overrides:
+            return self.overrides[symbol]
+        if recipe is None:
+            return self.values[symbol]
+        value = self._resolved_now(meaning, path)
+        self.meanings.handed_out(key, meaning)
+        return value
+
+    def _resolved_now(self, meaning: Meaning, path: tuple[Any, ...]) -> Any:
+        key, recipe = meaning
         if key in self.built:
             return self.built[key]
         if key in path:
             raise _cycle((*path, key))
-        recipe = self.recipes[key]
         if recipe.lifetime == SESSION:
             raise LookupError(
                 f"{name_of(key)} is a {SESSION}: it resolves only in a call"
@@ -446,13 +515,13 @@ class Container(_Keeper):
         return built
 
     def _check_order(self, key: Any, recipe: Recipe, wanted: Any) -> None:
-        other = self.recipes.get(wanted)
-        if other is None or wanted in self.overrides or wanted == recipe.by:
+        lifetime = self.lifetime_of(wanted)
+        if lifetime is None or wanted == symbol_of(recipe.by):
             return  # a value, an override or the session's own key: none expire
-        if _RANK[other.lifetime] < _RANK[recipe.lifetime]:
+        if _RANK[lifetime] < _RANK[recipe.lifetime]:
             raise TypeError(
                 f"{name_of(key)} is a {recipe.lifetime} and cannot depend on "
-                f"{name_of(wanted)}, a {other.lifetime}: a longer lifetime never "
+                f"{name_of(wanted)}, a {lifetime}: a longer lifetime never "
                 "depends on a shorter one"
             )
 
@@ -482,5 +551,6 @@ class Container(_Keeper):
                 await self._close()
             finally:
                 self.built.clear()
+                self.meanings.built.clear()
                 self.stack = AsyncExitStack()
                 self.closing = False
