@@ -76,7 +76,7 @@ def test_what_only_the_apps_file_imports_replaces_the_plugins(written):
     written.write("acme_app.own", plug + "@provide\ndef c() -> Client: return 'app'")
     ask = "@command\ndef ask(client: Client): SEEN.append(client)\n"
     written.write("acme_app.main", f"{plug}from acme_app import own\nSEEN=[]\n{ask}")
-    assert App("acme-app", file="acme_app.main").exec("ask") == 0
+    assert App("acme-app", file="acme_app.main").run("ask") == 0
     assert sys.modules["acme_app.main"].SEEN == ["app"]
 
 
@@ -120,46 +120,72 @@ def test_a_file_that_cannot_be_imported_is_an_error():
 )
 def test_a_command_gives_an_exit_code_or_is_printed(make, capsys, body, code, said):
     app, module = make(SERVER, f"@command\ndef list_all(feed: Feed): {body}")
-    assert app.exec("list-all") == code
+    assert app.run("list-all") == code
     assert capsys.readouterr().out == said
     assert module.SEEN == ["open", "closed"]  # and no server (RULE-20)
 
 
 def test_leaving_with_a_text_says_it_and_fails(make, capsys):
     app, _ = make("@command('leave')\nasync def x(): sys.exit('no such thing')")
-    assert app.exec("leave") == 1
+    assert app.run("leave") == 1
     assert capsys.readouterr().err == "no such thing\n"
 
 
 def test_a_command_that_fails_still_closes_everything(make):
     app, module = make("@command\ndef bad(feed: Feed): raise ValueError('bad')")
     with pytest.raises(ValueError, match="bad"):
-        app.exec("bad")
+        app.run("bad")
     assert module.SEEN == ["open", "closed"]
     with pytest.raises(ValueError, match="bad"):
-        app.exec("bad")  # and it can be used again
+        app.run("bad")  # and it can be used again
 
 
 def test_what_a_plugin_decorates_is_not_the_apps_command(written, make):
     written.load("plug", "from kubed.core import command\n@command\ndef sync(): ...")
     app, _ = make("@command\ndef check(): ...")
-    with pytest.raises(LookupError, match=r"no command 'sync': it has check$"):
-        app.exec("sync")
+    with pytest.raises(LookupError, match=r"no command 'sync': it has check, serve$"):
+        app.run("sync")
 
 
 def test_a_plugins_command_is_in_the_apps_group(written, make, tmp_path):
     written.write("plug", "def sync(): raise SystemExit(5)")
     dist(tmp_path, "plug", "commands.acme_app.kubed.io", {"sync": "plug:sync"})
     app, _ = make()
-    assert app.exec("sync") == 5
-    with pytest.raises(LookupError, match=r"it has sync$"):
-        app.exec("other")
+    assert app.run("sync") == 5
+    with pytest.raises(LookupError, match=r"it has serve, sync$"):
+        app.run("other")
 
 
 def test_two_commands_of_one_name_are_an_error(make):
     app, _ = make("@command('a')\ndef one(): ...\n@command('a')\ndef two(): ...")
-    with pytest.raises(LookupError, match=r"two commands 'a'.*one.*two"):
-        app.exec("a")
+    with pytest.raises(LookupError, match=r"Command labelled 'a' twice.*one.*two"):
+        app.run("a")
+
+
+def test_an_app_can_have_a_serve_of_its_own(make):
+    app, module = make(SERVER, "@command\ndef serve(): SEEN.append('mine')")
+    assert app.run("serve") == 0
+    assert module.SEEN == ["mine"]
+
+
+def test_what_the_container_does_not_fill_can_be_given(make, capsys):
+    app, _ = make("@command\ndef greet(feed: Feed, name: str): return f'hi {name}'")
+    assert app.run("greet", name="bob") == 0
+    assert capsys.readouterr().out == "hi bob\n"
+
+
+def test_a_command_is_a_thing_in_the_container(make):
+    app, _ = make("""
+        from typing import Annotated
+        from kubed.core import Label
+        from kubed.core.registry.running import Command
+        @command
+        def one(): return "one"
+        @command
+        def other(first: Annotated[Command, Label("one")]): SEEN.append(first.function())
+    """)
+    app.run("other")
+    assert sys.modules["acme_app.main"].SEEN == ["one"]
 
 
 def test_a_command_is_told_before_and_after(make):
@@ -172,7 +198,7 @@ def test_a_command_is_told_before_and_after(make):
         def bad(): raise ValueError
     """)
     with pytest.raises(ValueError):
-        app.exec("bad")
+        app.run("bad")
     starting, ended = module.SEEN
     assert (starting.command, ended.command) == ("bad", "bad")
     assert isinstance(ended.error, ValueError)
@@ -191,7 +217,7 @@ def test_serving_ends_in_order_when_it_is_told_to(make):
         def ends_it(app: App): app.stop()
         """,
     )
-    app.serve()
+    app.run("serve")
     assert module.SEEN == [
         "open",
         "serving",
@@ -206,7 +232,7 @@ def test_it_can_be_told_from_another_thread(make):
     app, module = make(SERVER)
     timer = threading.Timer(0.1, app.stop)
     timer.start()
-    app.serve()
+    app.run("serve")
     assert module.SEEN[-1] == "closed"
     app.stop()  # with nothing running, as a main function ends with it
 
@@ -222,7 +248,7 @@ def test_a_server_that_ends_by_itself_ends_the_app(make):
         @worker
         async def waits(): await asyncio.Event().wait()
     """)
-    app.serve()
+    app.run("serve")
     assert module.SEEN == ["end of input", "tick"]
 
 
@@ -235,7 +261,7 @@ def test_a_server_that_fails_is_the_error_and_the_rest_closes(make):
             async def stop(self): ...
     """)
     with pytest.raises(OSError, match="taken"):
-        app.serve()
+        app.run("serve")
     assert module.SEEN == ["open", "closed"]
 
 
@@ -254,17 +280,15 @@ def test_an_installed_server_is_served_and_several_need_a_name(written, make, tm
         dist(tmp_path, name, "servers.kubed.io", {name: f"serve_{name}:Mine"})
         app, _ = make()
         if name == "http":
-            app.serve()
-    with pytest.raises(LookupError, match=r"http or stdio: name one.*'http'"):
-        app.serve()
+            app.run("serve")
+    with pytest.raises(LookupError, match=r"http and stdio are installed"):
+        app.run("serve")
     assert "serve_stdio" not in sys.modules
-    app.serve("stdio")
-    assert sys.modules["serve_stdio"].SEEN == ["stdio"]
 
 
 def test_with_nothing_to_serve_it_says_so(make):
-    with pytest.raises(LookupError, match="acme-app has nothing to serve"):
-        make()[0].serve()
+    with pytest.raises(LookupError, match="there is nothing to serve"):
+        make()[0].run("serve")
 
 
 # -- workers ---------------------------------------------------------------------------
@@ -281,7 +305,7 @@ def test_a_worker_goes_round_and_a_failed_round_is_not_the_end(make, caplog):
             if len(SEEN) == 2: app.stop()
             if len(SEEN) == 1: raise ValueError("no answer")
     """)
-    app.serve()
+    app.run("serve")
     assert [
         ("poll", type(None)),
         ("poll", ValueError),
@@ -298,14 +322,14 @@ def test_a_round_starts_on_time_however_long_the_last_one_took(make):
             await asyncio.sleep(0.06)
             if len(SEEN) == 4: app.stop()
     """)
-    app.serve()
+    app.run("serve")
     assert 0.29 < module.SEEN[3] - module.SEEN[0] < 0.4
 
 
 def test_a_worker_whose_needs_cannot_be_met_stops_the_app(make):
     app, module = make(SERVER, "@worker(every=1)\ndef poll(port: int): ...")
     with pytest.raises(TypeError, match="'port'"):
-        app.serve()
+        app.run("serve")
     assert module.SEEN[-1] == "closed"
 
 
@@ -320,7 +344,7 @@ def test_the_round_that_has_begun_is_finished_and_a_waiting_one_is_not(make):
         async def waits(): await asyncio.Event().wait()
     """)
     began = time.monotonic()
-    app.serve()
+    app.run("serve")
     assert module.SEEN == ["finished"]
     assert time.monotonic() - began < 2
 
@@ -328,7 +352,7 @@ def test_the_round_that_has_begun_is_finished_and_a_waiting_one_is_not(make):
 def test_a_plugins_worker_does_not_start(written, make):
     written.load("plug", "from kubed.core import worker\n@worker\ndef spin(): ...")
     with pytest.raises(LookupError, match="nothing to serve"):
-        make()[0].serve()
+        make()[0].run("serve")
 
 
 def test_a_foreseen_failure_is_a_line_once_and_a_line_when_it_works_again(make, caplog):
@@ -343,7 +367,7 @@ def test_a_foreseen_failure_is_a_line_once_and_a_line_when_it_works_again(make, 
             if n == 8: app.stop()
     """)
     caplog.set_level("INFO", logger="kubed.core")
-    app.serve()
+    app.run("serve")
     said = [record.getMessage() for record in caplog.records]
     assert said[:3] == [
         "poll: no answer, try 2; host",
@@ -373,7 +397,7 @@ def test_what_hangs_is_cut_off_and_the_rest_still_closes(make):
     )
     began = time.monotonic()
     with pytest.raises(ExceptionGroup, match="Stopping"):
-        app.exec("go")
+        app.run("go")
     assert module.SEEN == ["open", "closed"]
     assert time.monotonic() - began < 1
 
@@ -393,7 +417,7 @@ def test_a_transient_that_nobody_ended_is_closed_in_time_too(make):
         stop_within=1.0,
     )
     with pytest.raises(TimeoutError, match="Lease took too long to stop"):
-        app.exec("go")
+        app.run("go")
     assert module.SEEN == ["open", "closed"]
 
 
@@ -411,7 +435,7 @@ def test_a_server_that_cannot_be_told_ends_in_time(make):
         stop_within=0.5,
     )
     with pytest.raises(TimeoutError, match="being answered took too long"):
-        app.serve()
+        app.run("serve")
     assert module.SEEN == ["open", "closed"]
 
 
@@ -437,7 +461,7 @@ def test_the_commands_own_error_is_the_one_that_comes_out(make, caplog):
         def go(feed: Feed, lease: Lease): raise Bad("first") from KeyError("its cause")
     """)
     with pytest.raises(module.Bad, match="first") as raised:
-        app.exec("go")
+        app.run("go")
     assert isinstance(raised.value.__cause__, KeyError)
     assert module.SEEN == ["open", "closed"]
     for where in ("the lease", "the hook", "stopping"):
@@ -457,7 +481,7 @@ def test_a_server_that_cannot_stop_lets_the_workers_finish(make):
             SEEN.append("finished")
     """)
     with pytest.raises(OSError, match="cannot stop"):
-        app.serve()
+        app.run("serve")
     assert module.SEEN == ["finished"]
 
 
@@ -492,11 +516,12 @@ def test_leaving_from_anywhere_closes_in_order(make, where):
             SEEN.append("stopping")
             {leaves["hook"]}
     """)
-    with pytest.raises(BaseException) as raised:
-        app.serve()
-    error = raised.value.exceptions[0] if where == "hook" else raised.value
-    assert isinstance(error, SystemExit)
-    assert error.code == 3
+    if where == "hook":
+        with pytest.raises(BaseExceptionGroup) as raised:
+            app.run("serve")
+        assert raised.value.exceptions[0].code == 3
+    else:
+        assert app.run("serve") == 3
     assert {
         "server": ["open", "stopping", "finished", "client closed", "closed"],
         "worker": ["open", "stopping", "client closed", "closed"],
@@ -515,7 +540,7 @@ def test_a_cancellation_that_nobody_asked_for_is_an_error(make):
             await task
     """)
     with pytest.raises(RuntimeError, match="was cancelled by something"):
-        app.exec("go")
+        app.run("go")
 
 
 def test_a_task_that_was_left_behind_opens_nothing_again(make):
@@ -528,24 +553,24 @@ def test_a_task_that_was_left_behind_opens_nothing_again(make):
             app.late = asyncio.create_task(late())
             await asyncio.sleep(0)
     """)
-    assert app.exec("go") == 0
+    assert app.run("go") == 0
     assert module.SEEN == ["open", "closed"]
     assert "the app is closing" in str(app.late.exception())
     app.stop()
-    assert app.exec("go") == 0  # it can be used again
+    assert app.run("go") == 0  # it can be used again
 
 
 @pytest.mark.parametrize("gives", ["0", "None", "-1", "'5'"])
 def test_a_time_between_rounds_has_to_be_one(make, gives):
     app, _ = make(f"def pace(): return {gives}\n@worker(every=pace)\ndef poll(): ...")
     with pytest.raises(ValueError, match="every of the worker poll gave"):
-        app.serve()
+        app.run("serve")
 
 
 @pytest.mark.parametrize(("code", "gives"), [("True", 1), ("False", 0), ("256", 0)])
 def test_leaving_gives_the_code_that_python_would(make, capsys, code, gives):
     app, _ = make(f"@command\ndef go(): sys.exit({code})")
-    assert app.exec("go") == gives
+    assert app.run("go") == gives
     assert capsys.readouterr().out == ""
 
 
@@ -559,7 +584,7 @@ def test_a_subclass_is_the_app_too(written):
         def go(one: App, two: Mine): raise SystemExit(5 if one is two else 6)
         """,
     )
-    assert module.Mine("acme", file="acme_app.main").exec("go") == 5
+    assert module.Mine("acme", file="acme_app.main").run("go") == 5
 
 
 # -- the main function, which is the app author's ----------------------------------------
@@ -587,7 +612,7 @@ def test_main_catches_what_was_foreseen_and_reports_it(
         def go(): raise {raised}
     """)
     with pytest.raises(KubedError) as caught:
-        app.exec("go")
+        app.run("go")
     assert app.report(caught.value) == code
     assert capsys.readouterr().err == said
 
@@ -606,7 +631,7 @@ def test_what_serves_reports_in_the_log(make, caplog, capsys):
             async def stop(self): ...
     """)
     with pytest.raises(KubedError) as caught:
-        app.serve()
+        app.run("serve")
     assert app.report(caught.value) == 1
     assert caplog.messages == ["acme-app ended: no answer; host"]
     assert capsys.readouterr().err == ""
@@ -619,7 +644,7 @@ def test_a_bug_beside_what_was_foreseen_is_a_bug(make):
         def go(): raise ExceptionGroup("some", [NotFound("one"), ValueError("bug")])
     """)
     with pytest.raises(ExceptionGroup):
-        app.exec("go")
+        app.run("go")
 
 
 def test_whoever_asks_gets_the_app_and_its_container(make):
@@ -628,7 +653,7 @@ def test_whoever_asks_gets_the_app_and_its_container(make):
         @command
         def go(app: App, container: Container): SEEN.append(app.container is container)
     """)
-    app.exec("go")
+    app.run("go")
     assert module.SEEN == [True]
 
 
@@ -643,7 +668,7 @@ SEEN = type("Said", (), {"append": staticmethod(say)})()
 def main():
     app = App("acme-app", stop_within=1.5)
     try:
-        return app.exec(sys.argv[1]) if sys.argv[1:] else app.serve()
+        return app.run(sys.argv[1]) if sys.argv[1:] else app.run("serve")
     except KubedError as error:
         return app.report(error)
 if __name__ == "__main__":
@@ -924,7 +949,7 @@ def test_a_thread_that_never_ends_does_not_keep_the_process(start):
 def test_the_signals_are_given_back(make):
     before = signal.getsignal(signal.SIGTERM)
     app, _ = make("@command\ndef go(): ...")
-    app.exec("go")
+    app.run("go")
     assert signal.getsignal(signal.SIGTERM) is before
 
 
@@ -933,7 +958,7 @@ def test_in_another_thread_it_leaves_the_signals_alone(make):
         "@command\ndef go(): SEEN.append(signal.getsignal(signal.SIGTERM))"
     )
     before = signal.getsignal(signal.SIGTERM)
-    thread = threading.Thread(target=app.exec, args=("go",))
+    thread = threading.Thread(target=app.run, args=("go",))
     thread.start()
     thread.join()
     assert [before] == module.SEEN

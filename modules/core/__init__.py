@@ -16,9 +16,8 @@ if TYPE_CHECKING:
         CommandEnded,
         CommandStarting,
         Exit,
-        RoundEnded,
-        RoundStarting,
     )
+    from .commands import RoundEnded, RoundStarting
     from .container import Container, Stopping
     from .errors import (
         Conflict,
@@ -100,7 +99,7 @@ _ERRORS = (
 _HOMES = {
     **dict.fromkeys(__all__, "registry"),
     **dict.fromkeys(("App", "CommandEnded", "CommandStarting", "Exit"), "app"),
-    **dict.fromkeys(("RoundEnded", "RoundStarting"), "app"),
+    **dict.fromkeys(("RoundEnded", "RoundStarting"), "commands"),
     "Server": "interfaces",
     **dict.fromkeys(_ERRORS, "errors"),
     **dict.fromkeys(("Container", "Stopping"), "container"),

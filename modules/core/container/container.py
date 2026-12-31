@@ -506,11 +506,13 @@ class Container(_Keeper):
         check=None,
         meaning: Meaning | None = None,
         told: Any = None,
+        given: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """``factory``'s needs, resolved; any other parameter must have a default. A
-        hook's own parameter gets ``told``, the moment."""
-        kwargs = {}
-        for name, wanted in self._asked(factory, meaning, told):
+        hook's own parameter gets ``told``, the moment. What is ``given`` by name is
+        nothing to resolve."""
+        kwargs = dict(given or {})
+        for name, wanted in self._asked(factory, meaning, told, kwargs):
             if wanted is told and told is not None:
                 kwargs[name] = told
             elif wanted is None:
@@ -530,13 +532,18 @@ class Container(_Keeper):
         return await self._resolved(below, (*path, below.symbol))
 
     def _asked(
-        self, factory: Any, meaning: Meaning | None, told: Any = None
+        self,
+        factory: Any,
+        meaning: Meaning | None,
+        told: Any = None,
+        given: Mapping[str, Any] | None = None,
     ) -> Iterator[tuple[str, Any]]:
         """The parameters of ``factory`` that are ours to fill, each with the symbol to
         fill it with, or None for one that may be ``None`` and that nothing fills. A
         wrapper's own is with the meaning of the one below, and a hook's with what it is
         ``told``."""
-        parameters = _parameters(factory)
+        # A list: what is resolved is added to what is given.
+        parameters = [p for p in _parameters(factory) if p.name not in (given or ())]
         below = meaning.below if meaning else None
         if below and all(need_of(p.annotation)[0] != meaning.wraps for p in parameters):
             name = name_of(meaning.wraps)

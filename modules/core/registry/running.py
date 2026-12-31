@@ -7,35 +7,52 @@ extension group, and nothing that a plugin brings starts by itself.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, TypeVar, overload
+from dataclasses import dataclass
+from typing import Annotated, Any, TypeVar, overload
 
+from . import registry
 from .hooks import check_called_once
-from .registry import Recorded
-from .symbols import name_of, place_of
+from .symbols import TRANSIENT, Label, name_of, place_of, symbol_of
 
 T = TypeVar("T", bound=Callable[..., Any])
 
 
-class Command(Recorded):
-    """A function that runs once, by its name."""
+@dataclass(frozen=True)
+class Command:
+    """A function that is run by its name, which is its label in the container."""
 
-    def __init__(self, function: Any, name: str) -> None:
-        super().__init__(function)
-        self.name = name
+    function: Any
+    name: str
 
 
-class Worker(Recorded):
+@dataclass(frozen=True)
+class Worker:
     """A function that is called round after round."""
 
-    def __init__(self, function: Any, every: Any) -> None:
-        super().__init__(function)
-        self.name = name_of(function)
-        self.every = every
+    function: Any
+    name: str
+    every: Any = None
 
 
-# Append-only, as CLASSIFIERS is.
-COMMANDS: list[Command] = []
-WORKERS: list[Worker] = []
+def _record(function: Any, label: str, thing: Any) -> None:
+    """Registers ``thing`` as it is, under its type and ``label``."""
+
+    def give() -> Any:
+        return thing
+
+    # What the container asks a factory: where it is from, and whether it is another.
+    give.__module__, give.__qualname__ = function.__module__, function.__qualname__
+    symbol = Annotated[type(thing), Label(label)]
+    registry.CLASSIFIERS.append(_Thing(function, symbol, give))
+
+
+class _Thing(registry.Classifier):
+    def __init__(self, function: Any, symbol: Any, give: Any) -> None:
+        super().__init__(function, symbol, TRANSIENT)
+        self.give = give
+
+    def _read(self) -> tuple[Any, Any]:
+        return symbol_of(self.given), self.give
 
 
 @overload
@@ -43,7 +60,7 @@ def command(function: T, /) -> T: ...
 @overload
 def command(name: str, /) -> Callable[[T], T]: ...
 def command(given: Any, /) -> Any:
-    """Has a function run by ``app.exec(name)``, with its needs filled.
+    """Has a function run by ``app.run(name)``, with its needs filled.
 
     Without a name it has the function's, with hyphens. What it returns is printed, and
     an ``Exit`` is the exit code.
@@ -51,7 +68,7 @@ def command(given: Any, /) -> Any:
 
     def record(function: T, name: str) -> T:
         _check(function, "@command")
-        COMMANDS.append(Command(function, name))
+        _record(function, name, Command(function, name))
         return function
 
     if isinstance(given, str):
@@ -77,7 +94,8 @@ def worker(function: Any = None, /, *, every: Any = None) -> Any:
 
     def record(function: T) -> T:
         _check(function, "@worker")
-        WORKERS.append(Worker(function, every))
+        thing = Worker(function, name_of(function), every)
+        _record(function, f"{function.__module__}.{thing.name}", thing)
         return function
 
     return record if function is None else record(function)

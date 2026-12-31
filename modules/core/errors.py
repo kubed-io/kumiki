@@ -6,6 +6,7 @@ registered. Each edge has a table of its own, from a kind to its answer.
 
 from __future__ import annotations
 
+import traceback
 from typing import Any, ClassVar, Self
 
 __all__ = [
@@ -115,3 +116,27 @@ def known(error: BaseException) -> list[KubedError]:
         return []
     parts = [known(each) for each in error.exceptions]
     return [each for part in parts for each in part] if all(parts) else []
+
+
+def more_of(error: KubedError) -> list[str]:
+    """What there is beside its message, for who runs the app."""
+    building = f"while building {error.building}" if error.building else None
+    return [each for each in (error.detail, building, _cause(error)) if each]
+
+
+def _cause(error: KubedError) -> str | None:
+    """What it was raised from, and where that was: a bug can be under it."""
+    cause = error.__cause__
+    if cause is None and not error.__suppress_context__:
+        cause = error.__context__
+    if cause is None or isinstance(cause, KubedError):
+        return _cause(cause) if cause else None
+    said = f"caused by {type(cause).__name__}: {cause}".rstrip(": ")
+    if at := traceback.extract_tb(cause.__traceback__):
+        said += f" ({at[-1].filename}:{at[-1].lineno})"
+    return " ".join(said.split())
+
+
+def in_full(error: KubedError) -> str:
+    """For who runs the app, in one line."""
+    return "; ".join([str(error), *more_of(error)])

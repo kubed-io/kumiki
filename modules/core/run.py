@@ -1,0 +1,101 @@
+"""One run of an app: the signals, and the time that it has to stop in."""
+
+from __future__ import annotations
+
+import asyncio
+import atexit
+import os
+import queue
+import signal
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from time import monotonic
+from typing import Any
+
+SIGNALS = (signal.SIGTERM, signal.SIGINT)
+
+
+class Run:
+    """One use of an app: whether it was told to stop, and the end that it must have.
+    What runs can ask for it.
+
+    A signal can come before there is a loop, and while the loop is held up. So what
+    ends the process is a thread, which is told through a queue, as that is safe in a
+    signal's handler.
+    """
+
+    def __init__(self, name: str, within: float) -> None:
+        self.name = name
+        self.within = within
+        self.told = False
+        self.serves = False  # its reader is a log, and not whoever typed a command
+        self.error: BaseException | None = None  # what it stops for
+        self.signal: int | None = None
+        self.reason = "it was told to"
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._event = asyncio.Event()
+        self._news: queue.SimpleQueue[float | None] = queue.SimpleQueue()
+        self._since: float | None = None
+
+    async def told_to_stop(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        if not self.told:
+            await self._event.wait()
+
+    def stop(self, error: BaseException | None = None) -> None:
+        """Tells it to stop, from any thread. ``error`` is why, and comes out at the end
+        before any other."""
+        self.told = True
+        self.error = self.error or error
+        self.stopping()
+        if self._loop is not None and not self._loop.is_closed():
+            self._loop.call_soon_threadsafe(self._event.set)
+
+    def stopping(self) -> float:
+        """Starts the time that is left, once, and says when that was."""
+        if self._since is None:
+            self._since = monotonic()
+            self._news.put(self._since)
+        return self._since
+
+    @contextmanager
+    def guarded(self) -> Iterator[None]:
+        """Handles the signals until everything is closed (RULE-47), and ends the
+        process when that takes too long. In any thread but the main one the process is
+        somebody else's, and it does neither."""
+        if threading.current_thread() is not threading.main_thread():
+            yield
+            return
+        threading.Thread(target=self._watch, daemon=True, name="stop-limit").start()
+        before = {each: signal.signal(each, self._signalled) for each in SIGNALS}
+        try:
+            yield
+        finally:
+            for each, handler in before.items():
+                signal.signal(each, handler)
+            if self.signal is None:
+                self._news.put(None)
+            else:  # it is to end, and a thread that waits for input can keep it
+                atexit.register(self._news.put, None)
+
+    def _signalled(self, number: int, _frame: Any) -> None:
+        if self.signal is not None:
+            os._exit(128 + number)
+        self.signal = number
+        self.reason = f"on {signal.Signals(number).name}"
+        self.stop()
+
+    def _watch(self) -> None:
+        """Ends the process at the deadline, unless ``None`` comes first: it is over."""
+        if (since := self._news.get()) is None:
+            return
+        while (left := since + self.within - monotonic()) > 0:
+            try:
+                if self._news.get(timeout=left) is None:
+                    return
+            except queue.Empty:
+                break
+        said = f"{self.name} hasn't stopped after {self.within:g} s: exiting\n"
+        os.write(2, said.encode())
+        os._exit(1)

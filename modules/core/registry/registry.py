@@ -74,7 +74,7 @@ class Classifier(Recorded):
         self.made = made
         self.wraps = wraps
         self.recipe: Recipe | None = None
-        self._given = symbol
+        self.given = symbol
         self._how = (lifetime, by, ttl)
 
     def read(self) -> Any:
@@ -88,10 +88,10 @@ class Classifier(Recorded):
     def _read(self) -> tuple[Any, Any]:
         made = self.made
         if inspect.isclass(made):
-            return symbol_of(made if self._given is None else self._given), made
+            return symbol_of(made if self.given is None else self.given), made
         inner = inspect.unwrap(made)
         yields = inspect.isgeneratorfunction(inner) or inspect.isasyncgenfunction(inner)
-        gives, origin = self._given, None
+        gives, origin = self.given, None
         if gives is None:
             gives = returned(made)
             origin = typing.get_origin(gives)

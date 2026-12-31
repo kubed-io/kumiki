@@ -55,6 +55,7 @@ package-dir = { "kubed.core" = "." }
 packages = [
   "kubed.core",
   "kubed.core.interfaces",
+  "kubed.core.commands",
   "kubed.core.container",
   "kubed.core.registry",
   "kubed.core.extensions",
