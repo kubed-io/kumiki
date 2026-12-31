@@ -18,12 +18,6 @@ from .meanings import Meanings
 
 
 @dataclass(frozen=True)
-class Starting:
-    """The app is about to run a command, and hasn't looked for it yet. A plugin that is
-    loaded at this moment is told of it too."""
-
-
-@dataclass(frozen=True)
 class Stopping:
     """The container was told to close, and nothing is closed yet."""
 
@@ -60,36 +54,37 @@ class Hooks:
         self.brought = [each for each in self.brought if each[0] is not plugin]
 
     def next(
-        self, moment: type, things: Iterable[Any], called: dict[tuple[int, str], Found]
+        self, moment: Any, things: Iterable[Any], called: dict[tuple[int, str], Found]
     ) -> Found | None:
         """The one to call now, of those that aren't in ``called``. It is worked out for
         each, since the one before may have loaded a plugin that brings more."""
-        left = [f for f in self.of(moment, things) if f.key not in called]
+        left = [f for f in self._of(moment, things) if f.key not in called]
         if not left:
             return None
         left.sort(key=lambda found: found.order)
         return left[-1 if getattr(moment, "last_first", False) else 0]
 
-    def of(self, moment: type, things: Iterable[Any]) -> Iterator[Found]:
+    def _of(self, moment: Any, things: Iterable[Any]) -> Iterator[Found]:
+        def meant(kind: type, names: hooks.Names) -> bool:
+            return kind is type(moment) and (names is None or moment.command in names)
+
         for each in self.run:
-            if each.moment is moment:
+            if meant(each.moment, each.names):
                 yield Found((-1, "", each.number), each.function, each)
         for plugin, each in self.brought:
-            if each.moment is moment:
+            if meant(each.moment, each.names):
                 place = self.meanings.place(plugin.__module__)
                 yield Found((*place, each.number), each.function, each)
         for each in list(hooks.HOOKS):
-            if (
-                each.moment is moment
-                and each.live
-                and self.meanings.counts(each.module)
-            ):
+            if not meant(each.moment, each.names) or not each.live:
+                continue
+            if self.meanings.counts(each.module):
                 place = self.meanings.place(each.module)
                 yield Found((*place, each.number), each.function, each)
         for thing in things:
             for name, module, marks in _methods(type(thing)):
-                for marked, number in marks:
-                    if marked is moment:
+                for kind, number, names in marks:
+                    if meant(kind, names):
                         order = (*self.meanings.place(module), number)
                         yield Found(order, getattr(thing, name), thing, name)
 

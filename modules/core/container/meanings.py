@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import inspect
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from typing import Annotated, Any, NamedTuple
 
@@ -226,6 +226,44 @@ class Meanings:
             and self._for_one_call(each, seen)
             for each in needs
         )
+
+    def takers(
+        self, builds: Iterable[Any], needs: Iterable[Any]
+    ) -> Iterator[tuple[str, list[Input]]]:
+        """Who takes something from the line while ``builds`` and ``needs`` are built,
+        and what, in the order that they are. Builds nothing."""
+        seen: set[Any] = set()
+
+        def takes(cls: Any) -> Iterator[tuple[str, list[Input]]]:
+            if cls in seen:
+                return
+            seen.add(cls)
+            for parameter in _parameters(cls):
+                wanted = need_of(parameter.annotation)[0]
+                if is_candidate(wanted) and self._not_shared(wanted):
+                    yield from takes(wanted)
+            if inputs := inputs_of(cls):
+                yield name_of(cls), inputs
+
+        for each in builds:
+            yield from takes(each)
+        for each in needs:
+            if is_candidate(each) and self._not_shared(each):
+                yield from takes(each)
+            for cls in self._built_for(each):
+                yield from takes(cls)
+
+    def _built_for(self, key: Any) -> Iterable[Any]:
+        """The classes that are built for ``key`` when it is called, as for a command
+        that is a method."""
+        if label_of(key) is None:
+            return ()
+        try:
+            meaning = self.of(key)
+        except LookupError:  # for whoever builds it
+            return ()
+        factory = meaning.recipe.factory if meaning and meaning.recipe else None
+        return getattr(factory, "__kubed_builds__", ())
 
     def flags_of(self, cls: Any, seen: set[Any] | None = None) -> list[Input]:
         """The flags that building ``cls`` takes from the line: its own, and those of

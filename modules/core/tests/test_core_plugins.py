@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import logging
 
 import pytest
 from entrypoint_dists import dist
@@ -25,12 +24,12 @@ class Extra: ...
 # A package with its plugin in plugin.py, two files, and a sub-plugin that it doesn't list.
 BROKER = {
     "broker.plugin": """
-        from kubed.core import Plugin, Starting, Stopping, hook
+        from kubed.core import Plugin, Stopping, before, hook
         from test_core_plugins import SEEN
         from . import client, orm, extra
         class Broker(Plugin):
             def on_load(self): SEEN.append("on_load")
-            @hook(Starting)
+            @before()
             async def start(self): SEEN.append("starting")
             @hook(Stopping)
             def stop(self): SEEN.append("stopping")
@@ -63,7 +62,7 @@ BROKER = {
     """,
 }
 MAIN = """
-from kubed.core import App, Container, Plugins, Starting, command, hook
+from kubed.core import App, Container, Plugins, before, command
 from sdk import Client, Extra, Orm
 @command
 def idle(): return "idle"
@@ -156,7 +155,7 @@ async def test_two_apps_share_nothing_but_what_was_imported(make):
     "source",
     [
         """
-@hook(Starting)
+@before("send")
 async def choose(plugins: Plugins): plugins.load("broker")
 """,
         """
@@ -169,16 +168,14 @@ async def late(chooser: Chooser, container: Container):
     return (await container.get(Client)).url
 """,
     ],
-    ids=["at Starting", "while something is built"],
+    ids=["before a command", "while something is built"],
 )
-def test_anything_can_decide(make, capsys, caplog, source):
+def test_anything_can_decide(make, capsys, source):
     app, _ = make(source, autoload=False)
     late = "late" in source
-    with caplog.at_level(logging.WARNING):
-        assert app.run("late" if late else "send") == 0
+    assert app.run("late" if late else "send") == 0
     assert capsys.readouterr().out == "broker\n"
     assert ("starting" in SEEN) is not late  # told of it too, unless that was over
-    assert ("Broker is loaded after the app started" in caplog.text) is late
 
 
 def test_what_the_app_has_goes_before_a_plugins_whatever_way_it_came(make):
@@ -240,7 +237,7 @@ def test_a_failed_load_takes_back_its_own_and_nothing_else(make, written):
         "plug",
         """
         from typing import Annotated
-        from kubed.core import Label, Plugin, Plugins, Starting, hook
+        from kubed.core import CommandStarting, Label, Plugin, Plugins, before
         from sdk import Extra
         from test_core_plugins import SEEN
         class Bad(Plugin):
@@ -249,9 +246,9 @@ def test_a_failed_load_takes_back_its_own_and_nothing_else(make, written):
                 self.container.provide(Annotated[Extra, Label("a")], "a")
                 self.container.provide(Annotated[Extra, Label("b")], "b")
                 self.container.set_default(Extra, "a")
-                self.container.hook(Starting, told)
+                self.container.hook(CommandStarting, told)
                 raise ValueError("no")
-            @hook(Starting)
+            @before()
             def too(self): SEEN.append("bad")
         def told(): SEEN.append("bad")
         """,

@@ -20,16 +20,15 @@ import asyncio
 import logging
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
 from enum import IntEnum
 from importlib import import_module
 from typing import Any, TypeVar
 
 from . import serving  # noqa: F401 - what the core brings is registered there
 from .container.container import Container
-from .container.hooks import Starting, Stopping
+from .container.hooks import Stopping
 from .container.limit import LIMIT, Limit, held
-from .container.moments import also, between, collected
+from .container.moments import also, collected
 from .container.plain import package_of
 from .errors import Invalid, KubedError, Missing, SetupError, in_full, known, more_of
 from .interfaces import Server
@@ -37,7 +36,14 @@ from .plugins import Plugins
 from .registry import registry
 from .registry.inputs import Arguments
 from .registry.plugin import Plugin
-from .registry.running import Command, Worker, classified, implied
+from .registry.running import (
+    Command,
+    CommandEnded,
+    CommandStarting,
+    Worker,
+    classified,
+    implied,
+)
 from .run import Run
 
 P = TypeVar("P", bound=Plugin)
@@ -50,21 +56,6 @@ __all__ = [
 ]
 
 log = logging.getLogger("kubed.core")
-
-
-@dataclass(frozen=True)
-class CommandStarting:
-    """A command is about to run. When a hook fails, it doesn't."""
-
-    command: str
-
-
-@dataclass(frozen=True)
-class CommandEnded:
-    """A command has run. ``error`` is why it failed."""
-
-    command: str
-    error: BaseException | None = None
 
 
 class Exit(IntEnum):
@@ -178,7 +169,7 @@ class App:
                 return asyncio.run(self._life(run, what))
         finally:
             self._run, self._serves = None, run.serves
-            self.plugins.started = False
+            run.told = True  # for what was left behind
             self.container.values.pop(Arguments, None)  # the line was for this run
             self.container.closing = False
 
@@ -234,9 +225,6 @@ class App:
 
     async def _running(self, words: tuple[str, ...], given: dict[str, Any]) -> int:
         box, failed = self.container, None
-        self.plugins.started = False
-        await box.tell(Starting())
-        self.plugins.started = True
         names = list(dict.fromkeys(n.partition(" ")[0] for n in box.names(Command)))
         name = words[0] if words else ""
         if name not in names:
@@ -246,15 +234,7 @@ class App:
             async with box.in_call():
                 try:
                     command = await box.get(Command, name)
-                    kwargs = await command.filled(**given)
-                    if self._run is None or self._run.told:  # and the loop was held up
-                        await asyncio.Event().wait()  # until this is cancelled
-                    result = await between(
-                        box,
-                        lambda: command.called(kwargs),
-                        CommandStarting(name),
-                        lambda error=None: CommandEnded(name, error),
-                    )
+                    result = await command(**given)
                 except BaseException as error:
                     failed = error
                     raise

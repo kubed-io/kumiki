@@ -798,7 +798,7 @@ class Container(_Keeper):
         """
         errors: list[BaseException] = []
         called: dict[tuple[int, str], Found] = {}
-        while found := self.hooks.next(type(moment), self._there(), called):
+        while found := self.hooks.next(moment, self._there(), called):
             called[found.key] = found
             task = asyncio.current_task()
             cancels = task.cancelling() if task else 0

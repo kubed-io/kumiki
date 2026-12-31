@@ -17,7 +17,7 @@ if TYPE_CHECKING:
         CommandStarting,
         Exit,
     )
-    from .container import Container, Starting, Stopping
+    from .container import Container, Stopping
     from .errors import (
         Conflict,
         Denied,
@@ -41,6 +41,8 @@ if TYPE_CHECKING:
         Label,
         Plugin,
         Recipe,
+        after,
+        before,
         command,
         commands,
         hook,
@@ -86,9 +88,10 @@ __all__ = [
     "RoundStarting",
     "Server",
     "SetupError",
-    "Starting",
     "Stopping",
     "Unavailable",
+    "after",
+    "before",
     "command",
     "commands",
     "hook",
@@ -120,7 +123,7 @@ _HOMES = {
     "Plugins": "plugins",
     "Server": "interfaces",
     **dict.fromkeys(_ERRORS, "errors"),
-    **dict.fromkeys(("Container", "Starting", "Stopping"), "container"),
+    **dict.fromkeys(("Container", "Stopping"), "container"),
     **dict.fromkeys(("Group", "Implementations"), "extensions"),
     **dict.fromkeys(("Connection", "ConnectionProvider", "Connections"), "resources"),
 }

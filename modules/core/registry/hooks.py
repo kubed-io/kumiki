@@ -16,8 +16,9 @@ from .registry import Recorded
 from .symbols import name_of
 
 T = TypeVar("T")
+Names = frozenset[str] | None
 
-MARK = "__kubed_hooks__"  # on a method: its moments, each with its number
+MARK = "__kubed_hooks__"  # on a method: its moments, each with its number and commands
 
 _NUMBERS = itertools.count()  # within a module, the order that it is written in
 
@@ -25,9 +26,10 @@ _NUMBERS = itertools.count()  # within a module, the order that it is written in
 class Hook(Recorded):
     """A function that is called at ``moment``, as it was written or put on a run."""
 
-    def __init__(self, moment: type, function: Any) -> None:
+    def __init__(self, moment: type, function: Any, names: Names = None) -> None:
         super().__init__(function)
         self.moment = moment
+        self.names = names
         self.number = next(_NUMBERS)
 
 
@@ -44,21 +46,26 @@ def hook(moment: type) -> Callable[[T], T]:
     overrides it is called.
     """
     check_moment(moment, "@hook")
+    return hooked(moment, None, "@hook")
+
+
+def hooked(moment: type, names: Names, said: str) -> Callable[[T], T]:
+    """``@hook(moment)``, for the commands ``names`` alone when there are any."""
 
     def record(made: T) -> T:
         inner = made.__func__ if isinstance(made, (classmethod, staticmethod)) else made
-        check_called_once(inner, "@hook")
+        check_called_once(inner, said)
         outer = getattr(inner, "__qualname__", "").rpartition(".")[0]
         if not hasattr(inner, "__qualname__") or outer.endswith("<locals>"):
             raise TypeError(
-                f"{name_of(inner)} is defined inside a function, and @hook is for what "
-                "a module or a class defines: use container.hook(...) for it"
+                f"{name_of(inner)} is defined inside a function, and {said} is for "
+                "what a module or a class defines: use container.hook(...) for it"
             )
         if outer:
-            marks = (*vars(inner).get(MARK, ()), (moment, next(_NUMBERS)))
+            marks = (*vars(inner).get(MARK, ()), (moment, next(_NUMBERS), names))
             setattr(inner, MARK, marks)
         else:
-            HOOKS.append(Hook(moment, inner))
+            HOOKS.append(Hook(moment, inner, names))
         return made
 
     return record

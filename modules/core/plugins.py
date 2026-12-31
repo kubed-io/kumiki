@@ -3,21 +3,17 @@
 from __future__ import annotations
 
 import inspect
-import logging
 import sys
 import threading
 from importlib import metadata
 from typing import Any, TypeVar
 
 from .container import Container
-from .container.hooks import Starting
 from .errors import BrokenPlugin, Missing, Miswired
 from .extensions.groups import _dist
 from .registry.plugin import BRINGING, Plugin
 from .registry.registry import provided_by
 from .registry.symbols import name_of, place_of
-
-log = logging.getLogger("kubed.core")
 
 GROUP = "plugins.kubed.io"
 
@@ -26,12 +22,11 @@ P = TypeVar("P", bound=Plugin)
 
 class Plugins:
     """The loader. It is in the container, so whatever decides what is loaded can need
-    it: a hook on ``Starting``, a command, or a client while it is built."""
+    it: a hook before a command, a command, or a client while it is built."""
 
     def __init__(self, container: Container) -> None:
         self.container = container
         self.loaded: dict[type[Plugin], Plugin] = {}
-        self.started = False
         self._lock = threading.RLock()
         self._making: set[type] = set()
         self._points: dict[str, list[metadata.EntryPoint]] | None = None
@@ -67,7 +62,6 @@ class Plugins:
                 "belongs in on_load, when it is there"
             )
         meanings, hooks = self.container.meanings, self.container.hooks
-        before = len(self._starts())
         token = BRINGING.set(cls)
         self._making.add(cls)
         try:
@@ -87,20 +81,11 @@ class Plugins:
         finally:
             self._making.discard(cls)
             BRINGING.reset(token)
-        if self.started and len(self._starts()) > before:
-            log.warning(
-                "%s is loaded after the app started, so its hooks on Starting aren't "
-                "called",
-                name_of(cls),
-            )
 
     def left(self) -> list[str]:
         """The names of those that are installed and not loaded."""
         listed = self._listed().items()
         return [n for n, points in listed if _there(points[0]) not in self.loaded]
-
-    def _starts(self) -> list[Any]:
-        return list(self.container.hooks.of(Starting, self.loaded.values()))
 
     def _listed(self) -> dict[str, list[metadata.EntryPoint]]:
         if self._points is None:
@@ -145,5 +130,5 @@ def _check(cls: type[Plugin]) -> None:
     if inspect.iscoroutinefunction(cls.on_load):
         raise Miswired(
             f"on_load of {place_of(cls)} is async, and nothing waits when a plugin is "
-            "loaded. A method with @hook(Starting) can be"
+            "loaded. A method with @before() can be"
         )

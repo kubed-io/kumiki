@@ -6,7 +6,7 @@ from .hooks import hook
 from .inputs import Arguments
 from .plugin import Plugin
 from .registry import Classifier, provide, wrap
-from .running import Command, command, commands, worker
+from .running import Command, after, before, command, commands, worker
 from .symbols import SESSION, SINGLETON, TRANSIENT, Host, Label, Recipe, name_of
 from .traits import trait_of, traits
 
@@ -21,6 +21,8 @@ __all__ = [
     "Label",
     "Plugin",
     "Recipe",
+    "after",
+    "before",
     "command",
     "commands",
     "hook",

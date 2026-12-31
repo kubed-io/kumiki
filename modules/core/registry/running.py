@@ -6,8 +6,9 @@ extension group, and nothing that a plugin brings starts by itself.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import Annotated, Any, TypeVar, overload
 
@@ -16,13 +17,30 @@ from ..interfaces import Server
 from ..run import Run
 from . import registry
 from .annotations import TRAITS, _parameters, kit_of
-from .hooks import check_called_once
-from .inputs import Arguments
-from .symbols import TRANSIENT, Label, name_of, need_of, place_of, symbol_of
+from .hooks import check_called_once, hooked
+from .inputs import Arguments, input_of
+from .symbols import TRANSIENT, Label, label_of, name_of, need_of, place_of, symbol_of
 from .traits import TRAIT, check_trait, is_trait, lent, trait_of
 
 T = TypeVar("T", bound=Callable[..., Any])
 C = TypeVar("C")
+F = TypeVar("F")
+
+
+@dataclass(frozen=True)
+class CommandStarting:
+    """A command is about to run, and nothing that it needs is built. When a hook fails,
+    it doesn't run."""
+
+    command: str
+
+
+@dataclass(frozen=True)
+class CommandEnded:
+    """A command has run. ``error`` is why it failed."""
+
+    command: str
+    error: BaseException | None = None
 
 
 class Command:
@@ -30,46 +48,85 @@ class Command:
     gets one doesn't care which, and calls it.
 
     What it is called with goes first. The rest is found: an input on the command line,
-    in its env var or by its default, and a need in the container.
+    in its env var or by its default, and a need in the container. The line is checked
+    before anything else, so a mistake in it opens nothing. Then the hooks before it are
+    called, and only then is what it needs built (RULE-77).
     """
 
-    def __init__(self, function: Any, name: str, container: Any = None) -> None:
+    def __init__(
+        self,
+        function: Any,
+        name: str,
+        container: Any = None,
+        *,
+        builds: Iterable[type] = (),
+        bind: Callable[[], Awaitable[Any]] | None = None,
+        method: bool = False,
+        stands_in: bool = False,
+    ) -> None:
         self.function = function
         self.name = name
         self._container = container
-
-    async def filled(self, *args: Any, **given: Any) -> dict[str, Any]:
-        """Everything that it is to be called with."""
-        names = [p.name for p in _parameters(self.function)]
-        if len(args) > len(names):
-            raise TypeError(f"{self.name} takes {len(names)} arguments")
-        given = {**dict(zip(names, args, strict=False)), **given}
-        box = self._container
-        kwargs = await box._arguments(
-            self.function, (), box._refuse_session, given=given, who=self.name
-        )
-        open_to_more = any(
-            need_of(each.annotation)[0] is Arguments
-            for each in _parameters(self.function)
-        )
-        if not open_to_more and (line := box.values.get(Arguments)):
-            line.end(self.name)
-        return kwargs
-
-    async def called(self, kwargs: dict[str, Any]) -> Any:
-        """What it gives. While one that isn't async runs, nothing else does, so a
-        signal has to break into it."""
-        run = self._container.values.get(Run)
-        inner = inspect.unwrap(getattr(self.function, "__func__", self.function))
-        if run is None or inspect.iscoroutinefunction(inner):
-            found = self.function(**kwargs)
-        else:
-            with run.breakable():
-                found = self.function(**kwargs)
-        return await found if inspect.isawaitable(found) else found
+        self._builds = builds  # the classes that are built for it
+        self._bind = bind  # builds them, and gives what to call for ``function``
+        self._method = method  # ``function`` has a parameter for its object
+        self._stands_in = stands_in  # for others, so nobody's hook is about it
 
     async def __call__(self, *args: Any, **given: Any) -> Any:
-        return await self.called(await self.filled(*args, **given))
+        from ..container.moments import between
+
+        parameters = self._parameters()
+        if len(args) > len(parameters):
+            raise TypeError(f"{self.name} takes {len(parameters)} arguments")
+        given = {**dict(zip([p.name for p in parameters], args, strict=False)), **given}
+        self._check_line(parameters, given)
+        if self._stands_in:
+            return await self._run(given)
+        return await between(
+            self._container,
+            lambda: self._run(given),
+            CommandStarting(self.name),
+            lambda error=None: CommandEnded(self.name, error),
+        )
+
+    def _parameters(self) -> list[inspect.Parameter]:
+        """Those that somebody fills: not the object that a method is called on."""
+        found = _parameters(self.function)
+        return found[1:] if self._method else found
+
+    def _check_line(
+        self, parameters: list[inspect.Parameter], given: dict[str, Any]
+    ) -> None:
+        """Reads all that it takes from the line, which keeps it for whoever is built,
+        and an error when some of it is wrong or something is left."""
+        box = self._container
+        line = box.values.get(Arguments) or Arguments()
+        left = [each for each in parameters if each.name not in given]
+        needs = [need_of(each.annotation)[0] for each in left]
+        for who, inputs in box.meanings.takers(self._builds, needs):
+            line.take(who, inputs)
+        line.take(self.name, [each for p in left if (each := input_of(p)) is not None])
+        if all(need_of(each.annotation)[0] is not Arguments for each in parameters):
+            line.end(self.name)
+
+    async def _run(self, given: dict[str, Any]) -> Any:
+        """What it gives. While one that isn't async runs, nothing else does, so a
+        signal has to break into it."""
+        box = self._container
+        function = await self._bind() if self._bind else self.function
+        kwargs = await box._arguments(
+            function, (), box._refuse_session, given=given, who=self.name
+        )
+        run = box.values.get(Run)
+        if run is not None and run.told:  # while the loop was held up
+            await asyncio.Event().wait()  # until this is cancelled
+        inner = inspect.unwrap(getattr(function, "__func__", function))
+        if run is None or inspect.iscoroutinefunction(inner):
+            found = function(**kwargs)
+        else:
+            with run.breakable():
+                found = function(**kwargs)
+        return await found if inspect.isawaitable(found) else found
 
 
 @dataclass(frozen=True)
@@ -177,7 +234,7 @@ def implied(prefix: str) -> registry.Classifier:
         return await found(**given)
 
     choose.__annotations__ = {"box": registry.THE_CONTAINER, "line": Arguments}
-    return _Made(choose, prefix, None)
+    return _Made(choose, prefix, None, stands_in=True)
 
 
 def _own(cls: type) -> list[str]:
@@ -235,33 +292,48 @@ class _Made(registry.Classifier):
         owner: type | None,
         attribute: str = "",
         trait: type | None = None,
+        stands_in: bool = False,
     ) -> None:
         super().__init__(made, Annotated[Command, Label(label)], TRANSIENT)
-        self.owner = owner
+        self.owner, self.attribute = owner, attribute
 
-        async def give(container: Any, owner: Any = None, kit: Any = None) -> Command:
-            function = made
+        def give(container: Any) -> Command:
             if trait is not None:  # a plugin adds it to a class of somebody else
                 host = _owner(container, trait, label)
-                made_for = await container.resolve(host, (), host)
-                function = lent(made_for, trait, kit and kit.needs)
-            elif owner is not None:
-                function = getattr(owner, attribute)
-                if (origin := getattr(function, TRAIT, None)) is not None:
-                    function = getattr(trait_of(owner, origin), attribute)
-            return Command(function, label, container)
 
-        needs = [("container", registry.THE_CONTAINER)]
-        if owner is not None:
-            needs.append(("owner", owner))
-        if trait is not None and (kit := kit_of(trait)) is not None:
-            needs.append(("kit", kit))
-        give.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
-            [
-                inspect.Parameter(n, inspect.Parameter.KEYWORD_ONLY, annotation=a)
-                for n, a in needs
-            ]
-        )
+                async def lend() -> Any:
+                    kit = kit_of(trait)
+                    needs = await container._arguments(kit, ()) if kit else None
+                    made_for = await container.resolve(host, (), host)
+                    return lent(made_for, trait, needs)
+
+                builds = [each for each in (host, kit_of(trait)) if each]
+                call = trait.__call__  # type: ignore[operator]
+                return Command(
+                    call, label, container, builds=builds, bind=lend, method=True
+                )
+            if owner is None:
+                return Command(made, label, container, stands_in=stands_in)
+
+            async def bind() -> Any:
+                thing = await container.resolve(owner, (), owner)
+                function = getattr(thing, attribute)
+                if (origin := getattr(function, TRAIT, None)) is not None:
+                    function = getattr(trait_of(thing, origin), attribute)
+                return function
+
+            found = inspect.getattr_static(owner, attribute)
+            return Command(
+                getattr(owner, attribute),
+                label,
+                container,
+                builds=[owner],
+                bind=bind,
+                method=not _is_method(found),
+            )
+
+        give.__annotations__ = {"container": registry.THE_CONTAINER}
+        give.__kubed_builds__ = (owner,) if owner else ()  # type: ignore[attr-defined]
         # What the container asks a factory: where it is from, and for whom it asks.
         give.__kubed_home__ = made.__module__  # type: ignore[attr-defined]
         give.__module__ = made.__module__
@@ -270,6 +342,11 @@ class _Made(registry.Classifier):
 
     def _read(self) -> tuple[Any, Any]:
         return symbol_of(self.given), self.give
+
+    def is_made_of(self, made: Any) -> bool:
+        if self.owner is None or self.attribute == "__call__":
+            return self.made is made
+        return getattr(self.owner, self.attribute, None) is made
 
 
 def _thing(function: Any, label: str, thing: Any) -> registry.Classifier:
@@ -360,6 +437,41 @@ def commands(*given: Any) -> Any:
     if given and inspect.isclass(given[0]):
         return record(given[0], ())
     return lambda cls: record(cls, given)
+
+
+def before(*commands: Any) -> Callable[[F], F]:
+    """Has a function, or a method, called before a command runs: ``@before("serve")``,
+    or by the function that is one, ``@before(serve)``. With none it is for every
+    command.
+
+    It is a hook on ``CommandStarting``, so its needs are filled. Nothing that the
+    command needs is built yet, and when this fails, the command doesn't run.
+    """
+    return hooked(CommandStarting, _names_of(commands, "@before"), "@before")
+
+
+def after(*commands: Any) -> Callable[[F], F]:
+    """Has a function, or a method, called after a command ran, as ``before`` does. It
+    is called when the command failed too: a parameter of the type ``CommandEnded`` has
+    the ``error``."""
+    return hooked(CommandEnded, _names_of(commands, "@after"), "@after")
+
+
+def _names_of(commands: tuple[Any, ...], said: str) -> frozenset[str] | None:
+    found: set[str] = set()
+    for each in commands:
+        if isinstance(each, str):
+            found.add(each)
+            continue
+        there = [c for c in list(registry.CLASSIFIERS) if isinstance(c, _Made)]
+        names = {label_of(c.given) or "" for c in there if c.is_made_of(each)}
+        if not names:
+            raise TypeError(
+                f"{place_of(each)} is no command, so far: {said} takes the name of "
+                "one, or what has @command above it"
+            )
+        found |= names
+    return frozenset(found) or None
 
 
 @overload
