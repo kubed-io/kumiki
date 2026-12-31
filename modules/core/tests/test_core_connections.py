@@ -16,7 +16,14 @@ from vault_provider import Vault
 
 from kubed.config import ConfigError
 from kubed.config.references.resolver import Resolver
-from kubed.core import SINGLETON, Connection, Connections, Container, Recipe
+from kubed.core import (
+    SINGLETON,
+    Connection,
+    Connections,
+    Container,
+    NotFound,
+    Recipe,
+)
 from kubed.core.resources.connections import PROVIDERS
 
 pytestmark = pytest.mark.unit
@@ -224,7 +231,7 @@ def test_a_provider_takes_what_it_asks_for():
             connections.read("b://x", rule=None)
     assert str(caught.value) == (
         "b://x: providers.mcp.kubed.io: 'pool' can't be built "
-        "(an added implementation): LookupError"
+        "(an added implementation): Missing"
     )
 
 
@@ -248,7 +255,7 @@ def test_a_provider_that_wont_import_names_its_distribution(
         connections.read("op://x", rule=None)
     assert str(caught.value) == (
         "op://x: providers.mcp.kubed.io: 'broken' can't be built "
-        "(registered by demo-broken): ImportError"
+        "(registered by demo-broken): BrokenPlugin"
     )
 
 
@@ -278,6 +285,7 @@ def _no_env(url: str) -> str | None:
         ("op://v", "text", _raise, "the rule raised RuntimeError"),
         ("ENV://A", None, _no_env, "refused: env is closed"),
         ("op://v", LookupError("MARK"), None, "nothing found"),
+        ("op://v", NotFound("MARK"), None, "nothing found"),
         (
             "op://v",
             PermissionError("MARK"),

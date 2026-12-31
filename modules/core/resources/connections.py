@@ -15,6 +15,7 @@ from kubed.config.references.opened import _read_opened
 from kubed.config.references.readers import _ReadFailed
 from kubed.config.references.resolver import PREFIXES, SCHEME, Resolver
 
+from ..errors import NotFound
 from ..extensions import Group
 from ..extensions.groups import _dist
 
@@ -41,7 +42,7 @@ class Connection:
 class ConnectionProvider(Protocol):
     """The code for one kind of backend, in the group ``providers.mcp.kubed.io``
     (CON-5): ``read`` returns the text at ``url`` through ``connection``, and raises
-    ``LookupError`` when it finds nothing."""
+    ``NotFound``, or a ``LookupError``, when it finds nothing."""
 
     def read(self, connection: Connection, url: str) -> str: ...
 
@@ -190,7 +191,7 @@ class Connections:
         provider = self._provider(name)
         try:
             text = provider.read(connection, url)
-        except LookupError:
+        except (LookupError, NotFound):
             raise _ReadFailed("nothing found") from None
         except Exception as exc:  # noqa: BLE001 - named by its type alone (CON-5)
             raise _ReadFailed(

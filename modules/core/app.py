@@ -32,6 +32,7 @@ from .container.container import Container, _made
 from .container.hooks import Stopping
 from .container.limit import LIMIT, Limit, held
 from .container.plain import package_of
+from .errors import KubedError, Missing, known
 from .extensions import Group, Implementations
 from .interfaces import Server
 from .registry import running
@@ -198,6 +199,25 @@ class App(Container):
 def _also(name: str, error: BaseException) -> None:
     """For an error that came after the one that is raised."""
     log.error("%s: another error, after the first", name, exc_info=error)
+
+
+def _report(name: str, error: Exception, seen: set[type]) -> None:
+    """Logs why a round failed: a bug with its traceback, and what was foreseen in a
+    line, once for each class until a round works. Not by its text, which can have a
+    counter in it."""
+    foreseen = known(error)
+    if not foreseen:
+        log.exception("a round of the worker %s failed", name)
+    for each in foreseen:
+        level = logging.DEBUG if type(each) in seen else logging.WARNING
+        seen.add(type(each))
+        log.log(level, "%s: %s", name, _in_full(each))
+
+
+def _in_full(error: KubedError) -> str:
+    """For who runs the app."""
+    building = f"while building {error.building}" if error.building else None
+    return "; ".join(each for each in (str(error), error.detail, building) if each)
 
 
 async def _collected(step: Awaitable[Any], errors: list[BaseException]) -> None:
@@ -385,15 +405,13 @@ class _Executing(_Runs):
         found = [each.function for each in own if each.name == self.name]
         if len(found) > 1:
             places = " and ".join(place_of(each) for each in found)
-            raise LookupError(
-                f"{self.app.name} has two commands {self.name!r}: {places}"
-            )
+            raise Missing(f"{self.app.name} has two commands {self.name!r}: {places}")
         if found:
             return found[0]
         if self.name in group.names:
             return group.get(self.name)
         names = ", ".join(sorted({*group.names, *(each.name for each in own)}))
-        raise LookupError(
+        raise Missing(
             f"{self.app.name} has no command {self.name!r}: it has {names or 'none'}"
         )
 
@@ -444,7 +462,7 @@ class _Serving(_Runs):
             if each.live and self.app.meanings.of_the_app(each.module)
         ]
         if self.server is None and not workers:
-            raise LookupError(
+            raise Missing(
                 f"{self.app.name} has nothing to serve: no server is installed or "
                 "registered, and its file imports no @worker"
             )
@@ -472,7 +490,7 @@ class _Serving(_Runs):
             return await self.app.resolve(Server)
         servers = Group(SERVERS, base=Server)
         if self.what is None and len(servers.names) > 1:
-            raise LookupError(
+            raise Missing(
                 f"{self.app.name} can serve {' or '.join(servers.names)}: name one, as "
                 f"in app.serve({servers.names[0]!r}), or register a Server"
             )
@@ -485,6 +503,8 @@ class _Serving(_Runs):
         """Round after round. One that fails is logged, and the next one comes. But when
         its needs can't be met at first, the app doesn't start."""
         every, begun = worker.every, False
+        failed = 0  # rounds since the last one that worked
+        seen: set[type] = set()  # and the errors that were foreseen in them
         if callable(every):
             async with self.app.in_call():
                 every = await self.app.call(every)
@@ -505,10 +525,15 @@ class _Serving(_Runs):
                         RoundStarting(worker.name),
                         lambda error=None: RoundEnded(worker.name, error),
                     )
-            except Exception:
+                if failed:
+                    log.info("%s works again, after %d rounds", worker.name, failed)
+                failed = 0
+                seen.clear()
+            except Exception as error:
                 if not begun:
                     raise
-                log.exception("a round of the worker %s failed", worker.name)
+                failed += 1
+                _report(worker.name, error, seen)
                 pause = _AFTER_A_FAILURE
             if every is not None:
                 pause = max(0.0, at + every - monotonic())

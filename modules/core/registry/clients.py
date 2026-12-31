@@ -11,6 +11,7 @@ import sys
 from importlib import metadata
 from typing import Any
 
+from ..errors import BrokenPlugin
 from ..extensions.groups import _dist
 
 GROUP = "clients.kubed.io"
@@ -67,4 +68,4 @@ def load(point: metadata.EntryPoint) -> None:
     try:
         point.load()
     except Exception as error:
-        raise ImportError(f"{GROUP}: {described(point)} failed to import") from error
+        raise BrokenPlugin(f"{GROUP}: {described(point)} failed to import") from error

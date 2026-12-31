@@ -19,6 +19,16 @@ if TYPE_CHECKING:
         RoundStarting,
     )
     from .container import Container, Stopping
+    from .errors import (
+        Conflict,
+        Denied,
+        Invalid,
+        KubedError,
+        NotFound,
+        SetupError,
+        Unavailable,
+        known,
+    )
     from .extensions import Group, Implementations
     from .interfaces import Server
     from .registry import (
@@ -45,32 +55,52 @@ __all__ = [
     "App",
     "CommandEnded",
     "CommandStarting",
+    "Conflict",
     "Connection",
     "ConnectionProvider",
     "Connections",
     "Container",
+    "Denied",
     "Group",
     "Implementations",
+    "Invalid",
+    "KubedError",
     "Label",
+    "NotFound",
     "Recipe",
     "RoundEnded",
     "RoundStarting",
     "Server",
+    "SetupError",
     "Stopping",
+    "Unavailable",
     "command",
     "hook",
+    "known",
     "name_of",
     "provide",
     "worker",
     "wrap",
 ]
 
-# The folder each name is in.
+_ERRORS = (
+    "Conflict",
+    "Denied",
+    "Invalid",
+    "KubedError",
+    "NotFound",
+    "SetupError",
+    "Unavailable",
+    "known",
+)
+
+# The folder or the file each name is in.
 _HOMES = {
     **dict.fromkeys(__all__, "registry"),
     **dict.fromkeys(("App", "CommandEnded", "CommandStarting"), "app"),
     **dict.fromkeys(("RoundEnded", "RoundStarting"), "app"),
     "Server": "interfaces",
+    **dict.fromkeys(_ERRORS, "errors"),
     **dict.fromkeys(("Container", "Stopping"), "container"),
     **dict.fromkeys(("Group", "Implementations"), "extensions"),
     **dict.fromkeys(("Connection", "ConnectionProvider", "Connections"), "resources"),

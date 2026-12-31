@@ -587,7 +587,7 @@ async def test_a_session_dependency_is_refused_before_the_drain(caplog):
     async with Client(mcp.server):
         pass
     assert ran == ["ok"]
-    assert "wants_session raised LookupError" in caplog.text
+    assert "wants_session raised Missing" in caplog.text
 
 
 # --- work (TSK-9, QUE-3) ---

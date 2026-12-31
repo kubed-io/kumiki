@@ -1,0 +1,117 @@
+"""The errors that somebody foresaw. Whatever else is raised is a bug.
+
+An app and a plugin extend a kind, and raise and catch it as any other error. Nothing is
+registered. Each edge has a table of its own, from a kind to its answer.
+"""
+
+from __future__ import annotations
+
+from typing import Any, ClassVar, Self
+
+__all__ = [
+    "Conflict",
+    "Denied",
+    "Invalid",
+    "KubedError",
+    "NotFound",
+    "SetupError",
+    "Unavailable",
+    "known",
+]
+
+
+class KubedError(Exception):
+    """An error that was foreseen.
+
+    ``message`` is for whoever asked, by whatever edge it leaves. ``detail`` is for who
+    runs the app, such as a host or a file: it goes to the log and the terminal alone.
+    A subclass is a kind: ``except`` names it, and an edge finds its answer by it, or by
+    the nearest class above it. This one alone is for what fits none.
+    """
+
+    code: ClassVar[str] = "error"  # for a log or a client, and it survives a rename
+    detail: str | None = None  # here too, for a subclass that skips this __init__
+    # What the container was building when this was raised. That is shared, so whatever
+    # kind this is, it isn't about what one requester asked for.
+    building: str | None = None
+
+    def __init__(self, message: str = "", *, detail: str | None = None) -> None:
+        super().__init__(message)
+        self.detail = detail
+
+    def __str__(self) -> str:  # a KeyError among the bases would quote it
+        return str(self.args[0]) if self.args and self.args[0] else type(self).__name__
+
+    def __reduce__(self) -> tuple[Any, ...]:  # whatever a subclass's __init__ takes
+        return type(self)._copied, (self.args, self.__dict__)
+
+    @classmethod
+    def _copied(cls, args: tuple[Any, ...], state: dict[str, Any]) -> Self:
+        error = cls.__new__(cls, *args)
+        error.args = args
+        error.__dict__.update(state)
+        return error
+
+
+class Invalid(KubedError):
+    """What was asked can't be done as it is: whoever asked has to change it."""
+
+    code = "invalid"
+
+
+class NotFound(KubedError):
+    """It isn't there."""
+
+    code = "not_found"
+
+
+class Conflict(KubedError):
+    """It isn't in the state that this needs: somebody was first, or it is there."""
+
+    code = "conflict"
+
+
+class Denied(KubedError):
+    """Whoever asks may not."""
+
+    code = "denied"
+
+
+class Unavailable(KubedError):
+    """Something that this needs doesn't answer. It may later."""
+
+    code = "unavailable"
+
+
+class SetupError(KubedError):
+    """The app is configured or put together wrongly: only who runs it can mend it."""
+
+    code = "setup"
+
+
+# The core's own. Each is still the builtin that it was.
+class Missing(SetupError, LookupError):
+    """Nothing gives what is needed, or more than one thing does."""
+
+
+class Miswired(SetupError, TypeError):
+    """What is there doesn't fit together."""
+
+
+class TooLate(SetupError, RuntimeError):
+    """It is in use already, and can't become something else."""
+
+
+class BrokenPlugin(SetupError, ImportError):
+    """A plugin is installed, and can't be imported."""
+
+
+def known(error: BaseException) -> list[KubedError]:
+    """The foreseen errors that ``error`` is or holds. None when any part of it was not
+    foreseen, since the whole of it is a bug then."""
+    if isinstance(error, KubedError):
+        return [error]
+    if not isinstance(error, BaseExceptionGroup):
+        return []
+    parts = [known(each) for each in error.exceptions]
+    return [each for part in parts for each in part] if all(parts) else []

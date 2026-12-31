@@ -14,6 +14,7 @@ import logging
 from dataclasses import dataclass, replace
 from typing import Annotated, Any, NamedTuple
 
+from ..errors import Missing, TooLate
 from ..registry import registry
 from ..registry.annotations import module_of, takes_the_rest
 from ..registry.clients import GROUP, Clients, described, load
@@ -68,7 +69,7 @@ class Below:
         return f"{name_of(self.symbol)} from {self.name}"
 
 
-class _NoSuchLabel(LookupError):
+class _NoSuchLabel(Missing):
     """The type is there, and none of it has the label."""
 
 
@@ -273,7 +274,7 @@ class Meanings:
             symbol = self.defaults.get(bare)
             if symbol not in symbols:
                 told = f" and none has {label_of(symbol)!r}" if symbol else ""
-                raise LookupError(
+                raise Missing(
                     f"{name_of(bare)} alone could be any of several{told}: "
                     f"{_labels(symbols)}. Ask for one by its label, or name the "
                     "default with container.set_default(...)"
@@ -301,7 +302,7 @@ class Meanings:
             return found
         named = " and ".join(described(point) for point in points)
         if len({point.dist.name if point.dist else None for point in points}) > 1:
-            raise LookupError(
+            raise Missing(
                 f"{GROUP}: more than one plugin fills {name_of(bare)}: {named}. "
                 "What the app registers itself replaces them"
             )
@@ -311,7 +312,7 @@ class Meanings:
         layers = {self._layer(c.module) for same in found.values() for c in same}
         for point in points:
             if self._layer(point.module) not in layers:
-                raise LookupError(
+                raise Missing(
                     f"{GROUP}: {described(point)} was loaded, and it doesn't register "
                     f"{name_of(bare)}{self.unreadable()}"
                 )
@@ -348,12 +349,12 @@ class Meanings:
             return top[0]
         places = " and ".join(place_of(c.made) for c in top)
         if layer == _PLUGIN:
-            raise LookupError(
+            raise Missing(
                 f"more than one plugin fills {name_of(symbol)}: {places}. What the app "
                 "registers itself replaces them"
             )
         who = "the app" if layer == _APP else "the core"
-        raise LookupError(f"{who} registers {name_of(symbol)} twice: {places}")
+        raise Missing(f"{who} registers {name_of(symbol)} twice: {places}")
 
     def need(self, parameter: inspect.Parameter, asker: Any) -> Any:
         """The symbol that fills ``parameter`` of ``asker``, or None: nothing does."""
@@ -471,8 +472,8 @@ def _labels(symbols: dict[Any, None]) -> str:
     return ", and ".join(listed)
 
 
-def _too_late(key: Any, was: Meaning, now: str = "") -> RuntimeError:
-    return RuntimeError(
+def _too_late(key: Any, was: Meaning, now: str = "") -> TooLate:
+    return TooLate(
         f"{name_of(key)} is built already, from {place_of(was.recipe.factory)}, so it "
         "can't stand for something else now" + (f": {now}" if now else "")
     )

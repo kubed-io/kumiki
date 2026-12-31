@@ -26,8 +26,10 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Have a function or a method called when something happens: put `@hook(Moment)` on it, or `container.hook(Moment, fn)` for one container alone. `container.tell(Moment(...))` calls them all, each with its needs filled.
 - Let go of what waits before anything closes, with `@hook(Stopping)`.
 - Run your app with `App("my-app")`: `serve()` runs the server and every `@worker` until it is told to stop, `exec("name")` runs one `@command` and gives its exit code, and `stop()` ends either.
-- Have a function called round after round with `@worker(every=30)`, or `every=` a function that reads it from your settings. A round that fails is logged, and the next one comes.
+- Have a function called round after round with `@worker(every=30)`, or `every=` a function that reads it from your settings. A round that fails is logged, and the next one comes. A `KubedError` is one line, once until a round works again, and a bug has its traceback.
 - Stop on SIGTERM or Ctrl+C with what was begun finished and everything closed, within 25 seconds whatever hangs: `App(..., stop_within=...)`. A second signal ends it at once.
+- Raise errors that say what happened to whoever asked: extend `KubedError` by a kind, `Invalid`, `NotFound`, `Conflict`, `Denied`, `Unavailable` or `SetupError`. `known(error)` tells them from bugs, inside an `ExceptionGroup` too.
+- See what was being built when something fails: a `KubedError` has it in `building`, and any other error in a note.
 - Fill `Server` to serve in a way of your own, or install one that is named in `servers.kubed.io`.
 
 ### Changed
@@ -36,6 +38,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Everyone who asks for something while it is being built gets that build's result or its error, and an asker that gives up doesn't end the build.
 - What is asked for while the container closes, and isn't built yet, is refused with a `RuntimeError`.
 - Registering something else for what a container has built is a `RuntimeError`. It was ignored, or gave whoever asked next another one.
+- What nothing provides, a loop, a label that nothing has and a plugin that can't be imported are `SetupError`s now. Each is still the `LookupError`, `TypeError`, `RuntimeError` or `ImportError` that it was.
 
 ### Fixed
 

@@ -12,6 +12,7 @@ from itertools import permutations
 import pytest
 
 from kubed.core import SESSION, TRANSIENT, Container, Recipe, Stopping, hook
+from kubed.core.errors import Miswired
 
 pytestmark = pytest.mark.unit
 
@@ -185,7 +186,7 @@ async def test_one_that_fails_keeps_no_other_from_being_called():
     assert [type(e) for e in raised.value.exceptions] == [
         ValueError,
         RuntimeError,
-        TypeError,
+        Miswired,
     ]
     assert "broken" in raised.value.exceptions[0].__notes__[0]
 

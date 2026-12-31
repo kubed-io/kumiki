@@ -37,12 +37,14 @@ from contextlib import (
     AsyncExitStack,
     asynccontextmanager,
     nullcontext,
+    suppress,
 )
 from contextvars import Context, ContextVar
 from dataclasses import dataclass, field
 from time import monotonic
 from typing import Any
 
+from ..errors import Missing, Miswired, TooLate, known
 from ..registry.annotations import _parameters, takes_the_rest
 from ..registry.hooks import Hook, check_called_once, check_moment
 from ..registry.symbols import (
@@ -115,6 +117,19 @@ class _Session(_Keeper):
         self.used = monotonic()
 
 
+def _mark(error: Exception, name: str, *, shared: bool) -> None:
+    """Says once what was being built, on the error that every asker gets. A session
+    can be one requester's, so there it is a note alone."""
+    if shared and (foreseen := known(error)):
+        for each in foreseen:
+            each.building = each.building or name
+        return
+    note = f"While building {name}"
+    if note not in getattr(error, "__notes__", ()):
+        with suppress(Exception):  # a frozen dataclass takes no note
+            error.add_note(note)
+
+
 class _Kept:
     """One thing that is kept, and the task that builds, holds and closes it (RULE-38).
 
@@ -150,6 +165,11 @@ class _Kept:
             del self.keeper.building[self.key]
             self.ready.set_exception(leaving)
             self.ready.exception()  # asyncio logs one that nobody reads
+        except Exception as error:
+            if not self.ready.done():
+                shared = isinstance(self.keeper, Container)
+                _mark(error, name_of(self.key), shared=shared)
+            raise
 
     async def _lives(self, factory: Any, kwargs: dict[str, Any]) -> None:
         made = await _made(factory, kwargs)
@@ -242,12 +262,12 @@ _CALL: ContextVar[_Call | None] = ContextVar("kubed_core_call", default=None)
 _BUILD: ContextVar[_Kept | None] = ContextVar("kubed_core_build", default=None)
 
 
-def _cycle(steps: Iterable[Any]) -> TypeError:
-    return TypeError(" -> ".join(name_of(k) for k in steps) + " is a cycle")
+def _cycle(steps: Iterable[Any]) -> Miswired:
+    return Miswired(" -> ".join(name_of(k) for k in steps) + " is a cycle")
 
 
-def _being_built(symbol: Any) -> RuntimeError:
-    return RuntimeError(
+def _being_built(symbol: Any) -> TooLate:
+    return TooLate(
         f"{name_of(symbol)} is being built, so it can't stand for something else now"
     )
 
@@ -344,10 +364,10 @@ class Container(_Keeper):
             return None
         return meaning.recipe.lifetime if meaning.recipe else None
 
-    def _missing(self, key: Any, asker: Any = None) -> LookupError:
+    def _missing(self, key: Any, asker: Any = None) -> Missing:
         bare = type_of(key)
         hint = self.hints.get(f"{getattr(bare, '__module__', '')}.{name_of(bare)}")
-        return LookupError(
+        return Missing(
             f"{name_of(key)} is not registered with this {self.kind}"
             + (f": {hint}" if hint else self._why_not(key, asker))
             + self.meanings.nothing_below(key)
@@ -520,7 +540,7 @@ class Container(_Keeper):
         below = meaning.below if meaning else None
         if below and all(need_of(p.annotation)[0] != meaning.wraps for p in parameters):
             name = name_of(meaning.wraps)
-            raise TypeError(
+            raise Miswired(
                 f"{place_of(factory)} wraps {name}, and no parameter of it asks for "
                 f"{name}: it has to be handed the one below"
             )
@@ -543,7 +563,7 @@ class Container(_Keeper):
                 if optional:
                     yield parameter.name, None
                 elif not takes_the_rest(parameter):
-                    raise TypeError(
+                    raise Miswired(
                         f"{name_of(factory)} needs {parameter.name!r}, "
                         "which has no registered type and no default"
                         + self._why_not(wanted, factory)
@@ -599,15 +619,13 @@ class Container(_Keeper):
         if key in path:
             raise _cycle((*path, key))
         if recipe.lifetime == SESSION:
-            raise LookupError(
-                f"{name_of(key)} is a {SESSION}: it resolves only in a call"
-            )
+            raise Missing(f"{name_of(key)} is a {SESSION}: it resolves only in a call")
         if key in self.building:
-            raise LookupError(f"{name_of(key)} is being built: it can't be built twice")
+            raise Missing(f"{name_of(key)} is being built: it can't be built twice")
         if self.closing:
             raise self._refusal(key)
         if _needs_the_loop(recipe.factory):
-            raise LookupError(_LOOP.format(name_of(key)))
+            raise Missing(_LOOP.format(name_of(key)))
         kwargs = self._arguments_now(recipe.factory, (*path, key), meaning)
         if recipe.lifetime != SINGLETON:
             return self._made_now(key, recipe.factory(**kwargs))
@@ -616,7 +634,11 @@ class Container(_Keeper):
             if key in self.built:
                 return self.built[key]
             # A context of its own, as a task of its own has (RULE-38).
-            made = Context().run(lambda: recipe.factory(**kwargs))
+            try:
+                made = Context().run(lambda: recipe.factory(**kwargs))
+            except Exception as error:
+                _mark(error, name_of(key), shared=True)
+                raise
             built = self.built.setdefault(key, self._made_now(key, made))
             self.stack.callback(self.built.pop, key, None)
             return built
@@ -626,14 +648,14 @@ class Container(_Keeper):
         if inspect.iscoroutine(made):
             made.close()  # never awaited: say so by closing it, not by a warning
         if inspect.isawaitable(made) or isinstance(made, AbstractAsyncContextManager):
-            raise LookupError(_LOOP.format(name_of(key)))
+            raise Missing(_LOOP.format(name_of(key)))
         return made
 
     async def resolve_outside_call(self, key: Any) -> Any:
         """``key`` for code outside any call: only what lives until shutdown."""
         lifetime = self.lifetime_of(key)
         if lifetime in (TRANSIENT, SESSION):
-            raise LookupError(
+            raise Missing(
                 f"{name_of(key)} is a {lifetime}: {self.resolver} outside a call "
                 "resolves only what lives until shutdown"
             )
@@ -645,7 +667,7 @@ class Container(_Keeper):
 
     def _refuse_session(self, wanted: Any) -> None:
         if self.lifetime_of(wanted) == SESSION:  # no request, so no session value
-            raise LookupError(
+            raise Missing(
                 f"{name_of(wanted)} is a {SESSION}: it resolves only inside a call"
             )
 
@@ -733,7 +755,7 @@ class Container(_Keeper):
         if lifetime is None or wanted == symbol_of(recipe.by):
             return  # a value, an override or the session's own key: none expire
         if _RANK[lifetime] < _RANK[recipe.lifetime]:
-            raise TypeError(
+            raise Miswired(
                 f"{name_of(key)} is a {recipe.lifetime} and cannot depend on "
                 f"{name_of(wanted)}, a {lifetime}: a longer lifetime never "
                 "depends on a shorter one"

@@ -473,7 +473,7 @@ async def test_an_apps_that_comes_while_it_is_built_is_an_error(load, sdk):
     slow.GO.set()
     async with asyncio.timeout(1):
         told = await asyncio.gather(first, second, return_exceptions=True)
-    assert [type(each) for each in told].count(RuntimeError) >= 1
+    assert any(isinstance(each, RuntimeError) for each in told)
     with pytest.raises(RuntimeError, match="Client is built already"):
         await c.resolve(sdk.Client)
 

@@ -326,6 +326,28 @@ def test_a_plugins_worker_does_not_start(written, make):
         make()[0].serve()
 
 
+def test_a_foreseen_failure_is_a_line_once_and_a_line_when_it_works_again(make, caplog):
+    app, _ = make("""
+        from kubed.core import Denied, Unavailable
+        @worker(every=0.001)
+        def poll(app: App):
+            SEEN.append(1)
+            n = len(SEEN)
+            if n in (2, 4, 6): raise Unavailable(f"no answer, try {n}", detail="host")
+            if n in (3, 5): raise Denied(f"not today, {n}")
+            if n == 8: app.stop()
+    """)
+    caplog.set_level("INFO", logger="kubed.core")
+    app.serve()
+    said = [record.getMessage() for record in caplog.records]
+    assert said[:3] == [
+        "poll: no answer, try 2; host",
+        "poll: not today, 3",
+        "poll works again, after 5 rounds",
+    ]
+    assert not any(record.exc_info for record in caplog.records)
+
+
 # -- the time limit (RULE-46) ----------------------------------------------------------
 
 

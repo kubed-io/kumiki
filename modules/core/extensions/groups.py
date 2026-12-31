@@ -21,6 +21,8 @@ from typing import (
     get_origin,
 )
 
+from ..errors import BrokenPlugin, Missing, Miswired
+
 if TYPE_CHECKING:
     from ..container import Container
 
@@ -73,7 +75,7 @@ class Group:
             for point in found:
                 if point.name in points:
                     self._fail(
-                        TypeError,
+                        Miswired,
                         point.name,
                         f"{_dist(points[point.name])} and {_dist(point)}",
                         "is registered by two distributions",
@@ -104,11 +106,13 @@ class Group:
             return self._loaded[name]
         point = self._read().get(name)
         if point is None:
-            self._fail(LookupError, name, None, "is not installed")
+            self._fail(Missing, name, None, "is not installed")
         try:
             obj = point.load()
         except Exception as error:  # noqa: BLE001 - reported with its cause
-            self._fail(ImportError, name, _dist(point), "failed to import", cause=error)
+            self._fail(
+                BrokenPlugin, name, _dist(point), "failed to import", cause=error
+            )
         self._loaded[name] = self._check(name, obj, _dist(point))
         return self._loaded[name]
 
@@ -172,7 +176,7 @@ class Group:
             )
             detail += f"; these did not import: {skipped}"
         return self._fail(
-            LookupError,
+            Missing,
             scheme,
             None,
             detail,
@@ -202,7 +206,7 @@ class Group:
             )
             if not narrowed:
                 self._fail(
-                    TypeError,
+                    Miswired,
                     name,
                     None,
                     f"has config {label}, whose {discriminator!r} is not "
@@ -233,11 +237,11 @@ class Group:
             isinstance(obj, type) and issubclass(obj, self.base)
         ):
             self._fail(
-                TypeError, name, source, f"is not a subclass of {self.base.__name__}"
+                Miswired, name, source, f"is not a subclass of {self.base.__name__}"
             )
         if self.name_attr and getattr(obj, self.name_attr, None) != name:
             self._fail(
-                TypeError,
+                Miswired,
                 name,
                 source,
                 f"has {self.name_attr!r} = {getattr(obj, self.name_attr, None)!r}, "

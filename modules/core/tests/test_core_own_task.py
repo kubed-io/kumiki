@@ -290,7 +290,8 @@ async def test_factories_that_ask_for_each_other_by_themselves_are_told_too():
     told = await soon(
         asyncio.gather(c.resolve(A), c.resolve(B), return_exceptions=True)
     )
-    assert [type(e) for e in told] == [TypeError] * 2
+    assert all(isinstance(e, TypeError) for e in told)
+    assert len(told) == 2
     steps = str(told[0]).removesuffix(" is a cycle").split(" -> ")
     assert steps[0] == steps[-1] and sorted(steps[1:]) == ["A", "B", "C", "D"]
 
