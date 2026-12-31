@@ -11,14 +11,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Any, TypeVar, overload
 
-from ..errors import Missing
+from ..errors import Missing, Miswired
 from ..interfaces import Server
 from ..run import Run
 from . import registry
-from .annotations import _parameters
+from .annotations import TRAITS, _parameters, kit_of
 from .hooks import check_called_once
 from .inputs import Arguments
 from .symbols import TRANSIENT, Label, name_of, need_of, place_of, symbol_of
+from .traits import TRAIT, check_trait, is_trait, lent, trait_of
 
 T = TypeVar("T", bound=Callable[..., Any])
 C = TypeVar("C")
@@ -89,6 +90,16 @@ def classified(name: str, loaded: Any) -> list[registry.Classifier]:
     a function or a class is."""
     if inspect.isclass(loaded) and issubclass(loaded, Server):
         return [registry.Classifier(loaded, Annotated[Server, Label(name)])]
+    if inspect.isclass(loaded) and is_trait(loaded):
+        check_trait(loaded)
+        if "__call__" not in _own(loaded):
+            raise TypeError(f"{place_of(loaded)} has no __call__, to be {name!r}")
+        if " " not in name:
+            raise TypeError(
+                f"{place_of(loaded)} is a trait, and {name!r} doesn't say "
+                "whose: its class's name goes first, as in 'service logs'"
+            )
+        return [_Made(loaded, name, None, trait=loaded)]
     if inspect.isclass(loaded) and "__call__" not in _own(loaded):
         return _methods(loaded, (name,))
     return _commands(loaded, (name,))
@@ -112,16 +123,37 @@ def _commands(made: Any, names: tuple[str, ...]) -> list[registry.Classifier]:
 
 def _methods(cls: type, prefixes: tuple[str, ...]) -> list[registry.Classifier]:
     """Each method of ``cls`` that is marked, its bases' too, after each prefix."""
-    subs = {
-        sub: attribute for attribute in _own(cls) for sub in _marked(cls, attribute)
-    }
+    subs: dict[str, str] = {}
+    for name in _own(cls):
+        for sub in _marked(cls, name):
+            subs[sub] = name
+    for sub, name in subs.items():
+        _check_two_traits(cls, sub, name)
     if not subs:
         raise TypeError(f"no method of {place_of(cls)} has @command")
     return [
-        _Made(cls, f"{prefix} {sub}".strip(), cls, attribute)
+        _Made(cls, f"{prefix} {sub}".strip(), cls, name)
         for prefix in prefixes
-        for sub, attribute in subs.items()
+        for sub, name in subs.items()
     ]
+
+
+def _check_two_traits(cls: type, sub: str, chosen: str) -> None:
+    """An error when ``chosen`` is the command ``sub`` only because its trait came after
+    another one that has it too."""
+
+    def origin(name: str) -> tuple[type | None, Any]:
+        base = next((each for each in cls.__mro__ if name in vars(each)), None)
+        return base, getattr(vars(base).get(name), TRAIT, None) if base else None
+
+    where, trait = origin(chosen)
+    for name in _own(cls) if trait else ():
+        base, other = origin(name)
+        if base is where and other not in (None, trait) and sub in _marked(cls, name):
+            raise TypeError(
+                f"{name_of(other)} and {name_of(trait)} both have a command {sub!r} "
+                f"for {place_of(cls)}: write one of its own"
+            )
 
 
 def implied(prefix: str) -> registry.Classifier:
@@ -149,18 +181,45 @@ def implied(prefix: str) -> registry.Classifier:
 
 
 def _own(cls: type) -> list[str]:
-    """The names in ``cls`` and its bases, but for ``object``."""
-    bases = [base for base in cls.__mro__ if base is not object]
-    return list(dict.fromkeys(name for base in reversed(bases) for name in vars(base)))
+    """The names in ``cls`` and its bases, but for ``object``. What goes first comes
+    last: a base, then what traits gave a class, and then what it has itself."""
+    found: list[str] = []
+    for base in reversed(cls.__mro__[:-1]):
+        members = vars(base)
+        found += sorted(members, key=lambda name: not hasattr(members[name], TRAIT))
+    return list(dict.fromkeys(reversed(found)))[::-1]
 
 
 def _marked(cls: type, attribute: str) -> tuple[str, ...]:
     """The nearest mark, so that a method that overrides one is that command too."""
+    if getattr(cls, attribute, None) is None:  # taken away
+        return ()
     for base in cls.__mro__:
         method = vars(base).get(attribute)
         if marks := getattr(getattr(method, "__func__", method), MARK, None):
             return marks
+    for trait in getattr(cls, TRAITS, ()):  # it is written over the trait's
+        if marks := _marked(trait, attribute):
+            return marks
     return ()
+
+
+def _owner(container: Any, trait: type, label: str) -> type:
+    """The class whose commands ``label`` is beside."""
+    prefix = label.rpartition(" ")[0]
+    if not (found := container.meanings.owners(Command, prefix)):
+        # A plugin's class counts once it is loaded, and nothing asked for it yet.
+        for each in container.names(Command):
+            if each != label and prefix in (each, each.rpartition(" ")[0]):
+                container.meanings.of(Annotated[Command, Label(each)])
+        found = container.meanings.owners(Command, prefix)
+    if len(found) != 1:
+        has = f"those of {' and '.join(map(name_of, found))}" if found else "no class's"
+        raise Miswired(
+            f"{place_of(trait)} is a trait and is named {label!r}, and the commands of "
+            f"{prefix!r} are {has}: it has to be one class's"
+        )
+    return found[0]
 
 
 class _Made(registry.Classifier):
@@ -175,17 +234,28 @@ class _Made(registry.Classifier):
         label: str,
         owner: type | None,
         attribute: str = "",
+        trait: type | None = None,
     ) -> None:
         super().__init__(made, Annotated[Command, Label(label)], TRANSIENT)
         self.owner = owner
 
-        def give(container: Any, owner: Any = None) -> Command:
-            function = made if owner is None else getattr(owner, attribute)
+        async def give(container: Any, owner: Any = None, kit: Any = None) -> Command:
+            function = made
+            if trait is not None:  # a plugin adds it to a class of somebody else
+                host = _owner(container, trait, label)
+                made_for = await container.resolve(host, (), host)
+                function = lent(made_for, trait, kit and kit.needs)
+            elif owner is not None:
+                function = getattr(owner, attribute)
+                if (origin := getattr(function, TRAIT, None)) is not None:
+                    function = getattr(trait_of(owner, origin), attribute)
             return Command(function, label, container)
 
         needs = [("container", registry.THE_CONTAINER)]
         if owner is not None:
             needs.append(("owner", owner))
+        if trait is not None and (kit := kit_of(trait)) is not None:
+            needs.append(("kit", kit))
         give.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
             [
                 inspect.Parameter(n, inspect.Parameter.KEYWORD_ONLY, annotation=a)

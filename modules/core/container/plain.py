@@ -12,7 +12,7 @@ import inspect
 import sys
 from typing import TYPE_CHECKING, Any
 
-from ..registry.annotations import _parameters, module_of, takes_the_rest
+from ..registry.annotations import _parameters, is_kit, module_of, takes_the_rest
 from ..registry.inputs import input_of
 from ..registry.symbols import name_of, need_of, type_of
 
@@ -51,11 +51,14 @@ def why_not(
     seen.add(cls)
     name = name_of(cls)
     register = f"Register {name} with @provide"
+    if is_kit(cls):
+        register = "Give it a default, or make it an input with Field(...)"
     if kind := _kind(cls):
         return f"{name} is {kind}. Register what gives it with @provide"
     if (symbol := meanings.registered_as(cls)) is not None:
         return f"{name} is registered as {name_of(symbol)}. Ask for that"
-    if meanings.home(cls.__module__) != package and not meanings.has_commands(cls):
+    anyone = is_kit(cls) or meanings.has_commands(cls)  # whoever has the trait asks
+    if meanings.home(cls.__module__) != package and not anyone:
         return f"{name} is in {meanings.home(cls.__module__)}, and {who}. {register}"
     try:
         parameters = _parameters(cls)
@@ -67,9 +70,13 @@ def why_not(
     needs = [need_of(p.annotation) for p in parameters]
     # Without one need that it can't do without, a class whose values may all be left
     # out looks the same, such as the body of a request.
-    is_part = len(parameters) < len(_parameters(cls)) or any(
-        not optional and (is_candidate(each) or meanings.knows(each))
-        for each, optional in needs
+    is_part = (
+        is_kit(cls)
+        or len(parameters) < len(_parameters(cls))
+        or any(
+            not optional and (is_candidate(each) or meanings.knows(each))
+            for each, optional in needs
+        )
     )
     for parameter, (wanted, optional) in zip(parameters, needs, strict=True):
         fills = meanings.has if optional else meanings.knows
@@ -78,6 +85,8 @@ def why_not(
             continue
         if optional and is_part and _may_be_missing(wanted):
             continue  # as it is without the plugin that would fill it (RULE-24)
+        if is_kit(cls) and parameter.default is not parameter.empty:
+            continue  # for code alone, which a trait has none of
         required = not optional and parameter.default is parameter.empty
         if rest or not required or not is_candidate(wanted):
             return f"nothing fills {_written(parameter)!r} of {name}. {register}"

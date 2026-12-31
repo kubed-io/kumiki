@@ -6,7 +6,8 @@ from .hooks import hook
 from .inputs import Arguments
 from .registry import Classifier, provide, wrap
 from .running import Command, command, commands, worker
-from .symbols import SESSION, SINGLETON, TRANSIENT, Label, Recipe, name_of
+from .symbols import SESSION, SINGLETON, TRANSIENT, Host, Label, Recipe, name_of
+from .traits import trait_of, traits
 
 __all__ = [
     "SESSION",
@@ -15,6 +16,7 @@ __all__ = [
     "Arguments",
     "Classifier",
     "Command",
+    "Host",
     "Label",
     "Recipe",
     "command",
@@ -22,6 +24,8 @@ __all__ = [
     "hook",
     "name_of",
     "provide",
+    "trait_of",
+    "traits",
     "worker",
     "wrap",
 ]

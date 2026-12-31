@@ -51,6 +51,7 @@ def written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Written
     """The modules go, and what they registered goes with the copy it was put in."""
     monkeypatch.setattr(registry, "CLASSIFIERS", list(registry.CLASSIFIERS))
     monkeypatch.setattr(hooks, "HOOKS", list(hooks.HOOKS))
+    monkeypatch.setattr(registry, "TRAITED", list(registry.TRAITED))
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
     before = set(sys.modules)

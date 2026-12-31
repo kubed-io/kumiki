@@ -144,6 +144,9 @@ THE_CONTAINER = _TheContainer
 # Append-only. A container reads its length to know that something came.
 CLASSIFIERS: list[Classifier] = []
 
+# The classes that have a trait. Append-only too.
+TRAITED: list[Recorded] = []
+
 
 @overload
 def provide(made: T, /) -> T: ...

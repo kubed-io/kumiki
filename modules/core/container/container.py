@@ -46,7 +46,7 @@ from typing import TYPE_CHECKING, Annotated, Any, TypeVar
 
 from ..errors import Missing, Miswired, TooLate, known
 from ..registry import registry
-from ..registry.annotations import _parameters, takes_the_rest
+from ..registry.annotations import _parameters, is_kit, takes_the_rest
 from ..registry.hooks import Hook, check_called_once, check_moment
 from ..registry.inputs import Arguments, input_of, inputs_of
 from ..registry.named import Named
@@ -63,6 +63,7 @@ from ..registry.symbols import (
     symbol_of,
     type_of,
 )
+from ..registry.traits import has_trait, make, trait_of
 from .hooks import Found, Hooks, Stopping
 from .limit import limited
 from .meanings import Meaning, Meanings
@@ -292,7 +293,7 @@ def _needs_the_loop(factory: Any) -> bool:
 
 
 async def _made(factory: Any, kwargs: dict[str, Any]) -> Any:
-    made = factory(**kwargs)
+    made = make(factory, kwargs)
     return await made if inspect.isawaitable(made) else made
 
 
@@ -402,6 +403,26 @@ class Container(_Keeper):
     def names(self, kind: Any) -> list[str]:
         """The labels that there are of ``kind``. Loads nothing."""
         return self.meanings.labels(kind)
+
+    async def having(self, trait: type[T]) -> list[T]:
+        """The ``trait`` of each shared thing that has it, built if nobody has asked for
+        it before. What is made for one call or one session isn't among them.
+
+        This is for what works on a trait and knows none of the classes. A plugin that
+        names the trait in its ``clients.kubed.io`` is loaded first.
+        """
+        for error in self.meanings.load_naming(trait):
+            raise error
+        having = self.meanings.having(trait)
+        things: dict[Any, Any] = {}
+        for symbol in sorted(having, key=having.__getitem__, reverse=True):
+            # What is registered may give a class that would be built by itself too.
+            built = {type(each) for each in things.values()}
+            if having[symbol] or symbol not in built:
+                things[symbol] = await self.resolve(symbol, (), type_of(symbol))
+        found = {id(things[each]): things[each] for each in having if each in things}
+        # What stands for one of them may not have the trait.
+        return [trait_of(t, trait) for t in found.values() if has_trait(type(t), trait)]
 
     def open_to(
         self,
@@ -561,6 +582,8 @@ class Container(_Keeper):
                 kwargs[name] = None
             elif isinstance(wanted, Meaning):
                 kwargs[name] = await self._below(wanted, path)
+            elif is_kit(wanted):  # part of what ``factory`` needs, so ``check`` is its
+                kwargs[name] = wanted(**await self._arguments(wanted, path, check))
             else:
                 if check is not None:
                     check(wanted)
@@ -602,6 +625,9 @@ class Container(_Keeper):
             if parameter.annotation is registry.THE_CONTAINER:
                 yield parameter.name, registry.THE_CONTAINER
                 continue
+            if is_kit(parameter.annotation):
+                yield parameter.name, parameter.annotation
+                continue
             if input_of(parameter) is not None:
                 continue  # it has a default, or this wouldn't be reached
             wanted, optional = need_of(parameter.annotation)
@@ -639,7 +665,7 @@ class Container(_Keeper):
         and an async factory is refused without being called. A singleton that a
         ``resolve`` is building is refused too, so it is never built twice.
         """
-        return factory(**self._arguments_now(factory, path))
+        return make(factory, self._arguments_now(factory, path))
 
     def _arguments_now(
         self, factory: Any, path: tuple[Any, ...], meaning: Meaning | None = None
@@ -648,6 +674,8 @@ class Container(_Keeper):
         for name, wanted in self._asked(factory, meaning):
             if wanted is None:
                 kwargs[name] = None
+            elif is_kit(wanted):
+                kwargs[name] = wanted(**self._arguments_now(wanted, path))
             elif not isinstance(wanted, Meaning):
                 kwargs[name] = self._now(wanted, path, factory)
             elif wanted.recipe is None:
@@ -687,14 +715,14 @@ class Container(_Keeper):
             raise Missing(_LOOP.format(name_of(key)))
         kwargs = self._arguments_now(recipe.factory, (*path, key), meaning)
         if recipe.lifetime != SINGLETON:
-            return self._made_now(key, recipe.factory(**kwargs))
+            return self._made_now(key, make(recipe.factory, kwargs))
         # Its needs are there by now, so two threads never wait for each other's.
         with self.locks.setdefault(key, threading.RLock()):
             if key in self.built:
                 return self.built[key]
             # A context of its own, as a task of its own has (RULE-38).
             try:
-                made = Context().run(lambda: recipe.factory(**kwargs))
+                made = Context().run(lambda: make(recipe.factory, kwargs))
             except Exception as error:
                 _mark(error, name_of(key), shared=True)
                 raise

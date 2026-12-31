@@ -34,6 +34,7 @@ from ..registry.symbols import (
     symbol_of,
     type_of,
 )
+from ..registry.traits import has_trait, is_trait, with_traits
 from .plain import is_candidate, package_of, why_not
 
 log = logging.getLogger("kubed.core")
@@ -390,6 +391,42 @@ class Meanings:
             and (label_of(c.given) or "").rpartition(" ")[0] == prefix
         }
         return list(found)
+
+    def having(self, trait: type) -> dict[Any, bool]:
+        """The symbol of each shared thing that has ``trait``, of what is loaded, and
+        whether it is registered. The plugins' come first and then the app's, as hooks
+        go (RULE-41). What is registered counts by its type there, or by its class."""
+        places: dict[Any, tuple[int, str]] = {}
+        known: set[Any] = set()
+        for each in list(registry.CLASSIFIERS):
+            if each.live and each.stands_for and not each.wraps:
+                symbol = _read(each)
+                known |= {type_of(symbol), each.made}
+                if has_trait(type_of(symbol), trait) or has_trait(each.made, trait):
+                    places.setdefault(symbol, self.place(each.module))
+        own = {symbol: recipe.factory for symbol, recipe in self.recipes.items()}
+        own |= {symbol: type(value) for symbol, value in self.values.items()}
+        for symbol, made in own.items():
+            known |= {type_of(symbol), made}
+            if has_trait(type_of(symbol), trait) or has_trait(made, trait):
+                places[symbol] = (_APP, "")
+        registered = set(places)
+        for cls in with_traits():
+            if cls in known or is_trait(cls) or inspect.isabstract(cls):
+                continue
+            if has_trait(cls, trait):
+                places[cls] = self.place(cls.__module__)
+        inorder = sorted(places, key=places.__getitem__)
+        return {each: each in registered for each in inorder if self._kept(each)}
+
+    def _kept(self, symbol: Any) -> bool:
+        """Whether ``symbol`` stands for one thing that all share."""
+        cls = type_of(symbol)
+        meaning = self.of(symbol) or self.plain(symbol, cls)
+        if meaning is None:
+            log.debug("%s is left out: %s", name_of(symbol), self.why_not(symbol, cls))
+            return False
+        return meaning.recipe is None or meaning.recipe.lifetime == SINGLETON
 
     def has_commands(self, cls: Any) -> bool:
         """Whether ``cls`` is there for anybody, since commands are made from it."""

@@ -8,7 +8,9 @@ import sys
 import types
 import typing
 from dataclasses import dataclass
-from typing import Annotated, Any
+from typing import Annotated, Any, TypeVar
+
+T = TypeVar("T")
 
 SINGLETON, SESSION, TRANSIENT = "singleton", "session", "transient"
 
@@ -29,6 +31,18 @@ class Label:
     """
 
     name: str
+
+
+class _Host:
+    """Marks the parameter of a trait that is handed its host."""
+
+
+Host = Annotated[T, _Host()]
+
+
+def is_host(annotation: Any) -> bool:
+    extras = getattr(annotation, "__metadata__", ())
+    return any(isinstance(extra, _Host) for extra in extras)
 
 
 def symbol_of(annotation: Any) -> Any:

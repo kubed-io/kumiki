@@ -8,7 +8,9 @@ import sys
 import typing
 from typing import Any
 
-from .symbols import is_union, name_of
+from .symbols import is_host, is_union, name_of
+
+TRAITS = "__kubed_traits__"  # on a class: those that it has
 
 
 def _globals_of(factory: Any) -> dict[str, Any]:
@@ -51,8 +53,54 @@ def module_of(factory: Any) -> str:
     return written or getattr(factory, "__module__", None) or ""
 
 
+class Kit:
+    """What a trait needs beside its host, found for it before the host is built. Each
+    trait has a class of its own under this, which asks from where the trait is."""
+
+    trait: type
+
+    def __init__(self, **needs: Any) -> None:
+        self.needs = needs
+
+
+def is_kit(key: Any) -> bool:
+    return inspect.isclass(key) and issubclass(key, Kit)
+
+
+def kit_of(trait: type) -> type[Kit] | None:
+    """The kit of ``trait``, or None when it needs nothing but its host."""
+    if "__kubed_kit__" not in vars(trait):
+        needs = [p for p in _parameters(trait) if not is_host(p.annotation)]
+        named = {
+            "__module__": trait.__module__,
+            "__qualname__": trait.__qualname__,
+            "__signature__": inspect.Signature(
+                [p.replace(kind=p.KEYWORD_ONLY) for p in needs if not takes_the_rest(p)]
+            ),
+            "__kubed_home__": module_of(trait),
+            "trait": trait,
+        }
+        kit = type(trait.__name__, (Kit,), named) if needs else None
+        trait.__kubed_kit__ = kit  # type: ignore[attr-defined]
+    return vars(trait)["__kubed_kit__"]
+
+
+def _kits(cls: type) -> list[inspect.Parameter]:
+    """The kits of the traits of ``cls``, as parameters of it. So what a trait needs is
+    found as what the class itself needs is."""
+    found = dict.fromkeys(kit_of(each) for each in getattr(cls, TRAITS, ()))
+    return [
+        inspect.Parameter(
+            f"{kit.__name__}_{number}", inspect.Parameter.KEYWORD_ONLY, annotation=kit
+        )
+        for number, kit in enumerate(found)
+        if kit is not None
+    ]
+
+
 def _parameters(factory: Any) -> list[inspect.Parameter]:
-    """A factory's parameters, string annotations evaluated; never its return."""
+    """A factory's parameters, string annotations evaluated; never its return. A class
+    with traits has their needs too."""
     options: dict[str, Any] = {}
     if sys.version_info >= (3, 14):
         # PEP 649 defers annotations; evaluating them whole would read the return,
@@ -66,7 +114,8 @@ def _parameters(factory: Any) -> list[inspect.Parameter]:
     except ValueError:  # a builtin with no signature takes nothing from us
         return []
     namespace = _globals_of(factory)
-    return [p.replace(annotation=_evaluated(p.annotation, namespace)) for p in found]
+    found = [p.replace(annotation=_evaluated(p.annotation, namespace)) for p in found]
+    return found + _kits(factory) if inspect.isclass(factory) else found
 
 
 def takes_the_rest(parameter: inspect.Parameter) -> bool:
@@ -86,6 +135,16 @@ def _evaluated(annotation: Any, namespace: dict[str, Any]) -> Any:
         read = tuple(_evaluated(each, namespace) for each in held)
         annotation = typing.Union[read]  # noqa: UP007 - there is no other for a tuple
     return annotation
+
+
+def annotated(cls: type) -> set[str]:
+    """The names that ``cls`` itself annotates. None of the types is read."""
+    if sys.version_info >= (3, 14):
+        import annotationlib
+
+        forward = annotationlib.Format.FORWARDREF
+        return set(annotationlib.get_annotations(cls, format=forward))
+    return set(vars(cls).get("__annotations__", {}))
 
 
 def returned(function: Any) -> Any:

@@ -36,6 +36,7 @@ if TYPE_CHECKING:
         TRANSIENT,
         Arguments,
         Command,
+        Host,
         Label,
         Recipe,
         command,
@@ -43,6 +44,8 @@ if TYPE_CHECKING:
         hook,
         name_of,
         provide,
+        trait_of,
+        traits,
         worker,
         wrap,
     )
@@ -68,6 +71,7 @@ __all__ = [
     "Denied",
     "Exit",
     "Group",
+    "Host",
     "Implementations",
     "Invalid",
     "KubedError",
@@ -86,6 +90,8 @@ __all__ = [
     "known",
     "name_of",
     "provide",
+    "trait_of",
+    "traits",
     "worker",
     "wrap",
 ]
