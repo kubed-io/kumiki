@@ -21,10 +21,8 @@ closed in a task of its own (RULE-38).
 from __future__ import annotations
 
 import asyncio
-import functools
 import inspect
 import math
-import sys
 import threading
 import typing
 from collections.abc import Iterable, Mapping
@@ -34,16 +32,10 @@ from dataclasses import dataclass, field
 from time import monotonic
 from typing import Any
 
-SINGLETON, SESSION, TRANSIENT = "singleton", "session", "transient"
+from ..registry.annotations import _parameters
+from ..registry.symbols import SESSION, SINGLETON, TRANSIENT, Recipe, name_of
+
 _RANK = {TRANSIENT: 0, SESSION: 1, SINGLETON: 2}
-
-
-@dataclass(frozen=True)
-class Recipe:
-    factory: Any
-    lifetime: str
-    by: Any = None
-    ttl: float = math.inf
 
 
 class _Keeper:
@@ -193,12 +185,6 @@ _CALL: ContextVar[_Call | None] = ContextVar("kubed_core_call", default=None)
 _BUILD: ContextVar[_Kept | None] = ContextVar("kubed_core_build", default=None)
 
 
-def name_of(key: Any) -> str:
-    if typing.get_origin(key) is not None:  # a subscripted key names its argument too
-        return repr(key)
-    return getattr(key, "__qualname__", None) or repr(key)
-
-
 def _cycle(steps: Iterable[Any]) -> TypeError:
     return TypeError(" -> ".join(name_of(k) for k in steps) + " is a cycle")
 
@@ -208,65 +194,6 @@ def _key_of(annotation: Any) -> Any:
     if typing.get_origin(annotation) is typing.Annotated:
         return typing.get_args(annotation)[0]
     return annotation
-
-
-def _globals_of(factory: Any) -> dict[str, Any]:
-    """The globals of the function the signature is read from.
-
-    A class reads, as ``inspect.signature`` does, the first of ``__new__`` and
-    ``__init__`` its MRO defines in Python; any other callable that is not a function
-    reads its class's ``__call__``.
-    """
-    seen = set()
-    while id(factory) not in seen:
-        seen.add(id(factory))
-        if isinstance(factory, functools.partial):
-            factory = factory.func
-        elif hasattr(factory, "__wrapped__"):
-            factory = factory.__wrapped__
-        else:
-            break
-    else:
-        raise ValueError(f"wrapper loop when unwrapping {name_of(factory)}")
-    if inspect.isclass(factory):
-        for base in factory.__mro__:
-            for method in ("__new__", "__init__"):
-                found = base.__dict__.get(method)
-                found = inspect.unwrap(getattr(found, "__func__", found))
-                if hasattr(found, "__globals__"):
-                    return found.__globals__
-        return {}
-    if not (inspect.isroutine(factory) or hasattr(factory, "__globals__")):
-        factory = type(factory).__call__
-    return getattr(factory, "__globals__", {})
-
-
-def _parameters(factory: Any) -> list[inspect.Parameter]:
-    """A factory's parameters, string annotations evaluated; never its return."""
-    options: dict[str, Any] = {}
-    if sys.version_info >= (3, 14):
-        # PEP 649 defers annotations; evaluating them whole would read the return,
-        # which may name a type that is gone. FORWARDREF leaves an unresolved name as
-        # a ForwardRef.
-        import annotationlib
-
-        options["annotation_format"] = annotationlib.Format.FORWARDREF
-    try:
-        parameters = list(inspect.signature(factory, **options).parameters.values())
-    except ValueError:  # a builtin with no signature takes nothing from us
-        return []
-    namespace = _globals_of(factory)
-    return [
-        p.replace(annotation=_evaluated(p.annotation, namespace)) for p in parameters
-    ]
-
-
-def _evaluated(annotation: Any, namespace: dict[str, Any]) -> Any:
-    """``annotation`` with a string, or a 3.14 ``ForwardRef``, evaluated in
-    ``namespace``; an unknown name is a ``NameError``."""
-    if isinstance(annotation, typing.ForwardRef):
-        annotation = annotation.__forward_arg__
-    return eval(annotation, namespace) if isinstance(annotation, str) else annotation
 
 
 _LOOP = "{} needs the event loop to build: it can't be built before serving"

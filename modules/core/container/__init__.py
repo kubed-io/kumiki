@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from .container import SESSION, SINGLETON, TRANSIENT, Container, Recipe, name_of
+from ..registry.symbols import SESSION, SINGLETON, TRANSIENT, Recipe, name_of
+from .container import Container
 
 __all__ = [
     "SESSION",

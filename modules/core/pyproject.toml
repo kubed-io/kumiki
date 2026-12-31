@@ -56,6 +56,7 @@ packages = [
   "kubed.core",
   "kubed.core.interfaces",
   "kubed.core.container",
+  "kubed.core.registry",
   "kubed.core.extensions",
   "kubed.core.resources",
   "kubed.core.parsers",

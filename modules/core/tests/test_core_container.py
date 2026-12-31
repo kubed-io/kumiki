@@ -8,7 +8,7 @@ import threading
 import pytest
 
 from kubed.core import name_of
-from kubed.core.container.container import _globals_of
+from kubed.core.registry.annotations import _globals_of
 
 pytestmark = pytest.mark.unit
 

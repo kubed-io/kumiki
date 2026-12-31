@@ -11,15 +11,15 @@ from importlib.metadata import version
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .container import (
+    from .container import Container
+    from .extensions import Group, Implementations
+    from .registry import (
         SESSION,
         SINGLETON,
         TRANSIENT,
-        Container,
         Recipe,
         name_of,
     )
-    from .extensions import Group, Implementations
     from .resources import Connection, ConnectionProvider, Connections
 
 __version__ = version("kubed-core")
@@ -40,7 +40,8 @@ __all__ = [
 
 # The folder each name is in.
 _HOMES = {
-    **dict.fromkeys(__all__, "container"),
+    **dict.fromkeys(__all__, "registry"),
+    "Container": "container",
     **dict.fromkeys(("Group", "Implementations"), "extensions"),
     **dict.fromkeys(("Connection", "ConnectionProvider", "Connections"), "resources"),
 }
