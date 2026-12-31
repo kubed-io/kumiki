@@ -2,9 +2,9 @@
 
 Agent context for Kumiki. Read this before working in this repository.
 
-Kumiki is a Python framework for kubed-io apps. It is being designed: the modules are scaffolding and
-a copy of quick-mcp, and nothing of the framework is approved to build. Don't start on
-[the plan](docs/superpowers/plans/2026-12-29-kumiki.md)'s next steps unless the maintainer asks.
+Kumiki is a Python framework for kubed-io apps. The modules began as a copy of quick-mcp, and are being
+rebuilt part by part, in the order that [the plan](docs/superpowers/plans/2026-12-29-kumiki.md#the-order-of-the-rebuild)
+gives. Don't start on a part unless the maintainer asks.
 
 ## The modules
 
