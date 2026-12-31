@@ -278,7 +278,7 @@ class Container(_Keeper):
         self.meanings.set_default(key, label)
 
     def knows(self, key: Any) -> bool:
-        """Whether anything provides ``key``'s type."""
+        """Whether anything provides ``key``'s type, or a plugin's metadata names it."""
         try:
             return key in self.overrides or self.meanings.knows(symbol_of(key))
         except TypeError:  # an unhashable annotation is never a key

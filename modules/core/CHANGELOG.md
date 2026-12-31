@@ -18,6 +18,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Have several of one type, and ask for one by its label: `Annotated[Redis, Label("cache")]`. `Container.set_default` says which one the type alone means.
 - Register a class or a function where it is defined, with `@provide`. Every container then builds it when it is asked for.
 - Replace what a plugin registers with your app's own, whichever is loaded first: `Container(app="my_app")`.
+- Fill another library's type from a plugin that is imported only when that type is asked for: name the type in `clients.kubed.io`.
 
 ### Changed
 

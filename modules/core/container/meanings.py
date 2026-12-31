@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Annotated, Any, NamedTuple
 
 from ..registry import registry
+from ..registry.clients import GROUP, Clients, described, load
 from ..registry.registry import Classifier
 from ..registry.symbols import Label, Recipe, label_of, name_of, place_of, type_of
 
@@ -31,6 +32,7 @@ class Meanings:
         self.defaults: dict[Any, Any] = {}
         # What each symbol stood for when it was built, which can't change (RULE-35).
         self.built: dict[Any, Meaning] = {}
+        self._clients = Clients()
         self._found: tuple[int, dict[Any, Meaning | None]] = (0, {})
 
     def changed(self) -> None:
@@ -77,6 +79,10 @@ class Meanings:
             return Meaning(key, self.recipes.get(key))
         bare = type_of(key)
         found = self._registered(bare)
+        if not any(self._layer(c.module) == _APP for c in found.get(key, ())):
+            # What is installed counts, loaded or not, so the answer doesn't depend on
+            # what else was asked for before (RULE-26).
+            found = self._with_plugins(bare, found)
         own = [s for s in (*self.values, *self.recipes) if type_of(s) == bare]
         symbols = dict.fromkeys((*own, *found))
         if key in symbols:
@@ -108,6 +114,31 @@ class Meanings:
                 found.setdefault(classifier.symbol, []).append(classifier)
         return found
 
+    def _with_plugins(
+        self, bare: Any, found: dict[Any, list[Classifier]]
+    ) -> dict[Any, list[Classifier]]:
+        """``found``, with what the plugin that names ``bare`` in its metadata adds."""
+        points = self._clients.naming(bare)
+        if not points:
+            return found
+        named = " and ".join(described(point) for point in points)
+        if len({point.dist.name if point.dist else None for point in points}) > 1:
+            raise LookupError(
+                f"{GROUP}: more than one plugin fills {name_of(bare)}: {named}. "
+                "What the app registers itself replaces them"
+            )
+        for point in points:
+            load(point)
+        found = self._registered(bare)
+        layers = {self._layer(c.module) for same in found.values() for c in same}
+        for point in points:
+            if self._layer(point.module) not in layers:
+                raise LookupError(
+                    f"{GROUP}: {described(point)} was loaded, and it doesn't register "
+                    f"{name_of(bare)}{self.unreadable()}"
+                )
+        return found
+
     def _layer(self, module: str) -> int:
         if self.app and (module == "__main__" or _within(module, self.app)):
             return _APP
@@ -131,8 +162,11 @@ class Meanings:
         if key in self.values or key in self.recipes:
             return True
         bare = type_of(key)
-        own = any(type_of(s) == bare for s in (*self.values, *self.recipes))
-        return own or bool(self._registered(bare))
+        return (
+            any(type_of(s) == bare for s in (*self.values, *self.recipes))
+            or bool(self._registered(bare))
+            or bool(self._clients.naming(bare))
+        )
 
     def set_default(self, bare: Any, label: str) -> None:
         symbol, was = Annotated[bare, Label(label)], self.built.get(bare)
