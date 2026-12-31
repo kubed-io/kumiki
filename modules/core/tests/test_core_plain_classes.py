@@ -9,6 +9,7 @@ import subprocess
 import sys
 import typing
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Annotated, Any, Protocol
 
 import pytest
@@ -635,3 +636,41 @@ def test_nothing_is_built_and_pydantic_is_not_loaded_to_look():
         [sys.executable, "-c", code], capture_output=True, text=True, timeout=60
     )
     assert done.returncode == 0, done.stderr
+
+
+# -- a need that may be None, in a plain class ------------------------------------------
+
+
+class Tracer(Protocol):
+    def trace(self) -> None: ...
+
+
+class Traced:
+    def __init__(self, hub: Hub, tracer: Tracer | None = None) -> None:
+        self.hub, self.tracer = hub, tracer
+
+
+class Dated:
+    def __init__(self, hub: Hub, since: datetime | None = None) -> None: ...
+
+
+@dataclass
+class Filter:
+    tracer: Tracer | None = None
+
+
+async def test_it_is_built_with_an_optional_plugin_and_without():
+    """Taking a plugin away must not break an app that can do without it (RULE-24)."""
+    without = await Container().call(asking(Traced))
+    assert isinstance(without[0].hub, Hub) and without[0].tracer is None
+    c = Container()
+    c.provide(Tracer, "a tracer")
+    assert (await c.call(asking(Traced)))[0].tracer == "a tracer"
+
+
+async def test_a_value_that_may_be_left_out_is_no_plugin():
+    assert "nothing fills 'since: " in await refused(asking(Dated))
+
+
+async def test_one_that_can_do_without_everything_may_be_somebodys_data():
+    assert "nothing fills 'tracer: " in await refused(asking(Filter))

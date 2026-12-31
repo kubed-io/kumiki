@@ -13,7 +13,7 @@ import sys
 from typing import TYPE_CHECKING, Any
 
 from ..registry.annotations import _parameters, module_of, takes_the_rest
-from ..registry.symbols import name_of, need_of
+from ..registry.symbols import name_of, need_of, type_of
 
 if TYPE_CHECKING:
     from .meanings import Meanings
@@ -62,12 +62,20 @@ def why_not(
         return f"what {name} needs can't be read: {error}. {register}"
     if module_of(cls) in ("typing", "typing_extensions"):
         return None  # a protocol gives (*args, **kwargs) to a class with no __init__
-    for parameter in parameters:
-        wanted, optional = need_of(parameter.annotation)
+    needs = [need_of(p.annotation) for p in parameters]
+    # Without one need that it can't do without, a class whose values may all be left
+    # out looks the same, such as the body of a request.
+    is_part = any(
+        not optional and (is_candidate(each) or meanings.knows(each))
+        for each, optional in needs
+    )
+    for parameter, (wanted, optional) in zip(parameters, needs, strict=True):
         fills = meanings.has if optional else meanings.knows
         rest = takes_the_rest(parameter)
         if not rest and fills(wanted):
             continue
+        if optional and is_part and _may_be_missing(wanted):
+            continue  # as it is without the plugin that would fill it (RULE-24)
         required = not optional and parameter.default is parameter.empty
         if rest or not required or not is_candidate(wanted):
             return f"nothing fills {_written(parameter)!r} of {name}. {register}"
@@ -78,6 +86,19 @@ def why_not(
         if why := why_not(wanted, asks, who, meanings, seen):
             return why
     return None
+
+
+def _may_be_missing(wanted: Any) -> bool:
+    """Whether ``wanted`` is something that a plugin may fill, and not a value that was
+    left out: a ``datetime`` is a class too."""
+    wanted = type_of(wanted)
+    if not is_candidate(wanted) or _kind(wanted) not in (
+        None,
+        "a protocol",
+        "abstract",
+    ):
+        return False
+    return wanted.__module__.partition(".")[0] not in sys.stdlib_module_names
 
 
 def _kind(cls: Any) -> str | None:
