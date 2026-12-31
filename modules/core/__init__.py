@@ -15,6 +15,7 @@ if TYPE_CHECKING:
         App,
         CommandEnded,
         CommandStarting,
+        Exit,
         RoundEnded,
         RoundStarting,
     )
@@ -61,6 +62,7 @@ __all__ = [
     "Connections",
     "Container",
     "Denied",
+    "Exit",
     "Group",
     "Implementations",
     "Invalid",
@@ -97,7 +99,7 @@ _ERRORS = (
 # The folder or the file each name is in.
 _HOMES = {
     **dict.fromkeys(__all__, "registry"),
-    **dict.fromkeys(("App", "CommandEnded", "CommandStarting"), "app"),
+    **dict.fromkeys(("App", "CommandEnded", "CommandStarting", "Exit"), "app"),
     **dict.fromkeys(("RoundEnded", "RoundStarting"), "app"),
     "Server": "interfaces",
     **dict.fromkeys(_ERRORS, "errors"),

@@ -1,29 +1,34 @@
-"""``App``: one app's container, and what runs it (SYS-4).
+"""``App``: runs one app, and stops it (SYS-4).
 
-    def main() -> None:
+    def main() -> int:
         app = App("asus-otel")
         try:
-            app.serve()
-        finally:
-            app.stop()
+            return app.serve()
+        except KubedError as error:
+            return app.report(error)
 
-Whatever runs ends the same way: by itself, by a signal or by ``stop()``. Then
-``Stopping`` is told, a server and a worker finish what they had begun, a command is
-cancelled, and everything that was built is closed, all of it within one time limit.
+It has a container, which is a tool that it uses, and isn't one. Whatever runs ends the
+same way: by itself, by a signal or by ``stop()``. Then ``Stopping`` is told, a server
+and a worker finish what they had begun, a command is cancelled, and everything that was
+built is closed, all of it within one time limit. An error goes out to the main
+function, which is the app author's own.
 """
 
 from __future__ import annotations
 
 import asyncio
+import atexit
 import logging
 import os
 import queue
 import signal
 import sys
 import threading
+import traceback
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from enum import IntEnum
 from importlib import import_module
 from time import monotonic
 from typing import Any
@@ -32,7 +37,7 @@ from .container.container import Container, _made
 from .container.hooks import Stopping
 from .container.limit import LIMIT, Limit, held
 from .container.plain import package_of
-from .errors import KubedError, Missing, known
+from .errors import Invalid, KubedError, Missing, SetupError, known
 from .extensions import Group, Implementations
 from .interfaces import Server
 from .registry import running
@@ -42,6 +47,7 @@ __all__ = [
     "App",
     "CommandEnded",
     "CommandStarting",
+    "Exit",
     "RoundEnded",
     "RoundStarting",
 ]
@@ -83,8 +89,16 @@ class RoundEnded:
     error: BaseException | None = None
 
 
-class App(Container):
-    """The container of one app, with its name and its file.
+class Exit(IntEnum):
+    """What an app tells whoever started it. A signal's is 128 and its number."""
+
+    OK = 0  # it did what it was for
+    FAILED = 1  # something went wrong on the way
+    INVALID = 2  # what was asked, or how the app is set up, has to be changed
+
+
+class App:
+    """One app: its name, its file, and the ``container`` that they fill.
 
     ``file`` is the module that imports whatever the app registers, and it is loaded
     before anything is built (RULE-34). It is the one that makes the app, unless it is
@@ -100,13 +114,15 @@ class App(Container):
         file = file or self._maker()
         if file != "__main__":
             import_module(file)
-        super().__init__(name="app", app=_package_of(file))
         self.name = name
+        self.container = Container(name="app", app=_package_of(file))
+        self.container.provide(Container, self.container)
         self.stop_within = stop_within
         self._run: _Run | None = None
+        self._serves = False
         for each in type(self).__mro__:
             if issubclass(each, App):
-                self.provide(each, self)
+                self.container.provide(each, self)
 
     def _maker(self) -> str:
         """The module that makes this, past the ``__init__`` of any subclass."""
@@ -115,18 +131,35 @@ class App(Container):
             frame = frame.f_back
         return frame.f_globals["__name__"]
 
-    def serve(self, what: str | None = None) -> None:
+    def serve(self, what: str | None = None) -> int:
         """Runs the server and every ``@worker`` of the app until told to stop.
 
         The server is the app's own ``Server``, or the one that is installed. ``what``
         names one, such as ``http``, when several are. Workers alone serve too.
         """
+        self._serves = True
         self._until_stopped(_Serving(self, what))
+        return Exit.OK
 
     def exec(self, command: str) -> int:
         """Runs one ``@command`` of the app, or of a plugin's, and gives the exit code.
         No server and no worker is started (RULE-20)."""
+        self._serves = False
         return self._until_stopped(_Executing(self, command))
+
+    def report(self, error: Exception) -> int:
+        """Says what was foreseen to whoever runs the app, and gives its exit code: a
+        line in the log of what serves, and plain text for whoever typed a command. A
+        bug isn't for this, and goes on with its traceback."""
+        if not isinstance(error, KubedError):
+            raise error
+        if self._serves:
+            log.error("%s ended: %s", self.name, _in_full(error))
+        else:
+            print(f"{self.name}: {error}", *_more(error), sep="\n  ", file=sys.stderr)
+        log.debug("%s", self.name, exc_info=error)
+        wrong = isinstance(error, Invalid | SetupError)
+        return Exit.INVALID if wrong else Exit.FAILED
 
     def stop(self) -> None:
         """Tells what runs to stop, from any thread. When nothing runs, it closes what
@@ -134,7 +167,7 @@ class App(Container):
         stopped by it."""
         if (run := self._run) is not None:
             run.stop()
-        elif self.built or self.sessions:
+        elif self.container.built or self.container.sessions:
             self._until_stopped(None)
 
     def _until_stopped(self, what: _Runs | None) -> Any:
@@ -146,7 +179,7 @@ class App(Container):
                 return asyncio.run(self._life(run, what))
         finally:
             self._run = None
-            self.closing = False
+            self.container.closing = False
 
     async def _life(self, run: _Run, what: _Runs | None) -> Any:
         """Runs ``what`` until it ends or is told to, and stops everything."""
@@ -162,11 +195,11 @@ class App(Container):
             errors.append(cancelled)
         told.cancel()
         LIMIT.set(limit := Limit(self.stop_within, since=run.stopping()))
-        self.stopping = True
+        self.container.stopping = True
         ended = running is not None and running.done()  # by itself
         if what and not ended:
             log.info("%s is stopping: %s", self.name, run.reason)
-        await _collected(self.tell(Stopping()), errors)
+        await _collected(self.container.tell(Stopping()), errors)
         result = None
         if what:
             if running and not running.done():
@@ -186,11 +219,15 @@ class App(Container):
                 if error is not None:
                     errors.insert(0 if ended else len(errors), error)
             errors += await what.finish(limit)
-        await _collected(self._close_all(), errors)
-        self.closing = True  # for a task that was left behind, until the loop has ended
+        await _collected(self.container._close_all(), errors)
+        self.container.closing = (
+            True  # for a task that was left behind, until the loop has ended
+        )
         if not errors:
             return result
-        first, *others = {id(error): error for error in errors}.values()
+        # What was foreseen comes out of its group, so that ``except`` finds its kind.
+        apart = [each for error in errors for each in known(error) or [error]]
+        first, *others = {id(error): error for error in apart}.values()
         for error in others:
             _also(self.name, error)
         raise first
@@ -214,10 +251,27 @@ def _report(name: str, error: Exception, seen: set[type]) -> None:
         log.log(level, "%s: %s", name, _in_full(each))
 
 
-def _in_full(error: KubedError) -> str:
-    """For who runs the app."""
+def _more(error: KubedError) -> list[str]:
     building = f"while building {error.building}" if error.building else None
-    return "; ".join(each for each in (str(error), error.detail, building) if each)
+    return [each for each in (error.detail, building, _cause(error)) if each]
+
+
+def _cause(error: KubedError) -> str | None:
+    """What it was raised from, and where that was: a bug can be under it."""
+    cause = error.__cause__
+    if cause is None and not error.__suppress_context__:
+        cause = error.__context__
+    if cause is None or isinstance(cause, KubedError):
+        return _cause(cause) if cause else None
+    said = f"caused by {type(cause).__name__}: {cause}".rstrip(": ")
+    if at := traceback.extract_tb(cause.__traceback__):
+        said += f" ({at[-1].filename}:{at[-1].lineno})"
+    return " ".join(said.split())
+
+
+def _in_full(error: KubedError) -> str:
+    """For who runs the app, in one line."""
+    return "; ".join([str(error), *_more(error)])
 
 
 async def _collected(step: Awaitable[Any], errors: list[BaseException]) -> None:
@@ -292,7 +346,10 @@ class _Run:
         finally:
             for each, handler in before.items():
                 signal.signal(each, handler)
-            self._news.put(None)
+            if self.signal is None:
+                self._news.put(None)
+            else:  # it is to end, and a thread that waits for input can keep it
+                atexit.register(self._news.put, None)
 
     def _signalled(self, number: int, _frame: Any) -> None:
         if self.signal is not None:
@@ -321,6 +378,7 @@ class _Runs:
 
     def __init__(self, app: App) -> None:
         self.app = app
+        self.container = app.container
 
     async def run(self) -> Any:
         raise NotImplementedError
@@ -341,17 +399,17 @@ class _Runs:
         """What ``doing`` gives, between the two moments. Its error is the one that is
         raised, whatever a hook adds to it."""
         try:
-            await self.app.tell(starting)
+            await self.container.tell(starting)
             result = await doing()
         except (Exception, SystemExit) as error:
             left_well = isinstance(error, SystemExit) and not error.code
             others: list[BaseException] = []
-            telling = self.app.tell(ended() if left_well else ended(error))
+            telling = self.container.tell(ended() if left_well else ended(error))
             await _collected(telling, others)
             for other in others:
                 _also(self.app.name, other)
             raise
-        await self.app.tell(ended())
+        await self.container.tell(ended())
         return result
 
 
@@ -365,7 +423,7 @@ class _Executing(_Runs):
     async def run(self) -> int:
         function, failed = self._found(), None
         try:
-            async with self.app.in_call():
+            async with self.container.in_call():
                 try:
                     result = await self._called(function)
                 except BaseException as error:
@@ -378,15 +436,15 @@ class _Executing(_Runs):
                 raise
             _also(self.app.name, error)  # from closing what the command had
         else:
-            return _exit_code(self.name, result)
+            return _exit_code(result)
         raise failed
 
     async def _called(self, function: Any) -> Any:
-        app = self.app
-        kwargs = await app._arguments(function, (), app._refuse_session)
+        box = self.container
+        kwargs = await box._arguments(function, (), box._refuse_session)
 
         async def doing() -> Any:
-            await app._run.still_on()
+            await self.app._run.still_on()
             return await _made(function, kwargs)
 
         return await self.between(
@@ -400,7 +458,7 @@ class _Executing(_Runs):
         own = [
             each
             for each in running.COMMANDS
-            if each.live and self.app.meanings.of_the_app(each.module)
+            if each.live and self.container.meanings.of_the_app(each.module)
         ]
         found = [each.function for each in own if each.name == self.name]
         if len(found) > 1:
@@ -427,19 +485,17 @@ def _left(code: Any) -> int:
     return 1
 
 
-def _exit_code(name: str, result: Any) -> int:
-    if result is None:
-        return 0
-    if isinstance(result, int) and not isinstance(result, bool):
-        if not 0 <= result <= 255:
-            raise ValueError(f"{name} returned {result}: an exit code is 0 to 255")
-        return result
+def _exit_code(result: Any) -> int:
+    """An ``Exit`` is the exit code. Whatever else a command returns is printed. So is
+    a number, as it would be a surprise for ``count`` to fail with 21."""
+    if result is None or isinstance(result, Exit):
+        return result or Exit.OK
     if not isinstance(result, str):
         from pydantic_core import to_json
 
         result = to_json(result, indent=2).decode()
     print(result, flush=True)
-    return 0
+    return Exit.OK
 
 
 class _Serving(_Runs):
@@ -459,7 +515,7 @@ class _Serving(_Runs):
         workers = [
             each
             for each in running.WORKERS
-            if each.live and self.app.meanings.of_the_app(each.module)
+            if each.live and self.container.meanings.of_the_app(each.module)
         ]
         if self.server is None and not workers:
             raise Missing(
@@ -486,8 +542,8 @@ class _Serving(_Runs):
         return task
 
     async def _found(self) -> Server | None:
-        if self.what is None and self.app.knows(Server):
-            return await self.app.resolve(Server)
+        if self.what is None and self.container.knows(Server):
+            return await self.container.resolve(Server)
         servers = Group(SERVERS, base=Server)
         if self.what is None and len(servers.names) > 1:
             raise Missing(
@@ -497,7 +553,7 @@ class _Serving(_Runs):
         if self.what is None and not servers.names:
             return None
         named = self.what or servers.names[0]
-        return await Implementations[Server](servers, self.app).load(named)
+        return await Implementations[Server](servers, self.container).load(named)
 
     async def _rounds(self, worker: running.Worker) -> None:
         """Round after round. One that fails is logged, and the next one comes. But when
@@ -506,8 +562,8 @@ class _Serving(_Runs):
         failed = 0  # rounds since the last one that worked
         seen: set[type] = set()  # and the errors that were foreseen in them
         if callable(every):
-            async with self.app.in_call():
-                every = await self.app.call(every)
+            async with self.container.in_call():
+                every = await self.container.call(every)
             if not isinstance(every, int | float) or not every > 0:
                 raise ValueError(
                     f"every of the worker {worker.name} gave {every!r}, and not a "
@@ -516,10 +572,12 @@ class _Serving(_Runs):
         while not self.over.is_set():
             at, pause = monotonic(), 0.0
             try:
-                async with self.app.in_call():
-                    asked = self.app._refuse_session
-                    kwargs = await self.app._arguments(worker.function, (), asked)
+                async with self.container.in_call():
+                    asked = self.container._refuse_session
+                    kwargs = await self.container._arguments(worker.function, (), asked)
                     begun = True
+                    if self.app._run.told:  # while its needs were built
+                        return
                     await self.between(
                         lambda kwargs=kwargs: _made(worker.function, kwargs),
                         RoundStarting(worker.name),

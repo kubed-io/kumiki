@@ -13,7 +13,7 @@ import time
 import pytest
 from entrypoint_dists import dist
 
-from kubed.core import App
+from kubed.core import App, KubedError
 
 pytestmark = pytest.mark.unit
 
@@ -22,8 +22,8 @@ from __future__ import annotations
 import asyncio, contextvars, signal, sys, time
 from collections.abc import AsyncIterator
 from kubed.core import (
-    App, CommandEnded, CommandStarting, RoundEnded, RoundStarting, Server, Stopping,
-    command, hook, provide, worker,
+    App, CommandEnded, CommandStarting, Exit, RoundEnded, RoundStarting, Server, Stopping,
+    command, hook, provide, worker, KubedError,
 )
 SEEN = []
 
@@ -90,7 +90,10 @@ def test_its_file_is_the_module_that_makes_it(written):
         def make(): return App("acme-app"), Mine()
         """,
     )
-    assert [each.meanings.app for each in module.make()] == ["acme_app", "acme_app"]
+    assert [each.container.meanings.app for each in module.make()] == [
+        "acme_app",
+        "acme_app",
+    ]
 
 
 def test_a_file_that_cannot_be_imported_is_an_error():
@@ -105,7 +108,9 @@ def test_a_file_that_cannot_be_imported_is_an_error():
     ("body", "code", "said"),
     [
         ("pass", 0, ""),
-        ("return 3", 3, ""),
+        ("return Exit.FAILED", 1, ""),
+        ("return Exit.INVALID", 2, ""),
+        ("return 21", 0, "21\n"),
         ("return 'hi'", 0, "hi\n"),
         ("return {'a': 1}", 0, '{\n  "a": 1\n}\n'),
         ("return True", 0, "true\n"),
@@ -143,7 +148,7 @@ def test_what_a_plugin_decorates_is_not_the_apps_command(written, make):
 
 
 def test_a_plugins_command_is_in_the_apps_group(written, make, tmp_path):
-    written.write("plug", "def sync(): return 5")
+    written.write("plug", "def sync(): raise SystemExit(5)")
     dist(tmp_path, "plug", "commands.acme_app.kubed.io", {"sync": "plug:sync"})
     app, _ = make()
     assert app.exec("sync") == 5
@@ -383,7 +388,7 @@ def test_a_transient_that_nobody_ended_is_closed_in_time_too(make):
             await asyncio.Event().wait()
         @command
         async def go(app: App):
-            await asyncio.create_task(app.resolve(Lease), context=contextvars.Context())
+            await asyncio.create_task(app.container.resolve(Lease), context=contextvars.Context())
         """,
         stop_within=1.0,
     )
@@ -498,7 +503,7 @@ def test_leaving_from_anywhere_closes_in_order(make, where):
         "factory": ["open", "stopping", "closed"],
         "hook": ["open", "finished", "stopping", "client closed", "closed"],
     }[where] == module.SEEN
-    assert not app.stopping
+    assert not app.container.stopping
 
 
 def test_a_cancellation_that_nobody_asked_for_is_an_error(make):
@@ -519,7 +524,7 @@ def test_a_task_that_was_left_behind_opens_nothing_again(make):
         async def go(app: App, feed: Feed):
             async def late():
                 try: await asyncio.sleep(60)
-                finally: await app.resolve(Feed)
+                finally: await app.container.resolve(Feed)
             app.late = asyncio.create_task(late())
             await asyncio.sleep(0)
     """)
@@ -551,10 +556,80 @@ def test_a_subclass_is_the_app_too(written):
         from kubed.core import App, command
         class Mine(App): ...
         @command
-        def go(one: App, two: Mine): return 5 if one is two else 6
+        def go(one: App, two: Mine): raise SystemExit(5 if one is two else 6)
         """,
     )
     assert module.Mine("acme", file="acme_app.main").exec("go") == 5
+
+
+# -- the main function, which is the app author's ----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("raised", "code", "said"),
+    [
+        ("NotFound('there is no agent')", 1, "acme-app: there is no agent\n"),
+        ("Invalid('every is above 0')", 2, "acme-app: every is above 0\n"),
+        ("Unavailable('no answer', detail='host')", 1, "acme-app: no answer\n  host\n"),
+        (
+            "ExceptionGroup('some', [NotFound('one'), Denied('two')])",
+            1,
+            "acme-app: one\n",
+        ),
+    ],
+)
+def test_main_catches_what_was_foreseen_and_reports_it(
+    make, capsys, raised, code, said
+):
+    app, _ = make(f"""
+        from kubed.core import Denied, Invalid, NotFound, Unavailable
+        @command
+        def go(): raise {raised}
+    """)
+    with pytest.raises(KubedError) as caught:
+        app.exec("go")
+    assert app.report(caught.value) == code
+    assert capsys.readouterr().err == said
+
+
+def test_a_bug_is_not_reported_but_raised(make):
+    with pytest.raises(ValueError, match="a bug"):
+        make()[0].report(ValueError("a bug"))
+
+
+def test_what_serves_reports_in_the_log(make, caplog, capsys):
+    app, _ = make("""
+        from kubed.core import Unavailable
+        @provide(symbol=Server)
+        class Mine(Server):
+            async def serve(self): raise Unavailable("no answer", detail="host")
+            async def stop(self): ...
+    """)
+    with pytest.raises(KubedError) as caught:
+        app.serve()
+    assert app.report(caught.value) == 1
+    assert caplog.messages == ["acme-app ended: no answer; host"]
+    assert capsys.readouterr().err == ""
+
+
+def test_a_bug_beside_what_was_foreseen_is_a_bug(make):
+    app, _ = make("""
+        from kubed.core import NotFound
+        @command
+        def go(): raise ExceptionGroup("some", [NotFound("one"), ValueError("bug")])
+    """)
+    with pytest.raises(ExceptionGroup):
+        app.exec("go")
+
+
+def test_whoever_asks_gets_the_app_and_its_container(make):
+    app, module = make("""
+        from kubed.core import Container
+        @command
+        def go(app: App, container: Container): SEEN.append(app.container is container)
+    """)
+    app.exec("go")
+    assert module.SEEN == [True]
 
 
 # -- a whole process, and its signals (RULE-47) ----------------------------------------
@@ -568,10 +643,9 @@ SEEN = type("Said", (), {"append": staticmethod(say)})()
 def main():
     app = App("acme-app", stop_within=1.5)
     try:
-        if sys.argv[1:]: return app.exec(sys.argv[1])
-        app.serve()
-    finally:
-        app.stop()
+        return app.exec(sys.argv[1]) if sys.argv[1:] else app.serve()
+    except KubedError as error:
+        return app.report(error)
 if __name__ == "__main__":
     sys.exit(main())
 """
@@ -719,6 +793,82 @@ def test_the_time_counts_from_the_signal_and_not_from_when_the_loop_sees_it(star
     said, _ = process.communicate(timeout=10)
     assert "closed" in said
     assert "hasn't stopped" not in said
+
+
+def test_a_signal_while_a_worker_is_built_lets_no_round_begin(start):
+    process = start("""
+        class Slow: ...
+        @provide
+        async def slow(feed: Feed) -> Slow:
+            SEEN.append("building")
+            await asyncio.sleep(0.3)
+            return Slow()
+        @worker(every=60)
+        def poll(slow: Slow): SEEN.append("ran")
+    """)
+    until(process, "building")
+    process.send_signal(signal.SIGTERM)
+    said, _ = process.communicate(timeout=10)
+    assert "ran" not in said
+    assert said.endswith("closed\n")
+    assert process.returncode == 0
+
+
+def test_a_bug_keeps_its_traceback_and_a_foreseen_error_has_none(start):
+    source = """
+        from kubed.core import Unavailable
+        class Client: ...
+        @provide
+        def client() -> Client: raise Unavailable("no answer", detail="router:443")
+        @command
+        def read(client: Client): ...
+        @command
+        def bug(): return {}["naem"]
+    """
+    process = start(source, "read")
+    said, _ = process.communicate(timeout=10)
+    assert said == "acme-app: no answer\n  router:443\n  while building Client\n"
+    assert process.returncode == 1
+    process = start(source, "bug")
+    said, _ = process.communicate(timeout=10)
+    assert "Traceback" in said
+    assert said.endswith("KeyError: 'naem'\n")
+    assert process.returncode == 1
+
+
+def test_a_bug_under_a_foreseen_error_is_shown_with_its_place(start):
+    process = start(
+        """
+        from kubed.core import NotFound
+        @command
+        def read():
+            try: {}["naem"]
+            except KeyError: raise NotFound("there is no agent")
+        """,
+        "read",
+    )
+    said, _ = process.communicate(timeout=10)
+    first, cause = said.splitlines()
+    assert first == "acme-app: there is no agent"
+    assert cause.startswith("  caused by KeyError: 'naem' (")
+    assert "acme.py:" in cause
+
+
+def test_a_thread_that_waits_for_input_does_not_outlive_the_limit(start):
+    process = start("""
+        import threading
+        @worker
+        async def waits():
+            threading.Thread(target=time.sleep, args=(60,)).start()
+            SEEN.append("up")
+            await asyncio.sleep(60)
+    """)
+    until(process, "up")
+    began = time.monotonic()
+    process.send_signal(signal.SIGTERM)
+    said, _ = process.communicate(timeout=10)
+    assert "acme-app hasn't stopped after 1.5 s" in said
+    assert time.monotonic() - began < 4
 
 
 def test_a_loop_that_is_held_up_still_ends_in_time(start):

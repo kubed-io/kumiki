@@ -45,8 +45,8 @@ def command(name: str, /) -> Callable[[T], T]: ...
 def command(given: Any, /) -> Any:
     """Has a function run by ``app.exec(name)``, with its needs filled.
 
-    Without a name it has the function's, with hyphens. An ``int`` that it returns is
-    the exit code, and anything else is printed.
+    Without a name it has the function's, with hyphens. What it returns is printed, and
+    an ``Exit`` is the exit code.
     """
 
     def record(function: T, name: str) -> T:

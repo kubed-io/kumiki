@@ -25,7 +25,8 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Add to what someone else registers with `@wrap`: a function that takes a `Redis` and gives one is handed the original, and everyone who asks gets yours.
 - Have a function or a method called when something happens: put `@hook(Moment)` on it, or `container.hook(Moment, fn)` for one container alone. `container.tell(Moment(...))` calls them all, each with its needs filled.
 - Let go of what waits before anything closes, with `@hook(Stopping)`.
-- Run your app with `App("my-app")`: `serve()` runs the server and every `@worker` until it is told to stop, `exec("name")` runs one `@command` and gives its exit code, and `stop()` ends either.
+- Run your app with `App("my-app")`: `serve()` runs the server and every `@worker` until it is told to stop, `exec("name")` runs one `@command`, and `stop()` ends either. Both give the exit code, by the names in `Exit`. Its container is `app.container`.
+- Catch what was foreseen in your main function, and let `app.report(error)` say it and give the exit code. A bug keeps its traceback.
 - Have a function called round after round with `@worker(every=30)`, or `every=` a function that reads it from your settings. A round that fails is logged, and the next one comes. A `KubedError` is one line, once until a round works again, and a bug has its traceback.
 - Stop on SIGTERM or Ctrl+C with what was begun finished and everything closed, within 25 seconds whatever hangs: `App(..., stop_within=...)`. A second signal ends it at once.
 - Raise errors that say what happened to whoever asked: extend `KubedError` by a kind, `Invalid`, `NotFound`, `Conflict`, `Denied`, `Unavailable` or `SetupError`. `known(error)` tells them from bugs, inside an `ExceptionGroup` too.
