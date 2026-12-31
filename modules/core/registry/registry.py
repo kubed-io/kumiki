@@ -61,13 +61,13 @@ class Classifier:
         self.recipe: Recipe | None = None
         self._given = symbol
         self._how = (lifetime, by, ttl)
-        self._load = _load_of(self.module)
+        self._load = load_of(self.module)
 
     @property
     def live(self) -> bool:
         """Whether its module is still the one that was loaded then. A reload records
         everything in it again, and an import that failed records only a part."""
-        return self._load is _load_of(self.module)
+        return self._load is load_of(self.module)
 
     def read(self) -> Any:
         """The symbol. Whatever evaluating the annotation raises comes through, and it
@@ -104,7 +104,7 @@ class Classifier:
         return symbol_of(gives), factory
 
 
-def _load_of(module: str) -> Any:
+def load_of(module: str) -> Any:
     """The spec that ``module`` was loaded by, which is a new one for each load."""
     return getattr(sys.modules.get(module), "__spec__", None)
 

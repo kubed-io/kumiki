@@ -232,7 +232,7 @@ class Meanings:
                 elif read == symbol or (read == bare and self._means(bare, symbol)):
                     found.append(classifier)
         # A module registers in the order that it is written in, whenever it is loaded.
-        return sorted(found, key=lambda c: (self._layer(c.module), c.module))
+        return sorted(found, key=lambda c: self.place(c.module))
 
     def _means(self, bare: Any, symbol: Any) -> bool:
         """Whether the type alone stands for ``symbol``, which has a label."""
@@ -316,6 +316,22 @@ class Meanings:
                     f"{name_of(bare)}{self.unreadable()}"
                 )
         return found
+
+    def place(self, module: str) -> tuple[int, str]:
+        """Where ``module`` goes among all that have something to say of one thing: by
+        its layer, and then by its name."""
+        return self._layer(module), module
+
+    def load_naming(self, bare: type) -> list[Exception]:
+        """Loads every plugin whose metadata names ``bare``, and gives the errors of
+        those that can't be."""
+        errors: list[Exception] = []
+        for point in self._clients.naming(bare):
+            try:
+                load(point)
+            except ImportError as error:
+                errors.append(error)
+        return errors
 
     def _layer(self, module: str) -> int:
         if self.app and (module == "__main__" or _within(module, self.app)):

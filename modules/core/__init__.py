@@ -11,7 +11,7 @@ from importlib.metadata import version
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .container import Container
+    from .container import Container, Stopping
     from .extensions import Group, Implementations
     from .registry import (
         SESSION,
@@ -19,6 +19,7 @@ if TYPE_CHECKING:
         TRANSIENT,
         Label,
         Recipe,
+        hook,
         name_of,
         provide,
         wrap,
@@ -39,6 +40,8 @@ __all__ = [
     "Implementations",
     "Label",
     "Recipe",
+    "Stopping",
+    "hook",
     "name_of",
     "provide",
     "wrap",
@@ -47,7 +50,7 @@ __all__ = [
 # The folder each name is in.
 _HOMES = {
     **dict.fromkeys(__all__, "registry"),
-    "Container": "container",
+    **dict.fromkeys(("Container", "Stopping"), "container"),
     **dict.fromkeys(("Group", "Implementations"), "extensions"),
     **dict.fromkeys(("Connection", "ConnectionProvider", "Connections"), "resources"),
 }

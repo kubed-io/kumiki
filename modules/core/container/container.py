@@ -20,6 +20,8 @@ registered on a container is that container's own and comes before all of it.
 
 What is kept for more than one asker, a singleton or a session, is built, held and
 closed in a task of its own (RULE-38).
+
+``tell`` calls the hooks of a moment: ``hooks.py`` says which, and in what order.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from contextlib import (
     AbstractAsyncContextManager,
     AsyncExitStack,
     asynccontextmanager,
+    nullcontext,
 )
 from contextvars import Context, ContextVar
 from dataclasses import dataclass, field
@@ -41,6 +44,7 @@ from time import monotonic
 from typing import Any
 
 from ..registry.annotations import _parameters, takes_the_rest
+from ..registry.hooks import Hook, check_hook, check_moment
 from ..registry.symbols import (
     SESSION,
     SINGLETON,
@@ -53,6 +57,7 @@ from ..registry.symbols import (
     symbol_of,
     type_of,
 )
+from .hooks import Found, Hooks, Stopping
 from .meanings import Meaning, Meanings
 
 _RANK = {TRANSIENT: 0, SESSION: 1, SINGLETON: 2}
@@ -255,6 +260,8 @@ class Container(_Keeper):
         self.values = self.meanings.values
         self.overrides = self.meanings.overrides
         self.sessions: dict[tuple[Any, Any], _Session] = {}
+        self.hooks = Hooks(self.meanings)
+        self.stopping = False
         self.locks: dict[Any, threading.RLock] = {}  # build_now's, one for each key
 
     def register(self, key: Any, recipe: Recipe) -> None:
@@ -434,12 +441,20 @@ class Container(_Keeper):
         )
 
     async def _arguments(
-        self, factory: Any, path, check=None, meaning: Meaning | None = None
+        self,
+        factory: Any,
+        path,
+        check=None,
+        meaning: Meaning | None = None,
+        told: Any = None,
     ) -> dict[str, Any]:
-        """``factory``'s needs, resolved; any other parameter must have a default."""
+        """``factory``'s needs, resolved; any other parameter must have a default. A
+        hook's own parameter gets ``told``, the moment."""
         kwargs = {}
-        for name, wanted in self._asked(factory, meaning):
-            if wanted is None:
+        for name, wanted in self._asked(factory, meaning, told):
+            if wanted is told and told is not None:
+                kwargs[name] = told
+            elif wanted is None:
                 kwargs[name] = None
             elif isinstance(wanted, Meaning):
                 kwargs[name] = await self._below(wanted, path)
@@ -456,11 +471,12 @@ class Container(_Keeper):
         return await self._resolved(below, (*path, below.symbol))
 
     def _asked(
-        self, factory: Any, meaning: Meaning | None
+        self, factory: Any, meaning: Meaning | None, told: Any = None
     ) -> Iterator[tuple[str, Any]]:
         """The parameters of ``factory`` that are ours to fill, each with the symbol to
         fill it with, or None for one that may be ``None`` and that nothing fills. A
-        wrapper's own is with the meaning of the one below."""
+        wrapper's own is with the meaning of the one below, and a hook's with what it is
+        ``told``."""
         parameters = _parameters(factory)
         below = meaning.below if meaning else None
         if below and all(need_of(p.annotation)[0] != meaning.wraps for p in parameters):
@@ -471,6 +487,9 @@ class Container(_Keeper):
             )
         for parameter in parameters:
             wanted, optional = need_of(parameter.annotation)
+            if told is not None and wanted is type(told):
+                yield parameter.name, told
+                continue
             if below and wanted == meaning.wraps:
                 yield parameter.name, below
                 continue
@@ -583,17 +602,69 @@ class Container(_Keeper):
 
     async def call(self, fn: Any) -> Any:
         """``fn`` called as a factory is: its registered-type parameters resolved."""
+        return await _made(fn, await self._arguments(fn, (), self._refuse_session))
 
-        def refuse_session(wanted: Any) -> None:
-            if self.lifetime_of(wanted) == SESSION:  # no request, so no session value
-                raise LookupError(
-                    f"{name_of(wanted)} is a {SESSION}: it resolves only inside a call"
-                )
+    def _refuse_session(self, wanted: Any) -> None:
+        if self.lifetime_of(wanted) == SESSION:  # no request, so no session value
+            raise LookupError(
+                f"{name_of(wanted)} is a {SESSION}: it resolves only inside a call"
+            )
 
-        built = fn(**await self._arguments(fn, (), refuse_session))
-        if inspect.isawaitable(built):
-            built = await built
-        return built
+    def hook(self, moment: type, function: Any) -> None:
+        """Has ``function`` called at ``moment`` in this container alone, before what
+        ``@hook`` registers for all."""
+        check_moment(moment, "container.hook")
+        check_hook(function, "container.hook")
+        self.hooks.run.append(Hook(moment, function))
+
+    async def tell(self, moment: Any) -> None:
+        """Calls every hook of ``moment``'s type, one after another, each with its needs
+        filled and ``moment`` among them.
+
+        First come this container's own, then the plugins' and then the app's, and the
+        other way round for a moment whose class says ``last_first`` (RULE-41). A method
+        is called on what is built: whatever is kept here, and the transients of the
+        call that tells (RULE-42). A plugin that names the moment in its
+        ``clients.kubed.io`` is loaded first. All are called, and then the errors come
+        as one ``ExceptionGroup``, for whoever tells to decide what they mean (RULE-40).
+        """
+        errors = self.meanings.load_naming(type(moment))
+        called: dict[tuple[int, str], Found] = {}
+        while found := self.hooks.next(type(moment), self._there(), called):
+            called[found.key] = found
+            task = asyncio.current_task()
+            cancels = task.cancelling() if task else 0
+            try:
+                await self._tell_one(found.function, moment)
+            except asyncio.CancelledError as error:
+                if task is None or task.cancelling() > cancels:
+                    raise  # whoever tells is cancelled, and not something in the hook
+                cancelled = RuntimeError(f"{place_of(found.function)} was cancelled")
+                cancelled.__cause__ = error
+                errors.append(cancelled)
+            except Exception as error:  # noqa: BLE001 - the next is called all the same
+                error.add_note(f"In the hook {place_of(found.function)}")
+                errors.append(error)
+        if errors:
+            raise ExceptionGroup(f"hooks of {name_of(type(moment))} failed", errors)
+
+    async def _tell_one(self, function: Any, moment: Any) -> None:
+        call = _CALL.get()
+        inside = call is not None and call.container is self
+        async with nullcontext() if inside else self.in_call():
+            check = None if inside else self._refuse_session
+            await _made(
+                function, await self._arguments(function, (), check, told=moment)
+            )
+
+    def _there(self) -> list[Any]:
+        """All that is built, for its methods that are hooks."""
+        call = _CALL.get()
+        kept = [self.values, self.overrides, self.built]
+        kept += [session.built for session in self.sessions.values()]
+        if call is not None and call.container is self:
+            kept.append(call.built)
+        return [thing for things in kept for thing in things.values()]
 
     def needs_of(self, fn: Any) -> dict[str, Any]:
         """The parameters of ``fn`` that this container fills, each with its symbol.
@@ -636,21 +707,26 @@ class Container(_Keeper):
         await ending.aclose()
 
     async def aclose(self) -> None:
-        """Every open session, then every singleton, each in reverse creation order.
+        """Tells ``Stopping`` (RULE-44), and then closes every open session and every
+        singleton, each in reverse creation order.
 
-        Whatever is asked for meanwhile and isn't built is refused. The next use after
-        it builds again.
+        Whatever is asked for while it closes and isn't built is refused. The next use
+        after it builds again.
         """
-        if self.closing:  # whoever began it closes everything
+        if self.stopping:  # whoever began it closes everything
             return
-        self.closing = True
+        self.stopping = True
         try:
-            await self._end(list(self.sessions))
+            await self.tell(Stopping())
         finally:
+            self.closing = True
             try:
-                await self._close()
+                await self._end(list(self.sessions))
             finally:
-                self.built.clear()
-                self.meanings.built.clear()
-                self.stack = AsyncExitStack()
-                self.closing = False
+                try:
+                    await self._close()
+                finally:
+                    self.built.clear()
+                    self.meanings.built.clear()
+                    self.stack = AsyncExitStack()
+                    self.closing = self.stopping = False

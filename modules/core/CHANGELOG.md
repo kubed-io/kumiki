@@ -23,6 +23,8 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Leave a class of your own unregistered when all it needs is typed, and the container builds it for whoever asks in its package. When it can't, the error says why.
 - Ask for something that may not be there: `tracer: Tracer | None` is filled when anything fills `Tracer`, and is left when nothing does.
 - Add to what someone else registers with `@wrap`: a function that takes a `Redis` and gives one is handed the original, and everyone who asks gets yours.
+- Have a function or a method called when something happens: put `@hook(Moment)` on it, or `container.hook(Moment, fn)` for one container alone. `container.tell(Moment(...))` calls them all, each with its needs filled.
+- Let go of what waits before anything closes, with `@hook(Stopping)`.
 
 ### Changed
 

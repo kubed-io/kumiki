@@ -12,7 +12,7 @@ from types import ModuleType
 import pytest
 from entrypoint_dists import dist
 
-from kubed.core.registry import registry
+from kubed.core.registry import hooks, registry
 
 CLIENTS = "clients.kubed.io"
 
@@ -50,6 +50,7 @@ class Written:
 def written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Written]:
     """The modules go, and what they registered goes with the copy it was put in."""
     monkeypatch.setattr(registry, "CLASSIFIERS", list(registry.CLASSIFIERS))
+    monkeypatch.setattr(hooks, "HOOKS", list(hooks.HOOKS))
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
     before = set(sys.modules)
