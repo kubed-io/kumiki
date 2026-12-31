@@ -23,7 +23,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import IntEnum
 from importlib import import_module
-from typing import Annotated, Any
+from typing import Any
 
 from . import commands  # noqa: F401 - what the core brings is registered there
 from .container.container import Container, _made
@@ -32,10 +32,8 @@ from .container.limit import LIMIT, Limit, held
 from .container.moments import also, between, collected
 from .container.plain import package_of
 from .errors import Invalid, KubedError, Missing, SetupError, in_full, known, more_of
-from .extensions import Group
-from .registry import registry
-from .registry.running import Command
-from .registry.symbols import Label, label_of, type_of
+from .interfaces import Server
+from .registry.running import Command, Worker, classified
 from .run import Run
 
 __all__ = [
@@ -91,6 +89,10 @@ class App:
         self.name = name
         self.container = Container(name="app", app=_package_of(file))
         self.container.provide(Container, self.container)
+        group = f"commands.{name.replace('-', '_')}.kubed.io"
+        self.container.open_to(Command, group, classified)
+        self.container.open_to(Worker, None, classified)  # a plugin's start nothing
+        self.container.open_to(Server, "servers.kubed.io", classified)
         self.stop_within = stop_within
         self._run: Run | None = None
         self._serves = False
@@ -108,9 +110,9 @@ class App:
     def run(self, command: str, /, **arguments: Any) -> int:
         """Runs one command until it ends or is told to stop, and gives the exit code.
 
-        ``command`` is the name that a ``@command`` has: the app's, one that a plugin
-        names in the app's group, or the core's, as ``serve`` is. ``arguments`` are for
-        those of its parameters that the container doesn't fill.
+        It is what the container has of type ``Command`` with that name: the app's, one
+        that a plugin names in the app's group, or the core's, as ``serve`` is.
+        ``arguments`` are for the parameters that the container doesn't fill.
         """
         return self._until_stopped(lambda: self._running(command, arguments))
 
@@ -200,8 +202,10 @@ class App:
         raise first
 
     async def _running(self, name: str, arguments: dict[str, Any]) -> int:
-        function = (await self._command(name)).function
         box, failed = self.container, None
+        if name not in (names := box.names(Command)):
+            raise Missing(f"there is no command {name!r}: it has {', '.join(names)}")
+        function = (await box.get(Command, name)).function
         try:
             async with box.in_call():
                 try:
@@ -228,25 +232,6 @@ class App:
         else:
             return _exit_code(result)
         raise failed
-
-    async def _command(self, name: str) -> Command:
-        """The container's ``Command`` with ``name`` for its label. The app's comes
-        first, then what a plugin names in the app's group, and then the core's."""
-        group = Group(f"commands.{self.name.replace('-', '_')}.kubed.io")
-        meanings = self.container.meanings
-        there = {
-            label_of(each.given): each.module
-            for each in list(registry.CLASSIFIERS)
-            if each.live and type_of(each.given) is Command
-        }
-        own = {label for label, at in there.items() if meanings.of_the_app(at)}
-        if name not in own and name in group.names:
-            return Command(group.get(name), name)
-        cores = {n for n, at in there.items() if at.startswith("kubed.core.")}
-        if name in own | cores:
-            return await self.container.resolve(Annotated[Command, Label(name)])
-        names = ", ".join(sorted({*group.names, *own, *cores}))
-        raise Missing(f"{self.name} has no command {name!r}: it has {names}")
 
 
 def _package_of(file: str) -> str:

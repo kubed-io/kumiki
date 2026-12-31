@@ -14,6 +14,7 @@ import pytest
 from entrypoint_dists import dist
 
 from kubed.core import App, KubedError
+from kubed.core.registry.running import Command
 
 pytestmark = pytest.mark.unit
 
@@ -143,7 +144,7 @@ def test_a_command_that_fails_still_closes_everything(make):
 def test_what_a_plugin_decorates_is_not_the_apps_command(written, make):
     written.load("plug", "from kubed.core import command\n@command\ndef sync(): ...")
     app, _ = make("@command\ndef check(): ...")
-    with pytest.raises(LookupError, match=r"no command 'sync': it has check, serve$"):
+    with pytest.raises(LookupError, match=r"no command 'sync': it has serve, check$"):
         app.run("sync")
 
 
@@ -186,6 +187,69 @@ def test_a_command_is_a_thing_in_the_container(make):
     """)
     app.run("other")
     assert sys.modules["acme_app.main"].SEEN == ["one"]
+
+
+SOURCES = {
+    "good": "def go(): return 'went'",
+    "bad": "def go(): ...\nraise RuntimeError('no')",
+}
+
+
+def test_only_the_plugin_that_is_asked_for_is_loaded(written, make, tmp_path):
+    for name in ("good", "bad"):
+        written.write(f"plug_{name}", SOURCES[name])
+        dist(tmp_path, name, "commands.acme_app.kubed.io", {name: f"plug_{name}:go"})
+    app, _ = make()
+    assert app.container.names(Command) == ["serve", "bad", "good"]
+    assert not {"plug_good", "plug_bad"} & set(sys.modules)
+    assert app.run("good") == 0
+    assert "plug_bad" not in sys.modules
+    with pytest.raises(ImportError, match=r"'bad' \(registered by bad\) failed"):
+        app.run("bad")
+
+
+def test_two_plugins_with_one_command_trouble_only_whoever_asks_for_it(
+    written, make, tmp_path
+):
+    written.write("plug", "def go(): ...")
+    for name, more in (("one", {"fine": "plug:go"}), ("two", {})):
+        points = {"sync": "plug:go", **more}
+        dist(tmp_path, name, "commands.acme_app.kubed.io", points)
+    app, _ = make()
+    assert app.run("fine") == 0
+    with pytest.raises(LookupError, match=r"more than one plugin has .*: one and two"):
+        app.run("sync")
+
+
+async def test_get_is_by_type_and_by_name(make):
+    app, module = make("@command\ndef check(): ...\n@command\ndef other(): ...")
+    box = app.container
+    assert (await box.get(Command, "check")).function is module.check
+    assert await box.get(module.Feed) is await box.get(module.Feed)
+    with pytest.raises(LookupError, match="the labels are 'check', 'other', 'serve'"):
+        await box.get(Command, "chekc")
+    with pytest.raises(LookupError, match="could be any of several"):
+        await box.get(Command)
+    await box.aclose()
+
+
+def test_what_a_server_starts_is_not_in_the_commands_own_call(make):
+    app, module = make("""
+        from kubed.core import Container
+        class Work: ...
+        @provide(lifetime="transient")
+        def work() -> Work: return Work()
+        @provide(symbol=Server)
+        class Mine(Server):
+            def __init__(self, box: Container): self.box = box
+            async def serve(self):
+                async def request(): SEEN.append(await self.box.get(Work))
+                await asyncio.gather(request(), request())
+            async def stop(self): ...
+    """)
+    app.run("serve")
+    one, two = module.SEEN
+    assert one is not two
 
 
 def test_a_command_is_told_before_and_after(make):
@@ -281,7 +345,10 @@ def test_an_installed_server_is_served_and_several_need_a_name(written, make, tm
         app, _ = make()
         if name == "http":
             app.run("serve")
-    with pytest.raises(LookupError, match=r"http and stdio are installed"):
+    with pytest.raises(
+        LookupError,
+        match=r"Server alone could be any of several: the labels are 'http', 'stdio'",
+    ):
         app.run("serve")
     assert "serve_stdio" not in sys.modules
 

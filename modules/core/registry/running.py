@@ -6,10 +6,12 @@ extension group, and nothing that a plugin brings starts by itself.
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Any, TypeVar, overload
 
+from ..interfaces import Server
 from . import registry
 from .hooks import check_called_once
 from .symbols import TRANSIENT, Label, name_of, place_of, symbol_of
@@ -34,8 +36,17 @@ class Worker:
     every: Any = None
 
 
-def _record(function: Any, label: str, thing: Any) -> None:
-    """Registers ``thing`` as it is, under its type and ``label``."""
+def classified(name: str, loaded: Any) -> registry.Classifier:
+    """What a plugin's entry point gives, under its name: a function is a command, and a
+    class is a server."""
+    if inspect.isclass(loaded):
+        return registry.Classifier(loaded, Annotated[Server, Label(name)])
+    check_called_once(loaded, name)
+    return _thing(loaded, name, Command(loaded, name))
+
+
+def _thing(function: Any, label: str, thing: Any) -> registry.Classifier:
+    """``thing`` as it is, under its type and ``label``."""
 
     def give() -> Any:
         return thing
@@ -43,7 +54,7 @@ def _record(function: Any, label: str, thing: Any) -> None:
     # What the container asks a factory: where it is from, and whether it is another.
     give.__module__, give.__qualname__ = function.__module__, function.__qualname__
     symbol = Annotated[type(thing), Label(label)]
-    registry.CLASSIFIERS.append(_Thing(function, symbol, give))
+    return _Thing(function, symbol, give)
 
 
 class _Thing(registry.Classifier):
@@ -68,7 +79,7 @@ def command(given: Any, /) -> Any:
 
     def record(function: T, name: str) -> T:
         _check(function, "@command")
-        _record(function, name, Command(function, name))
+        registry.CLASSIFIERS.append(_thing(function, name, Command(function, name)))
         return function
 
     if isinstance(given, str):
@@ -95,7 +106,8 @@ def worker(function: Any = None, /, *, every: Any = None) -> Any:
     def record(function: T) -> T:
         _check(function, "@worker")
         thing = Worker(function, name_of(function), every)
-        _record(function, f"{function.__module__}.{thing.name}", thing)
+        label = f"{function.__module__}.{thing.name}"
+        registry.CLASSIFIERS.append(_thing(function, label, thing))
         return function
 
     return record if function is None else record(function)

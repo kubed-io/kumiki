@@ -10,24 +10,21 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Coroutine
+from contextvars import copy_context
 from dataclasses import dataclass
 from time import monotonic
 from typing import Any
 
-from ..container.container import Container, _made
+from ..container.container import _CALL, Container, _made
 from ..container.limit import held
 from ..container.moments import between
 from ..errors import Missing, in_full, known
-from ..extensions import Group, Implementations
 from ..interfaces import Server
-from ..registry import registry
 from ..registry.running import Worker, command
-from ..registry.symbols import type_of
 from ..run import Run
 
 log = logging.getLogger("kubed.core")
 
-SERVERS = "servers.kubed.io"
 _AFTER_A_FAILURE = 1.0  # seconds, for a worker that keeps no time of its own
 
 
@@ -66,17 +63,6 @@ async def serve(container: Container, run: Run) -> None:
     await serving.finish()
 
 
-def _own(container: Container) -> list[Any]:
-    """The symbols of the app's workers, as they are written."""
-    return [
-        each.read()
-        for each in list(registry.CLASSIFIERS)
-        if each.live
-        and type_of(each.given) is Worker
-        and container.meanings.of_the_app(each.module)
-    ]
-
-
 def _failed(name: str, error: Exception, seen: set[type]) -> None:
     """Logs why a round failed: a bug with its traceback, and what was foreseen in a
     line, once for each class until a round works. Not by its text, which can have a
@@ -103,8 +89,9 @@ class _Serving:
         self.over = asyncio.Event()
 
     async def go(self) -> None:
-        self.server = await self._found()
-        workers = [await self.container.resolve(each) for each in _own(self.container)]
+        box = self.container
+        self.server = await box.get(Server) if box.knows(Server) else None
+        workers = [await box.get(Worker, each) for each in box.names(Worker)]
         if self.server is None and not workers:
             raise Missing(
                 "there is nothing to serve: no server is installed or "
@@ -126,24 +113,12 @@ class _Serving:
                 self.run_.stop(leaving)  # a SystemExit, which would end the loop here
 
     def _start(self, name: str, doing: Coroutine[Any, Any, None]) -> asyncio.Task[Any]:
-        task = asyncio.create_task(held(doing), name=name)
+        # Not in the command's own call, or two requests would share a transient.
+        context = copy_context()
+        context.run(_CALL.set, None)
+        task = asyncio.create_task(held(doing), name=name, context=context)
         self.tasks[task] = name
         return task
-
-    async def _found(self) -> Server | None:
-        if self.container.knows(Server):
-            return await self.container.resolve(Server)
-        servers = Group(SERVERS, base=Server)
-        if len(servers.names) > 1:
-            raise Missing(
-                f"{' and '.join(servers.names)} are installed, and each can serve: "
-                "register the Server that is to"
-            )
-        if not servers.names:
-            return None
-        return await Implementations[Server](servers, self.container).load(
-            servers.names[0]
-        )
 
     async def _rounds(self, worker: Worker) -> None:
         """Round after round. One that fails is logged, and the next one comes. But when

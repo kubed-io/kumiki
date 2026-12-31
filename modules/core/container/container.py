@@ -31,7 +31,7 @@ import inspect
 import math
 import threading
 import typing
-from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from contextlib import (
     AbstractAsyncContextManager,
     AsyncExitStack,
@@ -42,15 +42,17 @@ from contextlib import (
 from contextvars import Context, ContextVar
 from dataclasses import dataclass, field
 from time import monotonic
-from typing import Any
+from typing import TYPE_CHECKING, Annotated, Any, TypeVar
 
 from ..errors import Missing, Miswired, TooLate, known
 from ..registry.annotations import _parameters, takes_the_rest
 from ..registry.hooks import Hook, check_called_once, check_moment
+from ..registry.named import Named
 from ..registry.symbols import (
     SESSION,
     SINGLETON,
     TRANSIENT,
+    Label,
     Recipe,
     label_of,
     name_of,
@@ -62,6 +64,11 @@ from ..registry.symbols import (
 from .hooks import Found, Hooks, Stopping
 from .limit import limited
 from .meanings import Meaning, Meanings
+
+if TYPE_CHECKING:
+    from typing_extensions import TypeForm
+
+T = TypeVar("T")
 
 _RANK = {TRANSIENT: 0, SESSION: 1, SINGLETON: 2}
 
@@ -378,6 +385,31 @@ class Container(_Keeper):
         why = self.meanings.why_not(key, asker)
         return f". {name_of(key)} isn't built by itself: {why}" if why else ""
 
+    async def get(self, kind: TypeForm[T], label: str | None = None) -> T:
+        """The thing of type ``kind``, and of several the one with ``label``. It is
+        built if nobody has asked for it before.
+
+        This is for what runs things, and for a name that is known only then. Whatever
+        is run says what it needs in its parameters.
+        """
+        key: Any = kind if label is None else Annotated[kind, Label(label)]
+        building = _BUILD.get()
+        asker = building.meaning.recipe.factory if building else None
+        return await self.resolve(key, (), asker)
+
+    def names(self, kind: Any) -> list[str]:
+        """The labels that there are of ``kind``. Loads nothing."""
+        return self.meanings.labels(kind)
+
+    def open_to(
+        self, kind: type, group: str | None, make: Callable[[str, Any], Any]
+    ) -> None:
+        """Has plugins bring things of type ``kind`` by naming each in the entry-point
+        ``group``: its name is the label, and ``make(name, loaded)`` classifies it. With
+        no group, nothing that a plugin brings counts."""
+        self.meanings.named[kind] = Named(kind, group, make)
+        self.meanings.changed()
+
     async def resolve(
         self, key: Any, path: tuple[Any, ...] = (), asker: Any = None
     ) -> Any:
@@ -668,9 +700,11 @@ class Container(_Keeper):
             )
         return await self.resolve(key)
 
-    async def call(self, fn: Any) -> Any:
-        """``fn`` called as a factory is: its registered-type parameters resolved."""
-        return await _made(fn, await self._arguments(fn, (), self._refuse_session))
+    async def call(self, fn: Any, /, **given: Any) -> Any:
+        """``fn`` called as a factory is: its registered-type parameters resolved, but
+        for what is ``given``."""
+        needs = await self._arguments(fn, (), self._refuse_session, given=given)
+        return await _made(fn, needs)
 
     def _refuse_session(self, wanted: Any) -> None:
         if self.lifetime_of(wanted) == SESSION:  # no request, so no session value

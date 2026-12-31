@@ -18,6 +18,7 @@ from ..errors import Missing, TooLate
 from ..registry import registry
 from ..registry.annotations import module_of, takes_the_rest
 from ..registry.clients import GROUP, Clients, described, load
+from ..registry.named import Named
 from ..registry.registry import Classifier
 from ..registry.symbols import (
     SINGLETON,
@@ -82,6 +83,7 @@ class Meanings:
         self.defaults: dict[Any, Any] = {}
         # What each symbol stood for when it was built, which can't change (RULE-35).
         self.built: dict[Any, Meaning] = {}
+        self.named: dict[Any, Named] = {}
         self._clients = Clients()
         self._said: set[str] = set()
         self._found: tuple[int, dict[Any, Meaning | None]] = (0, {})
@@ -257,6 +259,8 @@ class Meanings:
             # What is installed counts, loaded or not, so the answer doesn't depend on
             # what else was asked for before (RULE-26).
             found = self._with_plugins(bare, found)
+        if (named := self.named.get(bare)) is not None:
+            found = self._with_named(named, found)
         own = [s for s in (*self.values, *self.recipes) if type_of(s) == bare]
         symbols = dict.fromkeys((*own, *found))
         if key in symbols:
@@ -280,8 +284,40 @@ class Meanings:
                     "default with container.set_default(...)"
                 )
         if symbol in found and symbol not in own:
+            label = label_of(symbol)
+            apps = any(self._layer(c.module) == _APP for c in found[symbol])
+            if named is not None and label in named.names and not apps:
+                brought = named.get(label)
+                brought.read()
+                found[symbol].append(brought)
             return Meaning(symbol, self._top(symbol, found[symbol]).recipe)
         return Meaning(symbol, self.recipes.get(symbol))
+
+    def _with_named(self, named: Named, found: dict[Any, list[Classifier]]) -> Any:
+        """``found`` without what a plugin decorates, which counts only when the group
+        names it, and with a place for each name there. Loads nothing."""
+        for symbol, same in list(found.items()):
+            found[symbol] = [c for c in same if self._layer(c.module) != _PLUGIN]
+            if not found[symbol]:
+                del found[symbol]
+        for name in named.names:
+            found.setdefault(named.symbol(name), [])
+        return found
+
+    def labels(self, bare: Any) -> list[str]:
+        """The labels that there are of the type ``bare``: the core's, a plugin's and
+        then the app's, each by module and as it is written. Loads nothing."""
+        found = self._registered(bare)
+        if (named := self.named.get(bare)) is not None:
+            found = self._with_named(named, found)
+
+        def place(symbol: Any) -> tuple[int, str]:
+            places = (self.place(c.module) for c in found[symbol])
+            return max(places, default=(_PLUGIN, ""))
+
+        own = [s for s in (*self.values, *self.recipes) if type_of(s) == bare]
+        every = dict.fromkeys((*sorted(found, key=place), *own))
+        return [label for each in every if (label := label_of(each)) is not None]
 
     def _registered(self, bare: Any) -> dict[Any, list[Classifier]]:
         """What modules registered of the type ``bare``, by symbol."""
@@ -392,6 +428,7 @@ class Meanings:
             any(type_of(s) == bare for s in (*self.values, *self.recipes))
             or bool(self._registered(bare))
             or bool(self._clients.naming(bare))
+            or bool(bare in self.named and self.named[bare].names)
         )
 
     def set_default(self, bare: Any, label: str) -> None:
