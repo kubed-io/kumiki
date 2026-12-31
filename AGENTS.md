@@ -62,8 +62,8 @@ python3 scripts/check_docs.py <path to check.py>
 - Ours: `docs/diagrams/kumiki.drawio`. Each cell's `spec` property names the ID it draws.
 - New drawings go in: a new page of `docs/diagrams/kumiki.drawio`, named `<number> · <what it shows>`.
 - After a change, export each page as PNG over its picture in `docs/assets/`: `kumiki-overview.png`,
-  `kumiki-use-cases.png`, `kumiki-parts.png`, `kumiki-start.png`, `kumiki-reference.png` and
-  `kumiki-life.png`, in the order of the pages.
+  `kumiki-use-cases.png`, `kumiki-parts.png`, `kumiki-start.png`, `kumiki-reference.png`,
+  `kumiki-life.png` and `kumiki-line.png`, in the order of the pages.
 
 ## Two things to know
 
