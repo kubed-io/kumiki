@@ -13,8 +13,8 @@ from typing import Any
 
 
 class Limit:
-    def __init__(self, seconds: float) -> None:
-        self.ends = monotonic() + seconds
+    def __init__(self, seconds: float, since: float | None = None) -> None:
+        self.ends = (monotonic() if since is None else since) + seconds
 
     def left(self) -> float:
         return max(0.0, self.ends - monotonic())
@@ -22,19 +22,31 @@ class Limit:
     async def run(self, awaitable: Awaitable[Any], what: str) -> Any:
         """What ``awaitable`` gives. It is cancelled when it takes too long, and left
         behind when it goes on all the same."""
-        task = asyncio.ensure_future(awaitable)
+        task = asyncio.ensure_future(held(awaitable))
         try:
             await asyncio.wait([task], timeout=self.left() / 2)
         except asyncio.CancelledError:
             task.cancel()
             raise
         if task.done():
-            return task.result()
+            value, leaving = task.result()
+            if leaving is not None:
+                raise leaving
+            return value
         task.cancel()
         await asyncio.wait([task], timeout=self.left() / 4)
         if task.done() and not task.cancelled():
             task.exception()  # asyncio logs one that nobody reads
         raise TimeoutError(f"{what} took too long to stop")
+
+
+async def held(awaitable: Awaitable[Any]) -> tuple[Any, BaseException | None]:
+    """What ``awaitable`` gives, and how it left: when a ``SystemExit`` gets out of a
+    task, asyncio ends the loop there and then, with nothing closed."""
+    try:
+        return await awaitable, None
+    except (SystemExit, KeyboardInterrupt) as leaving:
+        return None, leaving
 
 
 # Set while an app stops: closing by hand has no limit.

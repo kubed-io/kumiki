@@ -30,7 +30,7 @@ from typing import Any
 
 from .container.container import Container, _made
 from .container.hooks import Stopping
-from .container.limit import LIMIT, Limit
+from .container.limit import LIMIT, Limit, held
 from .container.plain import package_of
 from .extensions import Group, Implementations
 from .interfaces import Server
@@ -64,7 +64,7 @@ class CommandEnded:
     """A command has run. ``error`` is why it failed."""
 
     command: str
-    error: Exception | None = None
+    error: BaseException | None = None
 
 
 @dataclass(frozen=True)
@@ -79,7 +79,7 @@ class RoundEnded:
     """A worker has gone round. ``error`` is why it failed."""
 
     worker: str
-    error: Exception | None = None
+    error: BaseException | None = None
 
 
 class App(Container):
@@ -103,7 +103,9 @@ class App(Container):
         self.name = name
         self.stop_within = stop_within
         self._run: _Run | None = None
-        self.provide(App, self)
+        for each in type(self).__mro__:
+            if issubclass(each, App):
+                self.provide(each, self)
 
     def _maker(self) -> str:
         """The module that makes this, past the ``__init__`` of any subclass."""
@@ -127,9 +129,10 @@ class App(Container):
 
     def stop(self) -> None:
         """Tells what runs to stop, from any thread. When nothing runs, it closes what
-        was built, so a main function can always end with it."""
-        if self._run is not None:
-            self._run.stop()
+        was built, so a main function can always end with it. What runs later isn't
+        stopped by it."""
+        if (run := self._run) is not None:
+            run.stop()
         elif self.built or self.sessions:
             self._until_stopped(None)
 
@@ -142,49 +145,65 @@ class App(Container):
                 return asyncio.run(self._life(run, what))
         finally:
             self._run = None
+            self.closing = False
 
     async def _life(self, run: _Run, what: _Runs | None) -> Any:
         """Runs ``what`` until it ends or is told to, and stops everything."""
         errors: list[BaseException] = []
         told = asyncio.create_task(run.told_to_stop())
-        running = asyncio.create_task(what.run()) if what else None
+        running = None
+        if what and not run.told:
+            running = asyncio.create_task(held(what.run()))
         try:
             if running:
                 await asyncio.wait({told, running}, return_when=asyncio.FIRST_COMPLETED)
         except asyncio.CancelledError as cancelled:  # the loop itself is ending
             errors.append(cancelled)
         told.cancel()
-        run.stopping()
-        LIMIT.set(limit := Limit(self.stop_within))
+        LIMIT.set(limit := Limit(self.stop_within, since=run.stopping()))
         self.stopping = True
-        if running and not running.done():
+        ended = running is not None and running.done()  # by itself
+        if what and not ended:
             log.info("%s is stopping: %s", self.name, run.reason)
         await _collected(self.tell(Stopping()), errors)
         result = None
-        if what and running:
-            if not running.done():
+        if what:
+            if running and not running.done():
                 running.cancel()
                 await asyncio.wait([running], timeout=limit.left() / 2)
-            if not running.done() or running.cancelled():
+            if running is None or not running.done():
                 result = what.when_stopped(run)
-            elif (error := running.exception()) is not None:
-                errors.insert(0, error)
+            elif running.cancelled():
+                result = what.when_stopped(run)
+                if ended and not run.told:
+                    said = f"{self.name} was cancelled by something that it ran"
+                    errors.insert(0, RuntimeError(said))
             else:
-                result = running.result()
+                error = running.exception()
+                if error is None:
+                    result, error = running.result()
+                if error is not None:
+                    errors.insert(0 if ended else len(errors), error)
             errors += await what.finish(limit)
         await _collected(self._close_all(), errors)
+        self.closing = True  # for a task that was left behind, until the loop has ended
         if not errors:
             return result
-        first, *others = dict.fromkeys(errors)
+        first, *others = {id(error): error for error in errors}.values()
         for error in others:
-            log.error("%s failed to stop cleanly", self.name, exc_info=error)
+            _also(self.name, error)
         raise first
+
+
+def _also(name: str, error: BaseException) -> None:
+    """For an error that came after the one that is raised."""
+    log.error("%s: another error, after the first", name, exc_info=error)
 
 
 async def _collected(step: Awaitable[Any], errors: list[BaseException]) -> None:
     try:
         await step
-    except (Exception, asyncio.CancelledError) as error:  # noqa: BLE001 - the rest stops
+    except BaseException as error:  # noqa: BLE001 - the rest has to stop too
         errors.append(error)
 
 
@@ -211,13 +230,19 @@ class _Run:
         self.reason = "it was told to"
         self._loop: asyncio.AbstractEventLoop | None = None
         self._event = asyncio.Event()
-        self._news: queue.SimpleQueue[str] = queue.SimpleQueue()
-        self._said = False
+        self._news: queue.SimpleQueue[float | None] = queue.SimpleQueue()
+        self._since: float | None = None
 
     async def told_to_stop(self) -> None:
         self._loop = asyncio.get_running_loop()
         if not self.told:
             await self._event.wait()
+
+    async def still_on(self) -> None:
+        """Goes no further once it was told to stop, and waits to be cancelled. A signal
+        that came while the loop was held up is known here before the loop knows."""
+        if self.told:
+            await asyncio.Event().wait()
 
     def stop(self) -> None:
         self.told = True
@@ -225,11 +250,12 @@ class _Run:
         if self._loop is not None and not self._loop.is_closed():
             self._loop.call_soon_threadsafe(self._event.set)
 
-    def stopping(self) -> None:
-        """Starts the time that is left."""
-        if not self._said:
-            self._said = True
-            self._news.put("stopping")
+    def stopping(self) -> float:
+        """Starts the time that is left, once, and says when that was."""
+        if self._since is None:
+            self._since = monotonic()
+            self._news.put(self._since)
+        return self._since
 
     @contextmanager
     def guarded(self) -> Iterator[None]:
@@ -246,7 +272,7 @@ class _Run:
         finally:
             for each, handler in before.items():
                 signal.signal(each, handler)
-            self._news.put("over")
+            self._news.put(None)
 
     def _signalled(self, number: int, _frame: Any) -> None:
         if self.signal is not None:
@@ -256,14 +282,18 @@ class _Run:
         self.stop()
 
     def _watch(self) -> None:
-        if self._news.get() == "over":
+        """Ends the process at the deadline, unless ``None`` comes first: it is over."""
+        if (since := self._news.get()) is None:
             return
-        try:
-            self._news.get(timeout=self.within)
-        except queue.Empty:
-            said = f"{self.name} hasn't stopped after {self.within:g} s: exiting\n"
-            os.write(2, said.encode())
-            os._exit(1)
+        while (left := since + self.within - monotonic()) > 0:
+            try:
+                if self._news.get(timeout=left) is None:
+                    return
+            except queue.Empty:
+                break
+        said = f"{self.name} hasn't stopped after {self.within:g} s: exiting\n"
+        os.write(2, said.encode())
+        os._exit(1)
 
 
 class _Runs:
@@ -282,24 +312,24 @@ class _Runs:
     def when_stopped(self, run: _Run) -> Any:
         """The result when it was told to stop."""
 
-    async def once(
-        self, function: Any, starting: Any, ended: Callable[..., Any]
-    ) -> Any:
-        """``function``'s result, between the two moments. Its needs are there first."""
-        kwargs = await self.app._arguments(function, (), self.app._refuse_session)
-        return await self.between(lambda: _made(function, kwargs), starting, ended)
-
     async def between(
         self,
         doing: Callable[[], Awaitable[Any]],
         starting: Any,
         ended: Callable[..., Any],
     ) -> Any:
+        """What ``doing`` gives, between the two moments. Its error is the one that is
+        raised, whatever a hook adds to it."""
         try:
             await self.app.tell(starting)
             result = await doing()
-        except Exception as error:
-            await self.app.tell(ended(error))
+        except (Exception, SystemExit) as error:
+            left_well = isinstance(error, SystemExit) and not error.code
+            others: list[BaseException] = []
+            telling = self.app.tell(ended() if left_well else ended(error))
+            await _collected(telling, others)
+            for other in others:
+                _also(self.app.name, other)
             raise
         await self.app.tell(ended())
         return result
@@ -313,20 +343,37 @@ class _Executing(_Runs):
         self.name = name
 
     async def run(self) -> int:
-        function = self._found()
+        function, failed = self._found(), None
         try:
             async with self.app.in_call():
-                result = await self.once(
-                    function,
-                    CommandStarting(self.name),
-                    lambda error=None: CommandEnded(self.name, error),
-                )
-        except SystemExit as leaving:  # asyncio would end the loop, with nothing closed
-            result = 0 if leaving.code is None else leaving.code
-            if not isinstance(result, int):
-                print(result, file=sys.stderr, flush=True)
-                result = 1
-        return _exit_code(self.name, result)
+                try:
+                    result = await self._called(function)
+                except BaseException as error:
+                    failed = error
+                    raise
+        except SystemExit as leaving:
+            return _left(leaving.code)
+        except Exception as error:
+            if failed is None or error is failed:
+                raise
+            _also(self.app.name, error)  # from closing what the command had
+        else:
+            return _exit_code(self.name, result)
+        raise failed
+
+    async def _called(self, function: Any) -> Any:
+        app = self.app
+        kwargs = await app._arguments(function, (), app._refuse_session)
+
+        async def doing() -> Any:
+            await app._run.still_on()
+            return await _made(function, kwargs)
+
+        return await self.between(
+            doing,
+            CommandStarting(self.name),
+            lambda error=None: CommandEnded(self.name, error),
+        )
 
     def _found(self) -> Any:
         group = Group(f"commands.{self.app.name.replace('-', '_')}.kubed.io")
@@ -354,6 +401,14 @@ class _Executing(_Runs):
         return 1 if run.signal is None else 128 + run.signal
 
 
+def _left(code: Any) -> int:
+    """The exit code that Python gives for ``sys.exit(code)``."""
+    if code is None or isinstance(code, int):
+        return int(code or 0) & 0xFF
+    print(code, file=sys.stderr, flush=True)
+    return 1
+
+
 def _exit_code(name: str, result: Any) -> int:
     if result is None:
         return 0
@@ -376,9 +431,9 @@ class _Serving(_Runs):
         super().__init__(app)
         self.what = what
         self.server: Server | None = None
-        self.answering: asyncio.Task[None] | None = None
-        self.tasks: dict[asyncio.Task[None], str] = {}
-        self.waits: list[asyncio.Task[None]] = []
+        self.answering: asyncio.Task[Any] | None = None
+        self.tasks: dict[asyncio.Task[Any], str] = {}
+        self.waits: list[asyncio.Task[Any]] = []
         self.over = asyncio.Event()
 
     async def run(self) -> None:
@@ -393,8 +448,7 @@ class _Serving(_Runs):
                 f"{self.app.name} has nothing to serve: no server is installed or "
                 "registered, and its file imports no @worker"
             )
-        if self.app.stopping:  # it was told to while the server was built
-            return
+        await self.app._run.still_on()
         if self.server is not None:
             self.answering = self._start("the server", self.server.serve())
         for each in workers:
@@ -405,10 +459,11 @@ class _Serving(_Runs):
         for task in done:
             if task.cancelled():
                 raise RuntimeError(f"{self.tasks[task]} was cancelled")
-            task.result()
+            if (leaving := task.result()[1]) is not None:
+                raise leaving
 
-    def _start(self, name: str, doing: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
-        task = asyncio.create_task(doing, name=name)
+    def _start(self, name: str, doing: Coroutine[Any, Any, None]) -> asyncio.Task[Any]:
+        task = asyncio.create_task(held(doing), name=name)
         self.tasks[task] = name
         return task
 
@@ -431,7 +486,13 @@ class _Serving(_Runs):
         its needs can't be met at first, the app doesn't start."""
         every, begun = worker.every, False
         if callable(every):
-            every = await self.app.call(every)
+            async with self.app.in_call():
+                every = await self.app.call(every)
+            if not isinstance(every, int | float) or not every > 0:
+                raise ValueError(
+                    f"every of the worker {worker.name} gave {every!r}, and not a "
+                    "number of seconds above 0"
+                )
         while not self.over.is_set():
             at, pause = monotonic(), 0.0
             try:
@@ -464,18 +525,25 @@ class _Serving(_Runs):
         self.over.set()
         for task in self.waits:
             task.cancel()
-        await _collected(limit.run(self._drained(), "what was being answered"), errors)
+        draining = self._drained(errors)
+        await _collected(limit.run(draining, "what was being answered"), errors)
         for task in self.tasks:
             task.cancel()
         left = [task for task in self.tasks if not task.done()]
         if left:
             await asyncio.wait(left, timeout=limit.left() / 4)
         for task in self.tasks:
-            if task.done() and not task.cancelled() and (error := task.exception()):
-                errors.append(error)
+            if task.done() and not task.cancelled():
+                error = task.exception() or task.result()[1]
+                if error is not None:
+                    errors.append(error)
         return errors
 
-    async def _drained(self) -> None:
+    async def _drained(self, errors: list[BaseException]) -> None:
         if self.server is not None and self.answering and not self.answering.done():
-            await self.server.stop()
+            try:
+                await self.server.stop()
+            except Exception as error:  # noqa: BLE001 - the workers still finish
+                errors.append(error)
+                self.answering.cancel()  # it doesn't know that it has to end
         await asyncio.wait(self.tasks)

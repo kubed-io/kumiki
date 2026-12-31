@@ -69,7 +69,7 @@ class _Keeper:
     sessions of one value."""
 
     def __init__(self, name: str, meanings: Meanings) -> None:
-        self.name = name
+        self.kind = name  # as messages call it
         self.meanings = meanings
         self.built: dict[Any, Any] = {}
         self.building: dict[Any, _Kept] = {}
@@ -78,7 +78,7 @@ class _Keeper:
 
     def _refusal(self, key: Any) -> RuntimeError:
         return RuntimeError(
-            f"{name_of(key)} can't be built: the {self.name} is closing"
+            f"{name_of(key)} can't be built: the {self.kind} is closing"
         )
 
     async def _close(self) -> None:
@@ -90,7 +90,7 @@ class _Keeper:
                 for kept in self.building.values():
                     kept.task.cancel()
                 ended = asyncio.wait([kept.ready for kept in self.building.values()])
-                await limited(ended, f"what the {self.name} was building")
+                await limited(ended, f"what the {self.kind} was building")
         finally:
             await self.stack.aclose()
 
@@ -141,6 +141,17 @@ class _Kept:
         self.task.add_done_callback(self._ended)
 
     async def _run(self, factory: Any, kwargs: dict[str, Any]) -> None:
+        try:
+            await self._lives(factory, kwargs)
+        except (SystemExit, KeyboardInterrupt) as leaving:  # see ``held``
+            if self.ready.done():
+                name = name_of(self.key)
+                raise RuntimeError(f"{name} left while it was closed") from leaving
+            del self.keeper.building[self.key]
+            self.ready.set_exception(leaving)
+            self.ready.exception()  # asyncio logs one that nobody reads
+
+    async def _lives(self, factory: Any, kwargs: dict[str, Any]) -> None:
         made = await _made(factory, kwargs)
         if isinstance(made, AbstractAsyncContextManager):
             async with made as value:
@@ -337,7 +348,7 @@ class Container(_Keeper):
         bare = type_of(key)
         hint = self.hints.get(f"{getattr(bare, '__module__', '')}.{name_of(bare)}")
         return LookupError(
-            f"{name_of(key)} is not registered with this {self.name}"
+            f"{name_of(key)} is not registered with this {self.kind}"
             + (f": {hint}" if hint else self._why_not(key, asker))
             + self.meanings.nothing_below(key)
             + self.meanings.unreadable()
@@ -447,9 +458,17 @@ class Container(_Keeper):
             raise self._refusal(meaning.symbol)
         kwargs = await self._needs(meaning, path)
         built = await _made(meaning.recipe.factory, kwargs)
-        if isinstance(built, AbstractAsyncContextManager):
-            built = await stack.enter_async_context(built)
-        return built
+        if not isinstance(built, AbstractAsyncContextManager):
+            return built
+        if stack is not self.stack:
+            return await stack.enter_async_context(built)
+        value = await built.__aenter__()  # kept until the container closes
+
+        async def leave(*error: Any) -> Any:
+            return await limited(built.__aexit__(*error), name_of(meaning.symbol))
+
+        stack.push_async_exit(leave)
+        return value
 
     async def _needs(self, meaning: Meaning, path) -> dict[str, Any]:
         key, recipe = meaning.symbol, meaning.recipe
@@ -648,7 +667,7 @@ class Container(_Keeper):
         ``clients.kubed.io`` is loaded first. All are called, and then the errors come
         as one ``ExceptionGroup``, for whoever tells to decide what they mean (RULE-40).
         """
-        errors = self.meanings.load_naming(type(moment))
+        errors: list[BaseException] = [*self.meanings.load_naming(type(moment))]
         called: dict[tuple[int, str], Found] = {}
         while found := self.hooks.next(type(moment), self._there(), called):
             called[found.key] = found
@@ -663,11 +682,14 @@ class Container(_Keeper):
                 cancelled = RuntimeError(f"{place_of(found.function)} was cancelled")
                 cancelled.__cause__ = error
                 errors.append(cancelled)
-            except Exception as error:  # noqa: BLE001 - the next is called all the same
+            except GeneratorExit:
+                raise
+            except BaseException as error:  # noqa: BLE001 - the next is called all the same
                 error.add_note(f"In the hook {place_of(found.function)}")
                 errors.append(error)
         if errors:
-            raise ExceptionGroup(f"hooks of {name_of(type(moment))} failed", errors)
+            # It is an ExceptionGroup, unless something in it is no Exception.
+            raise BaseExceptionGroup(f"hooks of {name_of(type(moment))} failed", errors)
 
     async def _tell_one(self, function: Any, moment: Any) -> None:
         call = _CALL.get()

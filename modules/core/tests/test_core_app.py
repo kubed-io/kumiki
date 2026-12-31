@@ -19,7 +19,7 @@ pytestmark = pytest.mark.unit
 
 HEAD = """
 from __future__ import annotations
-import asyncio, signal, sys, time
+import asyncio, contextvars, signal, sys, time
 from collections.abc import AsyncIterator
 from kubed.core import (
     App, CommandEnded, CommandStarting, RoundEnded, RoundStarting, Server, Stopping,
@@ -351,6 +351,190 @@ def test_what_hangs_is_cut_off_and_the_rest_still_closes(make):
     assert time.monotonic() - began < 1
 
 
+def test_a_transient_that_nobody_ended_is_closed_in_time_too(make):
+    app, module = make(
+        """
+        class Lease: ...
+        @provide(lifetime="transient")
+        async def lease(feed: Feed) -> AsyncIterator[Lease]:
+            yield Lease()
+            await asyncio.Event().wait()
+        @command
+        async def go(app: App):
+            await asyncio.create_task(app.resolve(Lease), context=contextvars.Context())
+        """,
+        stop_within=1.0,
+    )
+    with pytest.raises(TimeoutError, match="Lease took too long to stop"):
+        app.exec("go")
+    assert module.SEEN == ["open", "closed"]
+
+
+def test_a_server_that_cannot_be_told_ends_in_time(make):
+    app, module = make(
+        """
+        @provide(symbol=Server)
+        class Deaf(Server):
+            def __init__(self, feed: Feed): ...
+            async def serve(self): await asyncio.Event().wait()
+            async def stop(self): await asyncio.Event().wait()
+        @worker(every=60)
+        def ends_it(app: App): app.stop()
+        """,
+        stop_within=0.5,
+    )
+    with pytest.raises(TimeoutError, match="being answered took too long"):
+        app.serve()
+    assert module.SEEN == ["open", "closed"]
+
+
+# -- when more than one thing goes wrong -----------------------------------------------
+
+
+def test_the_commands_own_error_is_the_one_that_comes_out(make, caplog):
+    app, module = make("""
+        from dataclasses import dataclass
+        @dataclass
+        class Bad(Exception):  # it has no hash
+            why: str
+        class Lease: ...
+        @provide(lifetime="transient")
+        async def lease() -> AsyncIterator[Lease]:
+            try: yield Lease()
+            finally: raise RuntimeError("from the lease")
+        @hook(CommandEnded)
+        def after(): raise RuntimeError("from the hook")
+        @hook(Stopping)
+        def stopping(): raise RuntimeError("from stopping")
+        @command
+        def go(feed: Feed, lease: Lease): raise Bad("first") from KeyError("its cause")
+    """)
+    with pytest.raises(module.Bad, match="first") as raised:
+        app.exec("go")
+    assert isinstance(raised.value.__cause__, KeyError)
+    assert module.SEEN == ["open", "closed"]
+    for where in ("the lease", "the hook", "stopping"):
+        assert f"from {where}" in caplog.text
+
+
+def test_a_server_that_cannot_stop_lets_the_workers_finish(make):
+    app, module = make("""
+        @provide(symbol=Server)
+        class Stuck(Server):
+            async def serve(self): await asyncio.Event().wait()
+            async def stop(self): raise OSError("cannot stop")
+        @worker(every=60)
+        async def poll(app: App):
+            app.stop()
+            await asyncio.sleep(0.05)
+            SEEN.append("finished")
+    """)
+    with pytest.raises(OSError, match="cannot stop"):
+        app.serve()
+    assert module.SEEN == ["finished"]
+
+
+@pytest.mark.parametrize("where", ["server", "worker", "factory", "hook"])
+def test_leaving_from_anywhere_closes_in_order(make, where):
+    leaves = dict.fromkeys(("server", "worker", "factory", "hook"), "")
+    leaves[where] = "sys.exit(3)"
+    app, module = make(f"""
+        class Client: ...
+        @provide
+        async def client(feed: Feed) -> AsyncIterator[Client]:
+            {leaves["factory"]}
+            yield Client()
+            await asyncio.sleep(0.01)
+            SEEN.append("client closed")
+        @provide(symbol=Server)
+        class Mine(Server):
+            def __init__(self, client: Client): self.told = asyncio.Event()
+            async def serve(self):
+                await asyncio.sleep(0.02)
+                {leaves["server"]}
+                await self.told.wait()
+            async def stop(self): self.told.set()
+        @worker(every=60)
+        async def poll(app: App):
+            {leaves["worker"]}
+            await asyncio.sleep(0.05)
+            SEEN.append("finished")
+            app.stop()
+        @hook(Stopping)
+        def stopping():
+            SEEN.append("stopping")
+            {leaves["hook"]}
+    """)
+    with pytest.raises(BaseException) as raised:
+        app.serve()
+    error = raised.value.exceptions[0] if where == "hook" else raised.value
+    assert isinstance(error, SystemExit)
+    assert error.code == 3
+    assert {
+        "server": ["open", "stopping", "finished", "client closed", "closed"],
+        "worker": ["open", "stopping", "client closed", "closed"],
+        "factory": ["open", "stopping", "closed"],
+        "hook": ["open", "finished", "stopping", "client closed", "closed"],
+    }[where] == module.SEEN
+    assert not app.stopping
+
+
+def test_a_cancellation_that_nobody_asked_for_is_an_error(make):
+    app, _ = make("""
+        @command
+        async def go():
+            task = asyncio.create_task(asyncio.sleep(60))
+            task.cancel()
+            await task
+    """)
+    with pytest.raises(RuntimeError, match="was cancelled by something"):
+        app.exec("go")
+
+
+def test_a_task_that_was_left_behind_opens_nothing_again(make):
+    app, module = make("""
+        @command
+        async def go(app: App, feed: Feed):
+            async def late():
+                try: await asyncio.sleep(60)
+                finally: await app.resolve(Feed)
+            app.late = asyncio.create_task(late())
+            await asyncio.sleep(0)
+    """)
+    assert app.exec("go") == 0
+    assert module.SEEN == ["open", "closed"]
+    assert "the app is closing" in str(app.late.exception())
+    app.stop()
+    assert app.exec("go") == 0  # it can be used again
+
+
+@pytest.mark.parametrize("gives", ["0", "None", "-1", "'5'"])
+def test_a_time_between_rounds_has_to_be_one(make, gives):
+    app, _ = make(f"def pace(): return {gives}\n@worker(every=pace)\ndef poll(): ...")
+    with pytest.raises(ValueError, match="every of the worker poll gave"):
+        app.serve()
+
+
+@pytest.mark.parametrize(("code", "gives"), [("True", 1), ("False", 0), ("256", 0)])
+def test_leaving_gives_the_code_that_python_would(make, capsys, code, gives):
+    app, _ = make(f"@command\ndef go(): sys.exit({code})")
+    assert app.exec("go") == gives
+    assert capsys.readouterr().out == ""
+
+
+def test_a_subclass_is_the_app_too(written):
+    module = written.load(
+        "acme_app.main",
+        """
+        from kubed.core import App, command
+        class Mine(App): ...
+        @command
+        def go(one: App, two: Mine): return 5 if one is two else 6
+        """,
+    )
+    assert module.Mine("acme", file="acme_app.main").exec("go") == 5
+
+
 # -- a whole process, and its signals (RULE-47) ----------------------------------------
 
 PROCESS = """
@@ -475,6 +659,44 @@ def test_a_signal_while_things_are_built_closes_them_and_runs_nothing(start):
     assert said.endswith("closed\n")
     assert "ran" not in said
     assert process.returncode == 128 + signal.SIGTERM
+
+
+def test_a_signal_while_the_loop_is_held_up_still_keeps_the_command_from_running(start):
+    process = start(
+        """
+        class Slow: ...
+        @provide
+        def slow(feed: Feed) -> Slow:
+            SEEN.append("building")
+            time.sleep(0.3)
+            return Slow()
+        @command
+        def go(slow: Slow): SEEN.append("ran")
+        """,
+        "go",
+    )
+    until(process, "building")
+    process.send_signal(signal.SIGTERM)
+    said, _ = process.communicate(timeout=10)
+    assert "ran" not in said
+    assert process.returncode == 128 + signal.SIGTERM
+
+
+def test_the_time_counts_from_the_signal_and_not_from_when_the_loop_sees_it(start):
+    process = start("""
+        @hook(Stopping)
+        async def forever(): await asyncio.Event().wait()
+        @worker
+        async def holds(feed: Feed):
+            SEEN.append("held")
+            time.sleep(0.9)
+            await asyncio.Event().wait()
+    """)
+    until(process, "held")
+    process.send_signal(signal.SIGTERM)
+    said, _ = process.communicate(timeout=10)
+    assert "closed" in said
+    assert "hasn't stopped" not in said
 
 
 def test_a_loop_that_is_held_up_still_ends_in_time(start):
