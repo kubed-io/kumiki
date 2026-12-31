@@ -396,8 +396,9 @@ def test_a_signal_breaks_into_a_command_that_is_not_async(tmp_path):
         def db() -> sqlite3.Connection: return sqlite3.connect(":memory:")
         @command
         def slow(db: sqlite3.Connection):
-            print(db.execute("select 'began'").fetchone()[0], flush=True)
-            try: time.sleep(60)
+            try:
+                print(db.execute("select 'began'").fetchone()[0], flush=True)
+                time.sleep(60)
             finally: print("cleaned up", flush=True)
         if __name__ == "__main__": sys.exit(App("acme").run("slow"))
     """)

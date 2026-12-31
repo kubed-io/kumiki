@@ -21,6 +21,7 @@ from .inputs import Arguments
 from .symbols import TRANSIENT, Label, name_of, need_of, place_of, symbol_of
 
 T = TypeVar("T", bound=Callable[..., Any])
+C = TypeVar("C")
 
 
 class Command:
@@ -268,6 +269,10 @@ def _plain(made: Any) -> str:
     return name.lower() if inspect.isclass(made) else name.replace("_", "-")
 
 
+@overload
+def commands(cls: type[C], /) -> type[C]: ...
+@overload
+def commands(*prefixes: str) -> Callable[[type[C]], type[C]]: ...
 def commands(*given: Any) -> Any:
     """Makes a command of each method of a class that has ``@command``, its bases'
     methods too: ``service find`` for ``find`` of ``Service``. What the constructor
