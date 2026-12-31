@@ -7,12 +7,15 @@ worked out when something is asked for, and again when something was registered 
 
 from __future__ import annotations
 
+import logging
 from typing import Annotated, Any, NamedTuple
 
 from ..registry import registry
 from ..registry.clients import GROUP, Clients, described, load
 from ..registry.registry import Classifier
 from ..registry.symbols import Label, Recipe, label_of, name_of, place_of, type_of
+
+log = logging.getLogger("kubed.core")
 
 _CORE, _PLUGIN, _APP = range(3)
 
@@ -52,9 +55,18 @@ class Meanings:
         try:
             meaning = self._choose(key)
         except LookupError as error:
-            if key in self.built:
-                raise _too_late(key, self.built[key], str(error)) from error
-            raise
+            if key not in self.built:
+                raise
+            # A plugin that came late can make it unclear, and changes nothing for
+            # whoever uses it: only the next container is refused.
+            was = self.built[key]
+            log.warning(
+                "%s goes on as what was built from %s: %s",
+                name_of(key),
+                place_of(was.recipe.factory) if was.recipe else "a value",
+                error,
+            )
+            return was
         if meaning is not None:
             self._compare(key, meaning)
         return meaning

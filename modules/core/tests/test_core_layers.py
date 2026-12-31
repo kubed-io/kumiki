@@ -166,13 +166,18 @@ async def test_an_app_that_comes_late_is_found_when_it_is_asked_for_again(
     assert "acme_plug.client (" in said and "acme_app.client (" in said
 
 
-async def test_a_second_plugin_that_comes_late_is_found_too(fill, Client):
+async def test_a_second_plugin_that_comes_late_breaks_nobody(fill, Client, caplog):
+    """What is in use goes on, and says so once. A new container is refused."""
     fill("acme_one")
     c = Container()
-    await c.resolve(Client)
+    first = await c.resolve(Client)
     fill("acme_two")
-    with pytest.raises(RuntimeError, match=r"built already.*more than one plugin"):
-        await c.resolve(Client)
+    assert await c.resolve(Client) is first
+    assert await c.resolve(Client) is first
+    (said,) = [r.getMessage() for r in caplog.records if r.name == "kubed.core"]
+    assert "Client goes on" in said and "more than one plugin" in said
+    with pytest.raises(LookupError, match="more than one plugin"):
+        await Container().resolve(Client)
 
 
 async def test_a_late_plugin_that_loses_changes_nothing(fill, Client):
