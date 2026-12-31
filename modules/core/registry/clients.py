@@ -27,7 +27,12 @@ class Clients:
         if not isinstance(wanted, type) or wanted.__module__ == "builtins":
             return []
         if self._points is None:
-            self._points = list(metadata.entry_points(group=GROUP))
+            # The metadata comes in the disk's order, which differs from one machine to
+            # the next, and an error names what it finds in this one.
+            self._points = sorted(
+                metadata.entry_points(group=GROUP),
+                key=lambda point: (_dist(point), point.name),
+            )
         full = f"{wanted.__module__}.{wanted.__qualname__}"
         return [
             point

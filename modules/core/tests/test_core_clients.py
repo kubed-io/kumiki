@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import sys
+from importlib import metadata
+from pathlib import Path
 from typing import Annotated
 
 import pytest
 
 from kubed.core import Container, Label
+from kubed.core.registry import clients
 
 pytestmark = pytest.mark.unit
 
@@ -203,3 +206,15 @@ async def test_what_the_container_has_reads_no_metadata(written, Client, monkeyp
     factory.__annotations__ |= {"client": Client, "size": int, "name": str}
     assert await c.resolve(Client) == "mine"
     await c.call(factory)
+
+
+def test_an_error_names_plugins_in_one_order_on_every_machine(monkeypatch):
+    """The disk's order differs between machines."""
+    points = [
+        metadata.EntryPoint(name, "acme", "clients.kubed.io")
+        for name in ("acme.B", "acme.C", "acme.A")
+    ]
+    monkeypatch.setattr(clients.metadata, "entry_points", lambda group: points)
+    found = clients.Clients()
+    found.naming(Path)
+    assert [point.name for point in found._points] == ["acme.A", "acme.B", "acme.C"]
