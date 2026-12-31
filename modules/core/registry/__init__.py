@@ -1,14 +1,17 @@
-"""What the container is given: how a thing is made, and what it is asked for by."""
+"""The registry: what decorators record on import, and what a symbol is."""
 
 from __future__ import annotations
 
+from .registry import Classifier, provide
 from .symbols import SESSION, SINGLETON, TRANSIENT, Label, Recipe, name_of
 
 __all__ = [
     "SESSION",
     "SINGLETON",
     "TRANSIENT",
+    "Classifier",
     "Label",
     "Recipe",
     "name_of",
+    "provide",
 ]

@@ -1,4 +1,4 @@
-"""Reads what a factory needs from its annotations."""
+"""Reads what a factory needs and what it gives from its annotations."""
 
 from __future__ import annotations
 
@@ -66,3 +66,23 @@ def _evaluated(annotation: Any, namespace: dict[str, Any]) -> Any:
     if isinstance(annotation, typing.ForwardRef):
         annotation = annotation.__forward_arg__
     return eval(annotation, namespace) if isinstance(annotation, str) else annotation
+
+
+def returned(function: Any) -> Any:
+    """``function``'s return annotation, evaluated; never its parameters, which may name
+    types that can't be read. ``None`` when it has none."""
+    if sys.version_info >= (3, 14):
+        import annotationlib
+
+        found = annotationlib.get_annotations(
+            function, format=annotationlib.Format.FORWARDREF
+        )
+    else:
+        found = getattr(function, "__annotations__", {})
+
+    def alone() -> None: ...
+
+    # get_type_hints also reads a string inside, as in Iterator["Redis"].
+    alone.__annotations__ = {"return": found.get("return")}
+    hint = typing.get_type_hints(alone, _globals_of(function), include_extras=True)
+    return None if hint["return"] is type(None) else hint["return"]

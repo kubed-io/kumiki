@@ -1,14 +1,19 @@
-"""What each symbol stands for in one container.
+"""What each symbol stands for in one container: which of all that is registered.
 
-It is worked out when something is asked for, and again when something was registered
-since.
+The container's own comes first, then the app's, a plugin's and the core's (RULE-29).
+Within one layer, two for one symbol is an error for whoever asks (RULE-30). It is
+worked out when something is asked for, and again when something was registered since.
 """
 
 from __future__ import annotations
 
 from typing import Annotated, Any, NamedTuple
 
+from ..registry import registry
+from ..registry.registry import Classifier
 from ..registry.symbols import Label, Recipe, label_of, name_of, place_of, type_of
+
+_CORE, _PLUGIN, _APP = range(3)
 
 
 class Meaning(NamedTuple):
@@ -19,20 +24,24 @@ class Meaning(NamedTuple):
 
 
 class Meanings:
-    def __init__(self) -> None:
+    def __init__(self, app: str | None) -> None:
+        self.app = app
         self.recipes: dict[Any, Recipe] = {}
         self.values: dict[Any, Any] = {}
         self.defaults: dict[Any, Any] = {}
         # What each symbol stood for when it was built, which can't change (RULE-35).
         self.built: dict[Any, Meaning] = {}
-        self._found: dict[Any, Meaning | None] = {}
+        self._found: tuple[int, dict[Any, Meaning | None]] = (0, {})
 
     def changed(self) -> None:
-        self._found = {}
+        self._found = (0, {})
 
     def of(self, key: Any) -> Meaning | None:
         """What ``key`` stands for now, or None when nothing fills it."""
-        found = self._found
+        length = len(registry.CLASSIFIERS)
+        if self._found[0] != length:
+            self._found = (length, {})
+        found = self._found[1]
         if key not in found:
             found[key] = self._checked(key)
         return found[key]
@@ -67,12 +76,16 @@ class Meanings:
         if key in self.values or key in self.recipes:
             return Meaning(key, self.recipes.get(key))
         bare = type_of(key)
-        symbols = [s for s in (*self.values, *self.recipes) if type_of(s) == bare]
-        if not symbols:
+        found = self._registered(bare)
+        own = [s for s in (*self.values, *self.recipes) if type_of(s) == bare]
+        symbols = dict.fromkeys((*own, *found))
+        if key in symbols:
+            symbol = key
+        elif not symbols:
             return None
-        if label_of(key) is not None:
+        elif label_of(key) is not None:
             raise LookupError(f"nothing provides {name_of(key)}: {_labels(symbols)}")
-        if len(symbols) == 1:
+        elif len(symbols) == 1:
             (symbol,) = symbols
         else:
             symbol = self.defaults.get(bare)
@@ -83,13 +96,43 @@ class Meanings:
                     f"{_labels(symbols)}. Ask for one by its label, or name the "
                     "default with container.set_default(...)"
                 )
+        if symbol in found and symbol not in own:
+            return Meaning(symbol, self._top(symbol, found[symbol]).recipe)
         return Meaning(symbol, self.recipes.get(symbol))
+
+    def _registered(self, bare: Any) -> dict[Any, list[Classifier]]:
+        """What modules registered of the type ``bare``, by symbol."""
+        found: dict[Any, list[Classifier]] = {}
+        for classifier in list(registry.CLASSIFIERS):
+            if classifier.live and type_of(_read(classifier)) == bare:
+                found.setdefault(classifier.symbol, []).append(classifier)
+        return found
+
+    def _layer(self, module: str) -> int:
+        if self.app and (module == "__main__" or _within(module, self.app)):
+            return _APP
+        return _CORE if _within(module, "kubed.core") else _PLUGIN
+
+    def _top(self, symbol: Any, found: list[Classifier]) -> Classifier:
+        layer = max(self._layer(c.module) for c in found)
+        top = [c for c in found if self._layer(c.module) == layer]
+        if len(top) == 1:
+            return top[0]
+        places = " and ".join(place_of(c.made) for c in top)
+        if layer == _PLUGIN:
+            raise LookupError(
+                f"more than one plugin fills {name_of(symbol)}: {places}. What the app "
+                "registers itself replaces them"
+            )
+        who = "the app" if layer == _APP else "the core"
+        raise LookupError(f"{who} registers {name_of(symbol)} twice: {places}")
 
     def knows(self, key: Any) -> bool:
         if key in self.values or key in self.recipes:
             return True
         bare = type_of(key)
-        return any(type_of(s) == bare for s in (*self.values, *self.recipes))
+        own = any(type_of(s) == bare for s in (*self.values, *self.recipes))
+        return own or bool(self._registered(bare))
 
     def set_default(self, bare: Any, label: str) -> None:
         symbol, was = Annotated[bare, Label(label)], self.built.get(bare)
@@ -110,12 +153,46 @@ class Meanings:
         if self.defaults.get(bare) != was.symbol:
             raise _too_late(bare, was)
 
+    def unreadable(self) -> str:
+        """The factories whose type can't be read, to add to an error that one of them
+        may be the reason for."""
+        said = []
+        for classifier in list(registry.CLASSIFIERS):
+            if classifier.live and isinstance(why := _read(classifier), _Unreadable):
+                said.append(f"{place_of(classifier.made)}: {why}")
+        if not said:
+            return ""
+        return ". What these give can't be read: " + "; ".join(said)
+
+
+class _Unreadable(str):
+    """Why a classifier's symbol can't be read. No type is equal to it."""
+
+
+def _read(classifier: Classifier) -> Any:
+    try:
+        return classifier.read()
+    except Exception as error:  # noqa: BLE001 - it is for whoever finds nothing
+        return _Unreadable(error)
+
 
 def differs(one: Meaning, other: Meaning) -> bool:
-    return one.recipe is not other.recipe
+    """Whether two meanings of one symbol are two things. What a module defines is the
+    same thing when a reload registers it again."""
+    if one.recipe is other.recipe:
+        return False
+    names = [
+        (getattr(f, "__module__", None), getattr(f, "__qualname__", "<none>"))
+        for f in (m.recipe.factory if m.recipe else None for m in (one, other))
+    ]
+    return names[0] != names[1] or "<" in names[0][1]
 
 
-def _labels(symbols: list[Any]) -> str:
+def _within(module: str, package: str) -> bool:
+    return module == package or module.startswith(f"{package}.")
+
+
+def _labels(symbols: dict[Any, None]) -> str:
     labels = sorted(repr(label_of(s)) for s in symbols if label_of(s) is not None)
     listed = [f"the labels are {', '.join(labels)}"] if labels else []
     if any(label_of(s) is None for s in symbols):

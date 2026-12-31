@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-# The fixtures that telemetry's and mcp's tests share.
-pytest_plugins = ["telemetry_fixtures"]
+# The fixtures that several test files share: core's, and those of telemetry and mcp.
+pytest_plugins = ["telemetry_fixtures", "written_modules"]
 
 
 def pytest_collect_directory(path: Path, parent: pytest.Collector) -> pytest.Dir | None:

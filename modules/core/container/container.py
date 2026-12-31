@@ -14,6 +14,9 @@ first:
 A longer lifetime never depends on a shorter one, so a singleton that asks for a
 session or a transient is refused when it is built.
 
+What ``@provide`` registers is in the module's registry, for every container. What is
+registered on a container is that container's own and comes before all of it.
+
 What is kept for more than one asker, a singleton or a session, is built, held and
 closed in a task of its own (RULE-38).
 """
@@ -229,14 +232,16 @@ class Container(_Keeper):
         self,
         *,
         name: str = "container",
+        app: str | None = None,
         hints: Mapping[str, str] | None = None,
         resolver: str = "resolve()",
     ) -> None:
-        """``name`` and ``resolver`` are what messages call this container and its
-        owner's way in from outside a call. ``hints`` is what an unregistered key's
-        ``LookupError`` adds, keyed by "module.qualname", so that nothing is imported
-        for the types it names."""
-        super().__init__(name, Meanings())
+        """``app`` is the app's package: what comes from it, or from ``__main__``,
+        replaces a plugin's. ``name`` and ``resolver`` are what messages call this
+        container and its owner's way in from outside a call. ``hints`` is what an
+        unregistered key's ``LookupError`` adds, keyed by "module.qualname", so that
+        nothing is imported for the types it names."""
+        super().__init__(name, Meanings(app))
         self.hints = dict(hints or {})
         self.resolver = resolver
         self.recipes = self.meanings.recipes
@@ -246,7 +251,8 @@ class Container(_Keeper):
         self.locks: dict[Any, threading.RLock] = {}  # build_now's, one for each key
 
     def register(self, key: Any, recipe: Recipe) -> None:
-        """How ``key`` is made. An error once it is built (RULE-35)."""
+        """This container's own, before what any module registers. An error once ``key``
+        is built (RULE-35)."""
         symbol = self._replaceable(key)
         self.values.pop(symbol, None)
         self.recipes[symbol] = recipe
@@ -293,6 +299,7 @@ class Container(_Keeper):
         return LookupError(
             f"{name_of(key)} is not registered with this {self.name}"
             + (f": {hint}" if hint else "")
+            + self.meanings.unreadable()
         )
 
     async def resolve(self, key: Any, path: tuple[Any, ...] = ()) -> Any:
@@ -415,6 +422,7 @@ class Container(_Keeper):
             raise TypeError(
                 f"{name_of(factory)} needs {parameter.name!r}, "
                 "which has no registered type and no default"
+                + self.meanings.unreadable()
             )
 
     def build_now(self, factory: Any, path: tuple[Any, ...] = ()) -> Any:

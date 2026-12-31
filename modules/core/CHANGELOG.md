@@ -16,6 +16,8 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Build what you ask for, and what it needs, with `Container` (singleton, session and transient lifetimes), and load installed plugins with `Group`.
 - Register backends by URL prefix and read from them with `Connections`, through providers installed beside your code.
 - Have several of one type, and ask for one by its label: `Annotated[Redis, Label("cache")]`. `Container.set_default` says which one the type alone means.
+- Register a class or a function where it is defined, with `@provide`. Every container then builds it when it is asked for.
+- Replace what a plugin registers with your app's own, whichever is loaded first: `Container(app="my_app")`.
 
 ### Changed
 
