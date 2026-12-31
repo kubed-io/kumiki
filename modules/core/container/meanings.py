@@ -11,17 +11,20 @@ from __future__ import annotations
 
 import inspect
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from typing import Annotated, Any, NamedTuple
 
 from ..errors import Missing, TooLate
 from ..registry import registry
-from ..registry.annotations import module_of, takes_the_rest
+from ..registry.annotations import _parameters, module_of, takes_the_rest
 from ..registry.clients import GROUP, Clients, described, load
-from ..registry.named import Named
+from ..registry.inputs import Input, inputs_of
+from ..registry.named import Named, implied_by
 from ..registry.registry import Classifier
 from ..registry.symbols import (
     SINGLETON,
+    TRANSIENT,
     Label,
     Recipe,
     label_of,
@@ -112,9 +115,48 @@ class Meanings:
         if asked not in found:
             if self.why_not(key, asker) is not None:
                 return None  # not kept: an override can change it, and nothing says so
-            meaning = self._wrapped(Meaning(key, Recipe(key, SINGLETON)))
+            lifetime = TRANSIENT if self._for_one_call(key, set()) else SINGLETON
+            meaning = self._wrapped(Meaning(key, Recipe(key, lifetime)))
             found[asked] = self._settled(key, meaning)
         return found[asked]
+
+    def _for_one_call(self, cls: Any, seen: set[Any]) -> bool:
+        """Whether ``cls``, which nobody registered, is for one call: it takes something
+        from the command line, or needs a class that does."""
+        if cls in seen:
+            return False
+        seen.add(cls)
+        if inputs_of(cls):
+            return True
+        needs = [need_of(each.annotation)[0] for each in _parameters(cls)]
+        return any(
+            is_candidate(each)
+            and self._not_shared(each)
+            and self._for_one_call(each, seen)
+            for each in needs
+        )
+
+    def flags_of(self, cls: Any, seen: set[Any] | None = None) -> list[Input]:
+        """The flags that building ``cls`` takes from the line: its own, and those of
+        the classes that it needs and that are for one call as it is. Builds nothing."""
+        seen = set() if seen is None else seen
+        if cls in seen:
+            return []
+        seen.add(cls)
+        found = [each for each in inputs_of(cls) if each.flags]
+        for parameter in _parameters(cls):
+            wanted = need_of(parameter.annotation)[0]
+            if is_candidate(wanted) and self._not_shared(wanted):
+                found += self.flags_of(wanted, seen)
+        return found
+
+    def _not_shared(self, key: Any) -> bool:
+        if not self.knows(key):
+            return True
+        meaning = self.of(key)
+        return bool(meaning and meaning.recipe) and (
+            meaning.recipe.lifetime == TRANSIENT and meaning.recipe.factory is key
+        )
 
     def why_not(self, key: Any, asker: Any) -> str | None:
         """Why ``key`` isn't built for ``asker`` though nothing registers it, or None
@@ -147,7 +189,7 @@ class Meanings:
             if recipe.factory is cls:
                 return symbol
         for classifier in list(registry.CLASSIFIERS):
-            if classifier.made is cls and classifier.live:
+            if classifier.made is cls and classifier.live and classifier.stands_for:
                 return _read(classifier)
         return None
 
@@ -263,6 +305,11 @@ class Meanings:
             found = self._with_named(named, found)
         own = [s for s in (*self.values, *self.recipes) if type_of(s) == bare]
         symbols = dict.fromkeys((*own, *found))
+        implies = named.implies if named is not None and key not in symbols else None
+        if implies and label_of(key) in implied_by(self._labels_of(symbols)):
+            stands = implies(label_of(key))
+            stands.read()
+            return Meaning(key, stands.recipe)
         if key in symbols:
             symbol = key
         elif not symbols:
@@ -288,6 +335,12 @@ class Meanings:
             apps = any(self._layer(c.module) == _APP for c in found[symbol])
             if named is not None and label in named.names and not apps:
                 brought = named.get(label)
+                if brought is None and named.implies:  # it stands before its own
+                    brought = named.implies(label)
+                if brought is None:
+                    raise _NoSuchLabel(
+                        f"nothing provides {name_of(key)}: {_labels(symbols)}"
+                    )
                 brought.read()
                 found[symbol].append(brought)
             return Meaning(symbol, self._top(symbol, found[symbol]).recipe)
@@ -307,8 +360,8 @@ class Meanings:
     def labels(self, bare: Any) -> list[str]:
         """The labels that there are of the type ``bare``: the core's, a plugin's and
         then the app's, each by module and as it is written. Loads nothing."""
-        found = self._registered(bare)
-        if (named := self.named.get(bare)) is not None:
+        found, named = self._registered(bare), self.named.get(bare)
+        if named is not None:
             found = self._with_named(named, found)
 
         def place(symbol: Any) -> tuple[int, str]:
@@ -316,8 +369,38 @@ class Meanings:
             return max(places, default=(_PLUGIN, ""))
 
         own = [s for s in (*self.values, *self.recipes) if type_of(s) == bare]
-        every = dict.fromkeys((*sorted(found, key=place), *own))
-        return [label for each in every if (label := label_of(each)) is not None]
+        labels = self._labels_of(dict.fromkeys((*sorted(found, key=place), *own)))
+        if named is not None and named.implies:
+            labels += implied_by(labels)
+        return labels
+
+    def _labels_of(self, symbols: Iterable[Any]) -> list[str]:
+        return [label for each in symbols if (label := label_of(each)) is not None]
+
+    def owners(self, bare: Any, prefix: str) -> list[type]:
+        """The classes whose commands have ``prefix`` right before their names, of what
+        is loaded."""
+        made = [c for same in self._registered(bare).values() for c in same]
+        if (named := self.named.get(bare)) is not None:
+            made += [c for each in named._made.values() for c in each.values()]
+        found = {
+            c.owner: None
+            for c in made
+            if getattr(c, "owner", None)
+            and (label_of(c.given) or "").rpartition(" ")[0] == prefix
+        }
+        return list(found)
+
+    def has_commands(self, cls: Any) -> bool:
+        """Whether ``cls`` is there for anybody, since commands are made from it."""
+        made = [c for c in list(registry.CLASSIFIERS) if c.live]
+        made += [
+            c
+            for each in self.named.values()
+            for some in each._made.values()
+            for c in some.values()
+        ]
+        return any(getattr(c, "owner", None) is cls for c in made)
 
     def _registered(self, bare: Any) -> dict[Any, list[Classifier]]:
         """What modules registered of the type ``bare``, by symbol."""

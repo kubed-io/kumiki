@@ -25,15 +25,16 @@ from enum import IntEnum
 from importlib import import_module
 from typing import Any
 
-from . import commands  # noqa: F401 - what the core brings is registered there
-from .container.container import Container, _made
+from . import serving  # noqa: F401 - what the core brings is registered there
+from .container.container import Container
 from .container.hooks import Stopping
 from .container.limit import LIMIT, Limit, held
 from .container.moments import also, between, collected
 from .container.plain import package_of
 from .errors import Invalid, KubedError, Missing, SetupError, in_full, known, more_of
 from .interfaces import Server
-from .registry.running import Command, Worker, classified
+from .registry.inputs import Arguments
+from .registry.running import Command, Worker, classified, implied
 from .run import Run
 
 __all__ = [
@@ -90,7 +91,7 @@ class App:
         self.container = Container(name="app", app=_package_of(file))
         self.container.provide(Container, self.container)
         group = f"commands.{name.replace('-', '_')}.kubed.io"
-        self.container.open_to(Command, group, classified)
+        self.container.open_to(Command, group, classified, implied)
         self.container.open_to(Worker, None, classified)  # a plugin's start nothing
         self.container.open_to(Server, "servers.kubed.io", classified)
         self.stop_within = stop_within
@@ -107,14 +108,16 @@ class App:
             frame = frame.f_back
         return frame.f_globals["__name__"]
 
-    def run(self, command: str, /, **arguments: Any) -> int:
+    def run(self, *words: str, **given: Any) -> int:
         """Runs one command until it ends or is told to stop, and gives the exit code.
 
-        It is what the container has of type ``Command`` with that name: the app's, one
-        that a plugin names in the app's group, or the core's, as ``serve`` is.
-        ``arguments`` are for the parameters that the container doesn't fill.
+        ``words`` are the command's name and its arguments, as a person types them:
+        ``app.run(*sys.argv[1:])``. What the container has of type ``Command`` with that
+        name is called: the app's, one that a plugin names in the app's group, or the
+        core's, as ``serve`` is. What is ``given`` goes before the command line, an env
+        var and a default.
         """
-        return self._until_stopped(lambda: self._running(command, arguments))
+        return self._until_stopped(lambda: self._running(words, given))
 
     def report(self, error: Exception) -> int:
         """Says what was foreseen to whoever runs the app, and gives its exit code: a
@@ -149,6 +152,7 @@ class App:
                 return asyncio.run(self._life(run, what))
         finally:
             self._run, self._serves = None, run.serves
+            self.container.values.pop(Arguments, None)  # the line was for this run
             self.container.closing = False
 
     async def _life(self, run: Run, what: Any) -> int:
@@ -201,22 +205,23 @@ class App:
             return _left(first.code)
         raise first
 
-    async def _running(self, name: str, arguments: dict[str, Any]) -> int:
+    async def _running(self, words: tuple[str, ...], given: dict[str, Any]) -> int:
         box, failed = self.container, None
-        if name not in (names := box.names(Command)):
+        names = list(dict.fromkeys(n.partition(" ")[0] for n in box.names(Command)))
+        name = words[0] if words else ""
+        if name not in names:
             raise Missing(f"there is no command {name!r}: it has {', '.join(names)}")
-        function = (await box.get(Command, name)).function
+        box.values[Arguments] = Arguments(words[1:])
         try:
             async with box.in_call():
                 try:
-                    kwargs = await box._arguments(
-                        function, (), box._refuse_session, given=arguments
-                    )
+                    command = await box.get(Command, name)
+                    kwargs = await command.filled(**given)
                     if self._run is None or self._run.told:  # and the loop was held up
                         await asyncio.Event().wait()  # until this is cancelled
                     result = await between(
                         box,
-                        lambda: _made(function, kwargs),
+                        lambda: command.called(kwargs),
                         CommandStarting(name),
                         lambda error=None: CommandEnded(name, error),
                     )

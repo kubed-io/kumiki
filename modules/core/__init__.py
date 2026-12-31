@@ -17,7 +17,6 @@ if TYPE_CHECKING:
         CommandStarting,
         Exit,
     )
-    from .commands import RoundEnded, RoundStarting
     from .container import Container, Stopping
     from .errors import (
         Conflict,
@@ -35,9 +34,12 @@ if TYPE_CHECKING:
         SESSION,
         SINGLETON,
         TRANSIENT,
+        Arguments,
+        Command,
         Label,
         Recipe,
         command,
+        commands,
         hook,
         name_of,
         provide,
@@ -45,6 +47,7 @@ if TYPE_CHECKING:
         wrap,
     )
     from .resources import Connection, ConnectionProvider, Connections
+    from .serving import RoundEnded, RoundStarting
 
 __version__ = version("kubed-core")
 
@@ -53,6 +56,8 @@ __all__ = [
     "SINGLETON",
     "TRANSIENT",
     "App",
+    "Arguments",
+    "Command",
     "CommandEnded",
     "CommandStarting",
     "Conflict",
@@ -76,6 +81,7 @@ __all__ = [
     "Stopping",
     "Unavailable",
     "command",
+    "commands",
     "hook",
     "known",
     "name_of",
@@ -99,7 +105,7 @@ _ERRORS = (
 _HOMES = {
     **dict.fromkeys(__all__, "registry"),
     **dict.fromkeys(("App", "CommandEnded", "CommandStarting", "Exit"), "app"),
-    **dict.fromkeys(("RoundEnded", "RoundStarting"), "commands"),
+    **dict.fromkeys(("RoundEnded", "RoundStarting"), "serving"),
     "Server": "interfaces",
     **dict.fromkeys(_ERRORS, "errors"),
     **dict.fromkeys(("Container", "Stopping"), "container"),

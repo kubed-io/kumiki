@@ -45,6 +45,8 @@ def _globals_of(factory: Any) -> dict[str, Any]:
 def module_of(factory: Any) -> str:
     """The module that ``factory``'s signature is written in: whoever asks for what it
     names. A class that inherits its ``__init__`` asks from where that is written."""
+    if home := getattr(factory, "__kubed_home__", None):  # one of the core's own
+        return home
     written = _globals_of(factory).get("__name__")
     return written or getattr(factory, "__module__", None) or ""
 

@@ -13,6 +13,7 @@ import sys
 from typing import TYPE_CHECKING, Any
 
 from ..registry.annotations import _parameters, module_of, takes_the_rest
+from ..registry.inputs import input_of
 from ..registry.symbols import name_of, need_of, type_of
 
 if TYPE_CHECKING:
@@ -54,7 +55,7 @@ def why_not(
         return f"{name} is {kind}. Register what gives it with @provide"
     if (symbol := meanings.registered_as(cls)) is not None:
         return f"{name} is registered as {name_of(symbol)}. Ask for that"
-    if meanings.home(cls.__module__) != package:
+    if meanings.home(cls.__module__) != package and not meanings.has_commands(cls):
         return f"{name} is in {meanings.home(cls.__module__)}, and {who}. {register}"
     try:
         parameters = _parameters(cls)
@@ -62,10 +63,11 @@ def why_not(
         return f"what {name} needs can't be read: {error}. {register}"
     if module_of(cls) in ("typing", "typing_extensions"):
         return None  # a protocol gives (*args, **kwargs) to a class with no __init__
+    parameters = [p for p in parameters if input_of(p) is None]
     needs = [need_of(p.annotation) for p in parameters]
     # Without one need that it can't do without, a class whose values may all be left
     # out looks the same, such as the body of a request.
-    is_part = any(
+    is_part = len(parameters) < len(_parameters(cls)) or any(
         not optional and (is_candidate(each) or meanings.knows(each))
         for each, optional in needs
     )

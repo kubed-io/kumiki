@@ -37,6 +37,7 @@ class Run:
         self._event = asyncio.Event()
         self._news: queue.SimpleQueue[float | None] = queue.SimpleQueue()
         self._since: float | None = None
+        self._breaks = False
 
     async def told_to_stop(self) -> None:
         self._loop = asyncio.get_running_loop()
@@ -58,6 +59,20 @@ class Run:
             self._since = monotonic()
             self._news.put(self._since)
         return self._since
+
+    @contextmanager
+    def breakable(self) -> Iterator[None]:
+        """While something runs that isn't async, and so holds up the loop: a signal
+        raises in it, as Python's own does, and it ends as if it was cancelled."""
+        self._breaks = True
+        try:
+            yield
+        except KeyboardInterrupt:
+            if self.signal is None:
+                raise
+            raise asyncio.CancelledError from None
+        finally:
+            self._breaks = False
 
     @contextmanager
     def guarded(self) -> Iterator[None]:
@@ -85,6 +100,8 @@ class Run:
         self.signal = number
         self.reason = f"on {signal.Signals(number).name}"
         self.stop()
+        if self._breaks:
+            raise KeyboardInterrupt
 
     def _watch(self) -> None:
         """Ends the process at the deadline, unless ``None`` comes first: it is over."""

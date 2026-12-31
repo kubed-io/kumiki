@@ -45,8 +45,10 @@ from time import monotonic
 from typing import TYPE_CHECKING, Annotated, Any, TypeVar
 
 from ..errors import Missing, Miswired, TooLate, known
+from ..registry import registry
 from ..registry.annotations import _parameters, takes_the_rest
 from ..registry.hooks import Hook, check_called_once, check_moment
+from ..registry.inputs import Arguments, input_of, inputs_of
 from ..registry.named import Named
 from ..registry.symbols import (
     SESSION,
@@ -402,12 +404,17 @@ class Container(_Keeper):
         return self.meanings.labels(kind)
 
     def open_to(
-        self, kind: type, group: str | None, make: Callable[[str, Any], Any]
+        self,
+        kind: type,
+        group: str | None,
+        make: Callable[[str, Any], Any],
+        implies: Callable[[str], Any] | None = None,
     ) -> None:
         """Has plugins bring things of type ``kind`` by naming each in the entry-point
         ``group``: its name is the label, and ``make(name, loaded)`` classifies it. With
-        no group, nothing that a plugin brings counts."""
-        self.meanings.named[kind] = Named(kind, group, make)
+        no group, nothing that a plugin brings counts. ``implies(prefix)`` classifies
+        what is there because labels begin with that word."""
+        self.meanings.named[kind] = Named(kind, group, make, implies)
         self.meanings.changed()
 
     async def resolve(
@@ -539,6 +546,7 @@ class Container(_Keeper):
         meaning: Meaning | None = None,
         told: Any = None,
         given: Mapping[str, Any] | None = None,
+        who: str = "",
     ) -> dict[str, Any]:
         """``factory``'s needs, resolved; any other parameter must have a default. A
         hook's own parameter gets ``told``, the moment. What is ``given`` by name is
@@ -547,6 +555,8 @@ class Container(_Keeper):
         for name, wanted in self._asked(factory, meaning, told, kwargs):
             if wanted is told and told is not None:
                 kwargs[name] = told
+            elif wanted is registry.THE_CONTAINER:
+                kwargs[name] = self
             elif wanted is None:
                 kwargs[name] = None
             elif isinstance(wanted, Meaning):
@@ -555,6 +565,11 @@ class Container(_Keeper):
                 if check is not None:
                     check(wanted)
                 kwargs[name] = await self.resolve(wanted, path, factory)
+        # After the needs, so that the class of a command has taken its flags already.
+        inputs = [each for each in inputs_of(factory) if each.name not in kwargs]
+        if inputs:
+            line = self.values.get(Arguments) or Arguments()
+            kwargs |= line.take(who or name_of(factory), inputs)
         return kwargs
 
     async def _below(self, below: Meaning, path: tuple[Any, ...]) -> Any:
@@ -584,6 +599,11 @@ class Container(_Keeper):
                 f"{name}: it has to be handed the one below"
             )
         for parameter in parameters:
+            if parameter.annotation is registry.THE_CONTAINER:
+                yield parameter.name, registry.THE_CONTAINER
+                continue
+            if input_of(parameter) is not None:
+                continue  # it has a default, or this wouldn't be reached
             wanted, optional = need_of(parameter.annotation)
             if told is not None and wanted is type(told):
                 yield parameter.name, told

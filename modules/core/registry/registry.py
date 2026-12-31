@@ -60,6 +60,8 @@ class Classifier(Recorded):
     adds to what its symbol stands for, and doesn't fill it.
     """
 
+    stands_for = True  # what gives it. A command is only made from its class
+
     def __init__(
         self,
         made: Any,
@@ -130,6 +132,13 @@ def _entered(factory: Any) -> Any:
             yield value
 
     return opened
+
+
+class _TheContainer:
+    """What a factory of the core's own asks for its container by."""
+
+
+THE_CONTAINER = _TheContainer
 
 
 # Append-only. A container reads its length to know that something came.

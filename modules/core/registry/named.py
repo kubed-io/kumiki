@@ -6,41 +6,59 @@ for, without importing the others.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from importlib import metadata
 from typing import Annotated, Any
 
 from ..errors import BrokenPlugin, Missing
 from ..extensions.groups import _dist
 from .registry import Classifier
-from .symbols import Label, name_of
+from .symbols import Label, label_of, name_of
 
 
 class Named:
     def __init__(
-        self, kind: type, group: str | None, make: Callable[[str, Any], Classifier]
+        self,
+        kind: type,
+        group: str | None,
+        make: Callable[[str, Any], list[Classifier]],
+        implies: Callable[[str], Classifier] | None = None,
     ) -> None:
         self.kind, self.group, self.make = kind, group, make
+        self.implies = implies
         self._points: dict[str, list[metadata.EntryPoint]] | None = None
-        self._made: dict[str, Classifier] = {}
+        self._made: dict[str, dict[str, Classifier]] = {}
 
     @property
     def names(self) -> list[str]:
-        """From the metadata, read once and not before it is needed. Imports nothing."""
+        """The labels: what is named in the metadata, and for what is loaded all that it
+        brings. Imports nothing."""
+        found: dict[str, None] = {}
+        for name in self.entries:
+            found |= dict.fromkeys(self._made.get(name, (name,)))
+        return list(found)
+
+    @property
+    def entries(self) -> dict[str, list[metadata.EntryPoint]]:
+        """From the metadata, read once and not before it is needed."""
         if self._points is None:
             self._points = {}
             points = metadata.entry_points(group=self.group) if self.group else ()
             for point in sorted(points, key=lambda each: (each.name, _dist(each))):
                 self._points.setdefault(point.name, []).append(point)
-        return list(self._points)
+        return self._points
 
     def symbol(self, name: str) -> Any:
         return Annotated[self.kind, Label(name)]
 
-    def get(self, name: str) -> Classifier:
-        """Loads the one plugin that has ``name``."""
+    def get(self, label: str) -> Classifier | None:
+        """Loads the one plugin that has ``label``: the entry with the most words of
+        it, as ``ecs service`` has ``ecs service find``."""
+        name = max(
+            (n for n in self.entries if f"{label} ".startswith(f"{n} ")), key=len
+        )
         if name not in self._made:
-            point, *others = (self._points or {})[name]
+            point, *others = self.entries[name]
             if others:
                 by = " and ".join(_dist(each) for each in (point, *others))
                 raise Missing(
@@ -54,5 +72,15 @@ class Named:
                     f"{self.group}: {name!r} (registered by {_dist(point)}) failed to "
                     "import"
                 ) from error
-            self._made[name] = self.make(name, found)
-        return self._made[name]
+            self._made[name] = {
+                label_of(each.given) or "": each for each in self.make(name, found)
+            }
+        return self._made[name].get(label)
+
+
+def implied_by(labels: Iterable[str]) -> list[str]:
+    """Every name that stands before one of ``labels`` and isn't one itself."""
+    labels = list(labels)
+    words = [each.split() for each in labels]
+    every = {" ".join(each[:n]): None for each in words for n in range(1, len(each))}
+    return [each for each in every if each not in labels]
