@@ -19,7 +19,7 @@ if TYPE_CHECKING:
         CommandStarting,
         Exit,
     )
-    from .container import Container, Health, check_clients
+    from .container import Container
     from .errors import (
         Conflict,
         Denied,
@@ -76,7 +76,9 @@ if TYPE_CHECKING:
     from .run import Run
     from .serving import (
         Checks,
+        Clients,
         Draining,
+        Health,
         Live,
         Ready,
         RoundEnded,
@@ -95,6 +97,7 @@ __all__ = [
     "Arguments",
     "Checks",
     "Client",
+    "Clients",
     "Command",
     "CommandEnded",
     "CommandStarting",
@@ -137,7 +140,6 @@ __all__ = [
     "Workers",
     "after",
     "before",
-    "check_clients",
     "client",
     "command",
     "commands",
@@ -179,6 +181,7 @@ _HOMES = {
     **dict.fromkeys(__all__, "registry"),
     **dict.fromkeys(("App", "CommandEnded", "CommandStarting", "Exit"), "app"),
     **dict.fromkeys(("Checks", "Live", "Ready", "Started"), "serving"),
+    **dict.fromkeys(("Clients", "Health"), "serving"),
     **dict.fromkeys(("Draining", "RoundEnded", "RoundStarting", "Workers"), "serving"),
     "Modules": "modules",
     "Run": "run",
@@ -187,7 +190,7 @@ _HOMES = {
     "Logging": "logs.section",
     **dict.fromkeys(("hold", "quiet"), "logs.loggers"),
     **dict.fromkeys(_ERRORS, "errors"),
-    **dict.fromkeys(("Container", "Health", "check_clients"), "container"),
+    "Container": "container",
     **dict.fromkeys(("Group", "Implementations"), "extensions"),
     **dict.fromkeys(("Connection", "ConnectionProvider", "Connections"), "resources"),
     **dict.fromkeys(("Config", "Field"), "kubed.config"),

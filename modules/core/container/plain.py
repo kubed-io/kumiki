@@ -90,7 +90,7 @@ def why_not(
         rest = takes_the_rest(parameter)
         if not rest and not _says_nothing(wanted) and fills(wanted):
             continue
-        if optional and is_part and _may_be_missing(wanted):
+        if optional and is_part and may_be_missing(wanted):
             continue  # as it is without the module that would fill it (RULE-24)
         if is_kit(cls) and parameter.default is not parameter.empty:
             continue  # for code alone, which a trait has none of
@@ -112,7 +112,7 @@ def _says_nothing(wanted: Any) -> bool:
     return inspect.isclass(wanted) and wanted.__module__ == "builtins"
 
 
-def _may_be_missing(wanted: Any) -> bool:
+def may_be_missing(wanted: Any) -> bool:
     """Whether ``wanted`` is something that a module may fill, and not a value that was
     left out: a ``datetime`` is a class too."""
     wanted = type_of(wanted)
@@ -123,6 +123,11 @@ def _may_be_missing(wanted: Any) -> bool:
     ):
         return False
     return wanted.__module__.partition(".")[0] not in sys.stdlib_module_names
+
+
+def is_interface(wanted: Any) -> bool:
+    """Whether something has to fill ``wanted``, so that no request can have one."""
+    return may_be_missing(wanted) and _kind(wanted) is not None
 
 
 def _kind(cls: Any) -> str | None:

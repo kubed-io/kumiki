@@ -12,6 +12,7 @@ import pytest
 from kubed.core import (
     Checks,
     Client,
+    Clients,
     Container,
     Label,
     Live,
@@ -19,7 +20,6 @@ from kubed.core import (
     Run,
     Started,
     Unavailable,
-    check_clients,
 )
 from kubed.core.registry import hooks
 from kubed.core.serving import rounds as rounds_file
@@ -269,13 +269,14 @@ async def test_a_client_is_asked_once_it_is_connected(box, written, said, caplog
 async def test_a_client_that_can_not_be_ended_is_asked_once_until_it_has(box, written):
     module = written.load("its_clients", CLIENTS)
     await box.get(Client, "hangs")
+    clients = await box.get(Clients)
     for _ in range(3):
-        found = await check_clients(box, within=0.01)
+        found = await clients.ping_all(within=0.01)
         assert isinstance(found["hangs"].error, TimeoutError)
     assert module.ASKED == [1]
     module.END.set()
     await asyncio.sleep(0.01)
-    assert (await check_clients(box))["hangs"].well
+    assert (await clients.ping_all())["hangs"].well
 
 
 # --- The app's own --------------------------------------------------------------------

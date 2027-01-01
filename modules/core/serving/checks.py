@@ -2,7 +2,7 @@
 
 What asks is an edge: ``kubed.http`` has an endpoint for each. What is asked is the same
 whatever the edge is, so it is here: the workers that were started, the clients that are
-connected, and the app's own checks, which are hooks on a moment.
+made, and the app's own checks, which are hooks on a moment.
 """
 
 from __future__ import annotations
@@ -15,13 +15,14 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
-from ..container.clients import Health, all_answer, check_clients
 from ..container.container import Container
 from ..errors import KubedError, Unavailable, known, level_of
 from ..interfaces.worker import OfWorker
 from ..registry.registry import provide
 from ..registry.symbols import name_of
 from ..run import Run
+from .clients import Clients
+from .health import Health, all_answer
 from .workers import started
 
 log = logging.getLogger("kubed.core")
@@ -56,7 +57,7 @@ class Ready:
                 raise Unavailable("the disk is full")
 
     What it needs is built for it, a client too. The workers that were started, and the
-    clients that are connected, are asked anyway.
+    clients that are made, are asked anyway.
     """
 
 
@@ -77,8 +78,8 @@ class Checks:
     well. Whoever asks while the same is being asked gets the same answer.
     """
 
-    def __init__(self, container: Container) -> None:
-        self._container = container
+    def __init__(self, container: Container, clients: Clients) -> None:
+        self._container, self._clients = container, clients
         self._asking: dict[type, asyncio.Task[dict[str, bool]]] = {}
         self._left: dict[type, dict[asyncio.Task[Health], str]] = {
             moment: {} for moment in _SAID
@@ -98,9 +99,9 @@ class Checks:
         return {} if self._started else await self._shared(Started, within)
 
     async def ready(self, *, within: float = WITHIN) -> dict[str, bool]:
-        """Each worker that was started and not stopped, each client that is connected
-        and each hook on ``Ready``. An app that is told to stop isn't ready, whatever
-        they say."""
+        """Each worker that was started and each client that is made, unless it was
+        stopped, and each hook on ``Ready``. An app that is told to stop isn't ready,
+        whatever they say."""
         if not self._stopping:
             found = await self._shared(Ready, within)
             if not self._stopping:
@@ -131,7 +132,7 @@ class Checks:
                 is_wrong = worker.wrong if moment is Ready else worker.not_yet
                 wrong[_free(f"worker {name}", wrong)] = is_wrong()
         if moment is Ready:
-            asks.append(self._clients(within))
+            asks.append(self._of_clients(within))
         for answers in await asyncio.gather(*asks):
             for name, health in answers.items():
                 wrong[name] = health.error
@@ -149,11 +150,9 @@ class Checks:
             asks[_free(name, asks)] = partial(box._tell_one, each.function, told)
         return asks
 
-    async def _clients(self, within: float) -> dict[str, Health]:
+    async def _of_clients(self, within: float) -> dict[str, Health]:
         found = {}
-        for name, health in (
-            await check_clients(self._container, within=within)
-        ).items():
+        for name, health in (await self._clients.ping_all(within=within)).items():
             if health.well is None:  # nothing says how to ask it
                 continue
             error = health.error

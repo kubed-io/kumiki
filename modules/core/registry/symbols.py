@@ -141,6 +141,21 @@ def need_of(annotation: Any) -> tuple[Any, bool]:
     return symbol_of(wanted), True
 
 
+def all_of(annotation: Any) -> Any:
+    """The type that ``annotation`` asks for all of, as ``dict[str, Redis]`` does, or
+    None. A mapping of a plain value, such as ``dict[str, int]``, asks for nothing."""
+    if isinstance(annotation, type) or typing.get_origin(annotation) is not dict:
+        return None
+    name, kind = typing.get_args(annotation)
+    if name is not str or is_asked(kind) or label_of(kind) is not None:
+        return None
+    kind = type_of(kind)
+    if kind in (Property, Any) or is_union(kind):
+        return None
+    plain = isinstance(kind, type) and kind.__module__ == "builtins"
+    return None if plain else kind
+
+
 def is_union(annotation: Any) -> bool:
     return typing.get_origin(annotation) in (typing.Union, types.UnionType)
 

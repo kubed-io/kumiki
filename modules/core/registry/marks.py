@@ -103,7 +103,10 @@ def _has_a_mark(cls: type) -> bool:
     for base in cls.__mro__:
         for member in vars(base).values():
             inner = member.__func__ if is_static(member) else member
-            own = getattr(inner, "__dict__", None)
+            try:
+                own = getattr(inner, "__dict__", None)
+            except Exception:  # noqa: BLE001 - as a validator of pydantic's raises
+                continue
             if isinstance(own, dict) and MARKS in own:
                 return True
     return any(map(_has_a_mark, getattr(cls, TRAITS, ())))

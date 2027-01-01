@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from ..registry.symbols import SESSION, SINGLETON, TRANSIENT, Recipe, name_of
-from .clients import Health, check_clients
 from .container import Container
 
 __all__ = [
@@ -11,8 +10,6 @@ __all__ = [
     "SINGLETON",
     "TRANSIENT",
     "Container",
-    "Health",
     "Recipe",
-    "check_clients",
     "name_of",
 ]

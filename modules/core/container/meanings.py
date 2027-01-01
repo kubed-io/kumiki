@@ -35,6 +35,7 @@ from ..registry.symbols import (
     Label,
     Property,
     Recipe,
+    all_of,
     label_of,
     name_of,
     need_of,
@@ -45,11 +46,11 @@ from ..registry.symbols import (
 )
 from ..registry.traits import has_trait, is_trait, with_traits
 from .changes import APP, CORE, MODULE, Changes, Traced, too_late
-from .clients import Clients
+from .clients import ClientNames
 from .each import Eaches, NoSuchLabel, one_of
 from .keys import Keys
 from .methods import Methods
-from .plain import is_candidate, package_of, why_not
+from .plain import is_candidate, is_interface, package_of, why_not
 from .strict import Strict, implied_by
 
 log = logging.getLogger("kubed.core")
@@ -105,7 +106,7 @@ class Meanings:
         self.changes = Changes(self)
         self.keys = Keys(self)
         self.eaches = Eaches(self)
-        self.clients = Clients(self)
+        self.clients = ClientNames(self)
         self.methods = Methods(self)
         self._taking: set[Any] = set()  # the services whose lifetime is being found
         self._brought: list[registry.Brought] = []
@@ -805,7 +806,20 @@ class Meanings:
             not self.changes.trace(e).gone for e in self.registered(bare)
         ):
             return True
-        return label_of(key) is not None and bool(self.eaches.of(bare))
+        if label_of(key) is not None:
+            return bool(self.eaches.of(bare))
+        return (kind := all_of(key)) is not None and self._has_any(kind)
+
+    def _has_any(self, kind: Any) -> bool:
+        """Whether whoever asks for all of ``kind`` means what is in the container. It
+        can be an argument, such as the cards of a request, unless one is here or only
+        the container can have one."""
+        return (
+            (all_of(kind) is None and self.knows(kind))
+            or bool(self.eaches.of(kind))
+            or any(type_of(each) == kind for each in self.overrides)
+            or is_interface(kind)
+        )
 
     def set_default(self, bare: Any, label: str) -> None:
         symbol, was = Annotated[bare, Label(label)], self.built.get(bare)

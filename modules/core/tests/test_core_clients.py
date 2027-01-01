@@ -8,7 +8,7 @@ from typing import Annotated, Any
 
 import pytest
 
-from kubed.core import App, Client, Label, check_clients, client
+from kubed.core import App, Client, Clients, Container, Health, Label, client
 from kubed.core.errors import Missing, TooLate, Unavailable
 
 pytestmark = pytest.mark.unit
@@ -76,8 +76,12 @@ def make(written, sdk):
     return make
 
 
+async def ping_all(box: Container, **how: Any) -> dict[str, Health]:
+    return await (await box.get(Clients)).ping_all(**how)
+
+
 async def errors(app: App, **how: Any) -> dict[str, str]:
-    found = await check_clients(app.container, **how)
+    found = await ping_all(app.container, **how)
     return {name: str(health.error) for name, health in found.items()}
 
 
@@ -124,7 +128,7 @@ class Plug(KubedModule):
     assert await app.container.get(Client, "broker") is await app.container.get(
         sdk.Broker
     )
-    assert (await check_clients(app.container))["broker"].well is True
+    assert (await ping_all(app.container))["broker"].well is True
 
 
 async def test_a_class(make, sdk):
@@ -141,7 +145,7 @@ async def test_what_the_app_has_in_its_place(make, sdk):
     box = make(own).container
     assert box.names(Client) == ["broker", "mail"]
     assert (await box.get(Client, "broker")).url == "own"
-    assert (await check_clients(box))["broker"].well is True
+    assert (await ping_all(box))["broker"].well is True
 
 
 async def test_one_thing_is_listed_once_by_the_apps_name(make, sdk):
@@ -149,7 +153,7 @@ async def test_one_thing_is_listed_once_by_the_apps_name(make, sdk):
     box = make(own).container
     assert box.names(Client) == ["mail", "rabbit"]
     assert await box.get(Client, "broker") is await box.get(Client, "rabbit")
-    assert list(await check_clients(box)) == ["rabbit"]
+    assert list(await ping_all(box)) == ["rabbit"]
 
 
 async def test_removed_and_moved(make, sdk):
@@ -165,7 +169,7 @@ async def test_out_of_the_list_and_still_there(make, sdk):
     box = make('remove(Client, "mail")').container
     assert box.names(Client) == ["broker"]
     assert (await box.get(sdk.Mail)).url == "mail"
-    assert await check_clients(box) == {}
+    assert await ping_all(box) == {}
 
 
 async def test_what_it_makes_is_moved_and_replaced(make, sdk):
@@ -184,7 +188,7 @@ async def test_what_wraps_it_is_around_it(make, sdk):
     box = make(own).container
     made = await box.get(Client, "broker")
     assert made.url == "traced broker" and made is await box.get(sdk.Broker)
-    await check_clients(box)
+    await ping_all(box)
     assert sdk.SEEN[-1] == "ping traced broker"
 
 
@@ -247,15 +251,15 @@ async def test_the_default_is_listed_once(make, sdk):
     assert box.names(Client) == ["broker", "mail"]
     assert await box.all_names(Client) == ["broker", "mail", "broker.b"]
     assert await box.get(Client, "broker") is await box.get(Client, "broker.a")
-    assert list(await check_clients(box)) == ["broker"]
+    assert list(await ping_all(box)) == ["broker"]
 
 
 async def test_those_of_an_each_are_asked_when_they_are_built(make, sdk):
     box = make('remove(Property, "url")' + MANY).container
-    assert await check_clients(box) == {}
+    assert await ping_all(box) == {}
     assert sdk.SEEN == []
     await box.get(sdk.Broker, "b")
-    found = await check_clients(box)
+    found = await ping_all(box)
     assert list(found) == ["broker.b"] and found["broker.b"].well
     assert sdk.SEEN == ["listed", "open url-b", "ping url-b"]
 
@@ -265,13 +269,13 @@ async def test_those_of_an_each_are_asked_when_they_are_built(make, sdk):
 
 async def test_only_what_is_built_is_asked(make, sdk):
     box = make().container
-    assert await check_clients(box) == {}
-    assert sdk.SEEN == [] and box.built == {}
+    assert await ping_all(box) == {}
+    assert sdk.SEEN == [] and list(box.built) == [Clients]
     await box.get(sdk.Broker)
     await box.get(sdk.Mail)
-    broker, mail = (await check_clients(box)).values()
+    broker, mail = (await ping_all(box)).values()
     assert broker.well is True and broker.error is None and broker.seconds >= 0
-    assert mail.well is None  # nobody said how
+    assert mail.well is True  # nobody said how, and its class has a ``ping``
 
 
 @pytest.mark.parametrize(
@@ -319,7 +323,7 @@ async def test_whoever_asks_gives_up(make, sdk):
     app = make(plug=PLUG.replace('"ping"', '"hangs"'))
     await app.container.get(sdk.Broker)
     with pytest.raises(TimeoutError):
-        await asyncio.wait_for(check_clients(app.container), 0.05)
+        await asyncio.wait_for(ping_all(app.container), 0.05)
     await asyncio.sleep(0)
     assert sdk.SEEN[-1] == "let go"
 
@@ -341,7 +345,7 @@ async def test_a_fake_is_asked_too(make, sdk):
     box.provide(sdk.Broker, sdk.Broker("fake"))
     box.provide(Annotated[Client, Label("other")], object())
     assert box.names(Client) == ["broker", "mail", "other"]
-    found = await check_clients(box)
+    found = await ping_all(box)
     assert {name: health.well for name, health in found.items()} == {
         "broker": True,
         "other": None,
@@ -353,7 +357,7 @@ async def test_a_client_that_is_down_fails_whoever_asks_and_not_the_check(make, 
     box = make(plug="from kubed.core import Unavailable\n" + plug).container
     with pytest.raises(Unavailable):
         await box.get(Client, "broker")
-    assert await check_clients(box) == {}
+    assert await ping_all(box) == {}
 
 
 # -- how it is written ----------------------------------------------------------------------

@@ -5,10 +5,11 @@ from __future__ import annotations
 import functools
 import inspect
 import sys
+import types
 import typing
 from typing import Any
 
-from .symbols import by_name, is_asked, is_host, is_union, name_of
+from .symbols import by_name, is_asked, is_host, name_of
 
 TRAITS = "__kubed_traits__"  # on a class: those that it has
 
@@ -141,10 +142,19 @@ def _evaluated(annotation: Any, namespace: dict[str, Any]) -> Any:
     if is_asked(annotation) and isinstance(annotation.__origin__, typing.ForwardRef):
         read = _evaluated(annotation.__origin__, namespace)
         annotation = typing.Annotated[(read, *annotation.__metadata__)]
-    held = typing.get_args(annotation) if is_union(annotation) else ()
-    if any(isinstance(each, typing.ForwardRef) for each in held):  # Optional["Redis"]
-        read = tuple(_evaluated(each, namespace) for each in held)
-        annotation = typing.Union[read]  # noqa: UP007 - there is no other for a tuple
+    if isinstance(annotation, type):  # as most are
+        return annotation
+    origin = typing.get_origin(annotation)
+    if origin is dict:  # dict[str, "Redis"]
+        name, *kind = typing.get_args(annotation)
+        if kind and isinstance(kind[0], str | typing.ForwardRef):
+            annotation = dict[name, _evaluated(kind[0], namespace)]
+    elif origin in (typing.Union, types.UnionType):
+        held = typing.get_args(annotation)
+        if any(isinstance(each, typing.ForwardRef) for each in held):
+            read = tuple(_evaluated(each, namespace) for each in held)
+            # Optional["Redis"]. There is no other way for a tuple.
+            annotation = typing.Union[read]  # noqa: UP007
     return annotation
 
 

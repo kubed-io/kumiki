@@ -39,8 +39,11 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Ask a secret again when it may have changed, with `await references.again(db.password)`, by needing `References`. Nothing reloads by itself. `await references.get("op://vault/item/field")` finds what is at a URI that only code knows.
 - Print the JSON Schema of your whole config file with the command `schema`, for an editor to check the file by. It has every key of the app and its modules, and nothing is read or opened for it. `remove(Command, "schema")` takes it away.
 - Have many of what a module makes once: `@each(Connection)` on a function that gives settings by name. `Annotated[Connection, Label("orders")]` is then made by the module's own function when it is first asked for, and `@each(Connection, default="orders")` says which one the type alone means. `await container.all_names(Connection)` lists them.
-- Say what your app needs to do its work with `@hook(Ready)`: what it needs is filled in, and it returns, or raises what is wrong. `@hook(Live)` is for what only a restart mends, and `@hook(Started)` for what has to be true once. `Checks` asks them, beside the workers and the connected clients: `await checks.ready()` gives each by name.
-- List what your app talks to: `@client` is `@provide`, and `container.names(Client)` has it by name. `await check_clients(container)` asks each that is connected whether it is well, by its `ping=`, and connects none.
+- Say what your app needs to do its work with `@hook(Ready)`: what it needs is filled in, and it returns, or raises what is wrong. `@hook(Live)` is for what only a restart mends, and `@hook(Started)` for what has to be true once. `Checks` asks them, beside the workers and the clients that are made: `await checks.ready()` gives each by name.
+- List what your app talks to: `@client` is `@provide`, and `container.names(Client)` has it by name.
+- Say how a client is started, stopped and asked whether it works: `@client(start="connect", stop="aclose", ping="ping")`, each the name of a method or a function of the client. Without that it is the method `start`, `stop` or `ping` of its class, if it has one. Nothing calls them but your own code.
+- Start, stop and ask all of them with `Clients`: `await clients.start_all()`, `stop_all`, `await clients.ping_all()`, or `await clients.start("broker")`. Each starts after the clients that it was made with, and stops before them. `clients.list()` says what each is: `not made`, `made`, `started` or `stopped`.
+- Get all of a type by label with `await container.get_all(Redis)`, or need them in anything that the container fills: `async def flush(redis: dict[str, Redis])`. The one without a label is under `""`, and it is empty when there is none.
 - Declare a module's key with `later`, and a command that doesn't ask for it loads no pydantic for it, also when it needs a class that nothing registers.
 - See which value of the config is wrong and where it came from, in one line that never shows the value. It is a `SetupError`, so the app ends with 2.
 - See the keys' flags under "global flags" in every `--help`, with their docs, env vars and defaults, and never the default of a secret.
@@ -93,6 +96,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 ### Fixed
 
 - A label that nothing has is an error for whoever calls a function by `needs_of`, and no longer left for the request to fill.
+- An object of a pydantic model can be in the container of an app that has a decorator on a method. Whoever asked for a command or an endpoint got pydantic's error.
 - A session isn't forgotten by its `ttl` while a call still uses it.
 - A flag that is mistyped is named without what comes after it, which could be a secret.
 - `Container.build_now` hands a factory of the core the container itself.

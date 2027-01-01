@@ -52,7 +52,6 @@ from ..errors import Missing, Miswired, known
 from ..registry import registry
 from ..registry.annotations import _parameters, is_kit, takes_the_rest
 from ..registry.changes import Change
-from ..registry.clients import Client
 from ..registry.hooks import Hook, check_called_once, check_moment
 from ..registry.inputs import Arguments, input_of, inputs_of
 from ..registry.keys import KeyFile
@@ -65,6 +64,7 @@ from ..registry.symbols import (
     Label,
     Property,
     Recipe,
+    all_of,
     is_asked,
     label_of,
     name_of,
@@ -74,11 +74,13 @@ from ..registry.symbols import (
     type_of,
 )
 from ..registry.traits import has_trait, make, trait_of
+from .all import get_all, get_all_now, shortest, why_not_all
 from .changes import being_built
 from .each import NoSuchName, One, all_names, settings_of
 from .hooks import Found, Hooks
 from .limit import limited
 from .meanings import Meaning, Meanings
+from .plain import may_be_missing
 from .strict import Strict
 
 if TYPE_CHECKING:
@@ -372,6 +374,8 @@ class Container(_Keeper):
         symbol = symbol_of(key)
         meaning = self.meanings.of(symbol) or self.meanings.plain(symbol, None)
         if meaning is None:
+            if (kind := all_of(symbol)) is not None:
+                return shortest(self, kind)[0]
             wanted, optional = need_of(key)
             return self.lifetime_of(wanted) if optional else None
         if meaning.symbol in self.overrides:
@@ -425,9 +429,18 @@ class Container(_Keeper):
     async def all_names(self, kind: Any) -> list[str]:
         """The labels that there are of ``kind``, with those of every ``@each``, whose
         settings are read for it. None of what they are for is built."""
-        if kind is Client:
-            return await self.meanings.clients.names(self)
         return await all_names(self, kind)
+
+    async def get_all(self, kind: TypeForm[T]) -> dict[str, T]:
+        """All things of type ``kind`` by label, and the one without a label under
+        ``""``. Each that nobody has asked for before is built, one after another, and
+        the first that fails ends it. Empty when there is none.
+
+        What ``get`` gives for the type and a label is what is here. So a class that
+        ``@provide`` has under itself isn't among those of its interface. Whoever is
+        run needs them all by ``redis: dict[str, Redis]``.
+        """
+        return await get_all(self, kind)
 
     def records(self, kind: type[T], *, use: bool = False) -> list[Record[T]]:
         """Everything that a library recorded of its type ``kind``: each ``label`` as it
@@ -485,6 +498,8 @@ class Container(_Keeper):
         if meaning is None:
             meaning = self.meanings.plain(key, asker)
         if meaning is None:
+            if (kind := all_of(key)) is not None:
+                return await get_all(self, kind, path, asker)
             wanted, optional = need_of(key)
             if not optional:
                 raise self._missing(key, asker)
@@ -711,11 +726,14 @@ class Container(_Keeper):
             elif parameter.default is parameter.empty:
                 if optional:
                     yield parameter.name, None
+                elif may_be_missing(all_of(wanted)):  # and there is none
+                    yield parameter.name, wanted
                 elif not takes_the_rest(parameter):
                     raise Miswired(
                         f"{name_of(factory)} needs {parameter.name!r}, "
                         "which has no registered type and no default"
                         + self._why_not(wanted, factory)
+                        + why_not_all(self, wanted, factory)
                     )
 
     def build_now(self, factory: Any, path: tuple[Any, ...] = ()) -> Any:
@@ -753,6 +771,8 @@ class Container(_Keeper):
             return self.overrides[key]
         meaning = self.meanings.of(key) or self.meanings.plain(key, asker)
         if meaning is None:
+            if (kind := all_of(key)) is not None:
+                return get_all_now(self, kind, path, asker)
             raise self._missing(key, asker)
         symbol, recipe = meaning.symbol, meaning.recipe
         if symbol in self.overrides:
@@ -820,7 +840,7 @@ class Container(_Keeper):
     def _refuse_session(self, wanted: Any) -> None:
         if self.lifetime_of(wanted) == SESSION:  # no request, so no session value
             raise Missing(
-                f"{name_of(wanted)} is a {SESSION}: it resolves only inside a call"
+                f"{self._named(wanted)} is a {SESSION}: it resolves only inside a call"
             )
 
     def hook(
@@ -923,9 +943,14 @@ class Container(_Keeper):
         if _RANK[lifetime] < _RANK[recipe.lifetime]:
             raise Miswired(
                 f"{name_of(key)} is a {recipe.lifetime} and cannot depend on "
-                f"{name_of(wanted)}, a {lifetime}: a longer lifetime never "
+                f"{self._named(wanted)}, a {lifetime}: a longer lifetime never "
                 "depends on a shorter one"
             )
+
+    def _named(self, wanted: Any) -> str:
+        """``wanted``, or the one of all those that it asks for that is in the way."""
+        kind = all_of(wanted)
+        return name_of(wanted if kind is None else shortest(self, kind)[1])
 
     async def end_session(self, value: Any) -> None:
         """Forgets what was kept for ``value``. Who asks after this has it made anew."""

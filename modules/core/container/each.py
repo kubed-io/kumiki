@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 from ..errors import Missing, Miswired
 from ..registry import registry
 from ..registry.annotations import _parameters, is_kit, takes_the_rest
+from ..registry.clients import Client
 from ..registry.each import Each
 from ..registry.inputs import input_of
 from ..registry.keys import _bare
@@ -316,7 +317,7 @@ async def settings_of(
         for way, settings in found:
             one.gave = way
             return {_parameter(one, way, settings): settings}
-    labels = dict.fromkeys(await all_names(container, kind))
+    labels = dict.fromkeys(await all_names(container, kind, path))
     there = ", ".join(sorted(map(repr, labels)))
     places = " and ".join(each.place for each in meanings.eaches.of(kind))
     error = NoSuchName(
@@ -332,18 +333,25 @@ async def settings_of(
 async def listed(
     container: Container, each: Each, path: tuple[Any, ...] = ()
 ) -> dict[Any, Any]:
+    from .container import _cycle
     from .meanings import Meaning
 
     each.read()
+    if each in path:  # it asks for all of what it lists
+        raise _cycle((*path, each))
     return await container._resolved(Meaning(each, each.recipe), (*path, each))
 
 
-async def all_names(container: Container, kind: Any) -> list[str]:
+async def all_names(
+    container: Container, kind: Any, path: tuple[Any, ...] = ()
+) -> list[str]:
     """What ``container.names`` lists, and the names of every ``@each``."""
     meanings = container.meanings
+    if kind is Client:
+        return await meanings.clients.names(container, path)
     found = dict.fromkeys(container.names(kind))
     for each in meanings.eaches.of(kind):
-        for name in await listed(container, each):
+        for name in await listed(container, each, path):
             traced = meanings.changes.trace(_given(each, Annotated[kind, Label(name)]))
             if traced.gone is None and (label := label_of(traced.symbol)) is not None:
                 found[label] = None
