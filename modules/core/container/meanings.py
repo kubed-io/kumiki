@@ -766,7 +766,9 @@ class Meanings:
         raise Missing(f"{who} registers {name_of(symbol)} twice: {places}")
 
     def need(self, parameter: inspect.Parameter, asker: Any) -> Any:
-        """The symbol that fills ``parameter`` of ``asker``, or None: nothing does."""
+        """The symbol that fills ``parameter`` of ``asker``, or None: nothing does. One
+        with a label is asked for all the same, so that a label that nothing has is an
+        error, and never the parameter's default (RULE-27)."""
         if takes_the_rest(parameter):
             return None
         whole = symbol_of(parameter.annotation)
@@ -775,6 +777,8 @@ class Meanings:
         wanted, optional = need_of(parameter.annotation)
         if optional:
             return wanted if self.has(wanted) else None
+        if label_of(wanted) is not None:
+            return wanted
         if parameter.default is parameter.empty and self.plain(wanted, asker):
             return wanted
         return None

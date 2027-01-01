@@ -6,7 +6,7 @@ server would load for each command. A test holds the two together.
 
 from __future__ import annotations
 
-from kubed.core.registry.later import Setting
+from kubed.core import Setting
 
 SETTINGS = (
     Setting(

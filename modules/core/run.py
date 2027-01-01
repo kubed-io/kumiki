@@ -71,6 +71,11 @@ class Run:
             self._news.put(self._since)
         return self._since
 
+    def left(self) -> float:
+        """The seconds that are left to stop in, for a server to share them out. They
+        run from when it was told to, or from now."""
+        return max(0.0, self.stopping() + self.within - monotonic())
+
     @contextmanager
     def breakable(self) -> Iterator[None]:
         """While something runs that isn't async, and so holds up the loop: a signal

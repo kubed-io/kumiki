@@ -9,6 +9,7 @@ from .hooks import hook
 from .inputs import Arguments
 from .keys import config, key
 from .plugin import Plugin
+from .records import record
 from .registry import Classifier, provide, wrap
 from .resources import Resource, Resources, resource
 from .running import Command, after, before, command, commands, worker
@@ -21,6 +22,7 @@ from .symbols import (
     Property,
     Recipe,
     name_of,
+    place_of,
 )
 from .traits import trait_of, traits
 
@@ -50,7 +52,9 @@ __all__ = [
     "key",
     "move",
     "name_of",
+    "place_of",
     "provide",
+    "record",
     "remove",
     "resource",
     "trait_of",

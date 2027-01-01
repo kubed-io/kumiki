@@ -60,7 +60,9 @@ if TYPE_CHECKING:
         key,
         move,
         name_of,
+        place_of,
         provide,
+        record,
         remove,
         resource,
         trait_of,
@@ -68,7 +70,9 @@ if TYPE_CHECKING:
         worker,
         wrap,
     )
+    from .registry.later import Setting, later
     from .resources import Connection, ConnectionProvider, Connections
+    from .run import Run
     from .serving import RoundEnded, RoundStarting
 
 __version__ = version("kubed-core")
@@ -109,7 +113,9 @@ __all__ = [
     "Resources",
     "RoundEnded",
     "RoundStarting",
+    "Run",
     "Server",
+    "Setting",
     "SetupError",
     "Stopping",
     "Unavailable",
@@ -125,10 +131,13 @@ __all__ = [
     "hook",
     "key",
     "known",
+    "later",
     "move",
     "name_of",
+    "place_of",
     "provide",
     "quiet",
+    "record",
     "remove",
     "resource",
     "trait_of",
@@ -154,6 +163,8 @@ _HOMES = {
     **dict.fromkeys(("App", "CommandEnded", "CommandStarting", "Exit"), "app"),
     **dict.fromkeys(("RoundEnded", "RoundStarting"), "serving"),
     "Plugins": "plugins",
+    "Run": "run",
+    **dict.fromkeys(("Setting", "later"), "registry.later"),
     "Server": "interfaces",
     "Logging": "logs.section",
     **dict.fromkeys(("hold", "quiet"), "logs.loggers"),

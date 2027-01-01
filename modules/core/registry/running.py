@@ -15,7 +15,7 @@ from typing import Annotated, Any, TypeVar, overload
 from ..errors import Missing, Miswired
 from ..interfaces import Server
 from ..run import Run
-from . import registry
+from . import records, registry
 from .annotations import TRAITS, _parameters, kit_of
 from .hooks import check_called_once, hooked
 from .inputs import Arguments, Input, input_of
@@ -410,27 +410,6 @@ def _doc_of(made: Any) -> str:
     return inspect.cleandoc(text)
 
 
-def _thing(function: Any, label: str, thing: Any) -> registry.Classifier:
-    """``thing`` as it is, under its type and ``label``."""
-
-    def give() -> Any:
-        return thing
-
-    # What the container asks a factory: where it is from, and whether it is another.
-    give.__module__, give.__qualname__ = function.__module__, function.__qualname__
-    symbol = Annotated[type(thing), Label(label)]
-    return _Thing(function, symbol, give)
-
-
-class _Thing(registry.Classifier):
-    def __init__(self, function: Any, symbol: Any, give: Any) -> None:
-        super().__init__(function, symbol, TRANSIENT)
-        self.give = give
-
-    def _read(self) -> tuple[Any, Any]:
-        return symbol_of(self.given), self.give
-
-
 @overload
 def command(made: T, /) -> T: ...
 @overload
@@ -554,8 +533,7 @@ def worker(function: Any = None, /, *, every: Any = None) -> Any:
     def record(function: T) -> T:
         _check(function, "@worker")
         thing = Worker(function, name_of(function), every)
-        label = f"{function.__module__}.{thing.name}"
-        registry.CLASSIFIERS.append(_thing(function, label, thing))
+        records.record(thing, f"{function.__module__}.{thing.name}", function)
         return function
 
     return record if function is None else record(function)

@@ -9,11 +9,17 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Annotated, Any
 
-from kubed.core.interfaces import Server
-from kubed.core.logs.loggers import hold, quiet
-from kubed.core.registry import Label, Plugin, Property, provide, registry
-from kubed.core.registry.later import Later
-from kubed.core.run import Run
+from kubed.core import (
+    Label,
+    Plugin,
+    Property,
+    Run,
+    Server,
+    hold,
+    later,
+    provide,
+    quiet,
+)
 
 from .endpoints.endpoints import Endpoint
 from .serving.assembling import Assembling
@@ -29,7 +35,7 @@ def _section() -> type:
     return ServerSettings
 
 
-registry.CLASSIFIERS.append(Later("server", SETTINGS, _section))
+later("server", SETTINGS, _section)
 
 
 class HttpPlugin(Plugin):

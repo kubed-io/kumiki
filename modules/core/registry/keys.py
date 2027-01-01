@@ -86,14 +86,18 @@ def config(name: str) -> Callable[[C], C]:
 
 def _record(name: str, type: Any, how: dict[str, Any], said: str) -> None:
     caller = sys._getframe(2)
+    check_the_top(caller, said, name)
+    declared = Declared(name, type, how, caller)
+    registry.CLASSIFIERS.append(declared)
+
+
+def check_the_top(caller: Any, said: str, name: str) -> None:
     if caller.f_code.co_name != "<module>":
         # It would stay for every app in the process, each time the function runs.
         raise TypeError(
             f"{said} is for the top of a module, and the config key {name!r} is "
             f"declared in {caller.f_code.co_name}"
         )
-    declared = Declared(name, type, how, caller)
-    registry.CLASSIFIERS.append(declared)
 
 
 class Declared(registry.Classifier):

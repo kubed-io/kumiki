@@ -13,7 +13,9 @@ All notable changes to `kubed-core` are listed here, in the format of
 
 ### Added
 
-- `Container.needs_of(fn)` says which parameters the container fills, and `Container.in_call()` opens a call, such as a request.
+- Keep things of a type of your library's own, such as endpoints or tools, with `record(thing, label, function)`. They count, are replaced, removed and moved as anything else, and `container.records(Tool)` lists them, each with its label as it is now and whether it is the app's.
+- Hand a function to another framework and have its needs filled: `needs = container.needs_of(fn)` says which parameters the container fills, `needs.left` which are left, and `await needs.fill()` fills them for one call. `container.in_call()` opens that, such as a request, and with `join=True` it is a part of the one that is open.
+- Share out the time that is left to stop in, in a server of your own: `run.left()`, by needing `Run`.
 - Build what you ask for, and what it needs, with `Container` (singleton, session and transient lifetimes), and load installed plugins with `Group`.
 - Register backends by URL prefix and read from them with `Connections`, through providers installed beside your code.
 - Have several of one type, and ask for one by its label: `Annotated[Redis, Label("cache")]`. `Container.set_default` says which one the type alone means.
@@ -30,7 +32,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Print the JSON Schema of your whole config file with the command `schema`, for an editor to check the file by. It has every key of the app and its plugins, and nothing is read or opened for it. `remove(Command, "schema")` takes it away.
 - Have many of what a plugin makes once: `@each(Connection)` on a function that gives settings by name. `Annotated[Connection, Label("orders")]` is then made by the plugin's own function when it is first asked for, and `@each(Connection, default="orders")` says which one the type alone means. `await container.all_names(Connection)` lists them.
 - List what your app talks to: `@client` is `@provide`, and `container.names(Client)` has it by name. `await check_clients(container)` asks each that is connected whether it is well, by its `ping=`, and connects none.
-- Declare a plugin's key with `Later`, of `kubed.core.registry.later`, and a command that doesn't ask for it loads no pydantic for it.
+- Declare a plugin's key with `later`, and a command that doesn't ask for it loads no pydantic for it.
 - See which value of the config is wrong and where it came from, in one line that never shows the value. It is a `SetupError`, so the app ends with 2.
 - See the keys' flags under "global flags" in every `--help`, with their docs, env vars and defaults, and never the default of a secret.
 - Log with `logging.getLogger(__name__)` and nothing else: an app that runs writes every library's lines to standard error in one format. Set it with `LOG_LEVEL`, `LOG_LEVELS=httpx=debug,acme=warning` and `LOG_FORMAT=json`, their flags or the section `logging`. Change a default with a section of your own that extends `Logging`, or do without with `remove(Property, "logging")`.
@@ -76,6 +78,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 
 ### Fixed
 
+- A label that nothing has is an error for whoever calls a function by `needs_of`, and no longer left for the request to fill.
 - A session isn't closed by its `ttl` while a call still uses it.
 - A flag that is mistyped is named without what comes after it, which could be a secret.
 - `Container.build_now` hands a factory of the core the container itself.

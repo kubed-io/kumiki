@@ -5,12 +5,12 @@ from __future__ import annotations
 import functools
 import inspect
 import re
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Annotated, Any
 
+from kubed.core import place_of
 from kubed.core.errors import Miswired
-from kubed.core.registry.symbols import Label, place_of
 
 from ..serving.assembling import Assembling
 from .endpoints import Endpoint
@@ -56,35 +56,22 @@ def _in_order(container: Container) -> list[Endpoint]:
     """The endpoints as they are tried: a more exact path first, since who writes
     ``/users/{id}`` may not know of a ``/users/me`` in another file. The app's own goes
     before a plugin's, also when the two name a part of the path differently."""
-    meanings = container.meanings
-
-    def apps(each: Endpoint) -> bool:
-        return meanings.of_the_app(each.function.__module__)
-
-    ordered: dict[tuple[str, str], Endpoint] = {}
-    for each in sorted(
-        _registered(container), key=lambda one: (_openness(one.path), not apps(one))
-    ):
+    there = []
+    for label, each, apps in container.records(Endpoint, use=True):
+        # By the name that it has there: it may have been moved.
+        method, _, path = label.partition(" ")
+        there.append((replace(each, method=method, path=path), apps))
+    there.sort(key=lambda one: (_openness(one[0].path), not one[1]))
+    ordered: dict[tuple[str, str], tuple[Endpoint, bool]] = {}
+    for each, apps in there:
         where = (each.method, re.sub(r"{\w+", "{", each.path))
-        first = ordered.setdefault(where, each)
-        if first is not each and apps(first) == apps(each):
+        first, firsts = ordered.setdefault(where, (each, apps))
+        if first is not each and firsts == apps:
             raise Miswired(  # FastAPI would serve the first and never say so
                 f"{each.method} {first.path} and {each.path} are one path: "
                 f"{place_of(first.function)} and {place_of(each.function)}"
             )
-    return list(ordered.values())
-
-
-def _registered(container: Container) -> Iterator[Endpoint]:
-    for label in container.names(Endpoint):
-
-        def give(found: Any) -> Any:
-            return found
-
-        give.__annotations__ = {"found": Annotated[Endpoint, Label(label)]}
-        # By the name that it has there: it may have been moved.
-        method, _, path = label.partition(" ")
-        yield replace(container.build_now(give), method=method, path=path)
+    return [each for each, _ in ordered.values()]
 
 
 def _openness(path: str) -> list[int]:
@@ -101,33 +88,29 @@ def _filled(container: Container, function: Callable[..., Any]) -> Callable[...,
     """
     from fastapi import Depends, params
 
-    symbols = container.needs_of(function)
-    if not symbols:
+    needs = container.needs_of(function)
+    if not needs:
         return function
-    signature = inspect.signature(function, eval_str=True)
     # Whoever writes Annotated[X, Depends(...)] or Body() asks FastAPI for it.
     marks = (params.Depends, params.Param, params.Body)
-    for name in list(symbols):
-        extras = getattr(signature.parameters[name].annotation, "__metadata__", ())
+    for name in list(needs):
+        asked = needs.signature.parameters[name].annotation
+        extras = getattr(asked, "__metadata__", ())
         if any(isinstance(extra, marks) for extra in extras):
-            del symbols[name]
+            del needs[name]
 
-    async def needs() -> AsyncIterator[dict[str, Any]]:
+    async def fill() -> AsyncIterator[dict[str, Any]]:
         async with container.in_call():
-            yield {
-                name: await container.resolve(symbol, asker=function)
-                for name, symbol in symbols.items()
-            }
+            yield await needs.fill()
 
-    asked = [p for p in signature.parameters.values() if p.name not in symbols]
     hidden = inspect.Parameter(
         _NEEDS,
         inspect.Parameter.KEYWORD_ONLY,
-        annotation=Annotated[dict[str, Any], Depends(needs)],
+        annotation=Annotated[dict[str, Any], Depends(fill)],
     )
 
     filled = _wrapped(function)
-    filled.__signature__ = signature.replace(parameters=[*asked, hidden])  # type: ignore[attr-defined]
+    filled.__signature__ = needs.signature.replace(parameters=[*needs.left, hidden])
     return filled
 
 

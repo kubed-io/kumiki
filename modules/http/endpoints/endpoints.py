@@ -10,9 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
-from kubed.core.registry import registry
-from kubed.core.registry.running import _thing
-from kubed.core.registry.symbols import place_of
+from kubed.core import record
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -41,19 +39,12 @@ def endpoint(method: str, path: str, **options: Any) -> Callable[[F], F]:
     of FastAPI's ``add_api_route``. The function is returned unchanged.
     """
 
-    def record(function: F) -> F:
-        outer = getattr(function, "__qualname__", "").rpartition(".")[0]
-        if outer and not outer.endswith("<locals>"):
-            raise TypeError(
-                f"{place_of(function)} is a method, and an endpoint is a function: "
-                "what it works on is a parameter of it"
-            )
-        made = Endpoint(method.upper(), path, function, options)
-        label = f"{made.method} {made.path}"
-        registry.CLASSIFIERS.append(_thing(function, label, made))
+    def made(function: F) -> F:
+        one = Endpoint(method.upper(), path, function, options)
+        record(one, f"{one.method} {one.path}", function)
         return function
 
-    return record
+    return made
 
 
 def get(path: str, **options: Any) -> Callable[[F], F]:

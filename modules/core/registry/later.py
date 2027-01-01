@@ -12,7 +12,8 @@ from collections.abc import Callable, Sequence
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from .keys import Declared
+from . import registry
+from .keys import Declared, check_the_top
 
 if TYPE_CHECKING:
     from kubed.config import Key
@@ -52,10 +53,14 @@ class Later(Declared):
     class, whose settings have to be these."""
 
     def __init__(
-        self, name: str, settings: Sequence[Setting], load: Callable[[], type]
+        self,
+        name: str,
+        settings: Sequence[Setting],
+        load: Callable[[], type],
+        caller: Any = None,
     ) -> None:
         self.settings, self._load_type = settings, load
-        super().__init__(name, None, {}, sys._getframe(1))
+        super().__init__(name, None, {}, caller or sys._getframe(1))
         del self.type  # it is looked up below, once somebody asks
 
     def called(self, name: str) -> Any:
@@ -64,3 +69,15 @@ class Later(Declared):
     @cached_property
     def type(self) -> Any:  # type: ignore[override]
         return self._load_type()
+
+
+def later(name: str, settings: Sequence[Setting], load: Callable[[], type]) -> None:
+    """Declares a top-level key as ``@config(name)`` does, and loads its class when
+    somebody asks for the key: ``load`` gives it. ``settings`` are those of the class,
+    said here, so that the command line and ``--help`` have them without it.
+
+        later("broker", (Setting("broker.url", str, "BROKER_URL", ...),), load)
+    """
+    caller = sys._getframe(1)
+    check_the_top(caller, "later", name)
+    registry.CLASSIFIERS.append(Later(name, settings, load, caller))

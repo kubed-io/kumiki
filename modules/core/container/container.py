@@ -79,6 +79,9 @@ from .meanings import Meaning, Meanings
 if TYPE_CHECKING:
     from typing_extensions import TypeForm
 
+    from .needs import Needs
+    from .records import Record
+
 T = TypeVar("T")
 
 _RANK = {TRANSIENT: 0, SESSION: 1, SINGLETON: 2}
@@ -475,6 +478,18 @@ class Container(_Keeper):
             return await self.meanings.clients.names(self)
         return await all_names(self, kind)
 
+    def records(self, kind: type[T], *, use: bool = False) -> list[Record[T]]:
+        """Everything that a library recorded of its type ``kind``: each ``label`` as it
+        is now, the ``thing``, and whether it is the app's. What one of them needs isn't
+        built. They come as ``names`` has them.
+
+        This is to look at them. Whoever goes on with them says ``use=True``, and to
+        remove or move one of them afterwards is an error (RULE-35).
+        """
+        from .records import records
+
+        return records(self, kind, use)
+
     async def having(self, trait: type[T]) -> list[T]:
         """The ``trait`` of each shared thing that has it, built if nobody has asked for
         it before. What is made for one call or one session isn't among them.
@@ -733,10 +748,6 @@ class Container(_Keeper):
                 yield parameter.name, below
                 continue
             need = self.meanings.need(parameter, factory)
-            if need is None and not optional and label_of(wanted) is not None:
-                # Asked for all the same, so that a label that nothing has is an error
-                # and never the parameter's default (RULE-27).
-                need = wanted
             if need is not None:
                 if type_of(wanted) is Property:
                     self.meanings.keys.check(parameter.annotation, factory)
@@ -916,17 +927,28 @@ class Container(_Keeper):
             kept.append(call.built)
         return [thing for things in kept for thing in things.values()]
 
-    def needs_of(self, fn: Any) -> dict[str, Any]:
-        """The parameters of ``fn`` that this container fills, each with its symbol.
-        Nothing is built. The rest are for whoever calls ``fn``. Pass ``fn`` on as the
-        ``asker`` when one is resolved."""
-        needs = {p.name: self.meanings.need(p, fn) for p in _parameters(fn)}
-        return {name: need for name, need in needs.items() if need is not None}
+    def needs_of(self, fn: Any) -> Needs:
+        """The parameters of ``fn`` that this container fills, each with its symbol, for
+        a library that hands ``fn`` to another framework. Nothing is built.
+
+            needs = container.needs_of(fn)
+            needs.left                          # the parameters that are for its caller
+            async with container.in_call():     # one request
+                fn(**given, **await needs.fill())
+        """
+        from .needs import Needs
+
+        return Needs(self, fn)
 
     @asynccontextmanager
-    async def in_call(self) -> AsyncIterator[None]:
+    async def in_call(self, *, join: bool = False) -> AsyncIterator[None]:
         """One call, such as a request: its transients are built once in it, and closed
-        when it ends."""
+        when it ends. With ``join`` it is a part of the one that is open already, if
+        there is one."""
+        call = _CALL.get() if join else None
+        if call is not None and call.container is self and not call.ended:
+            yield
+            return
         call = _Call(self)
         token = _CALL.set(call)
         try:
