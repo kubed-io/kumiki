@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from fastmcp import FastMCP
+
+    from ..delivery.delivery import _Resolver
+    from ..plugins.plugins import Plugins
+    from ..resources.libraries import Libraries
+    from .folders import Folders
 
 
 @dataclass(frozen=True)
@@ -22,6 +27,30 @@ class Assembling:
 
     It is for what is known only when the app runs, and for what FastMCP can do and no
     decorator has. What is known while the code is written has one.
+
+    ``plugins``, ``libraries`` and ``delivery`` are put in the server when a hook first
+    uses them, so look at one only if there is something to put in it.
     """
 
     server: FastMCP
+    _folders: Folders = field(default=None, repr=False)  # type: ignore[assignment]
+
+    @property
+    def plugins(self) -> Plugins:
+        """The folders for coding agents: ``it.plugins.add(folder)``. Who uses it at all
+        has said that there can be some later, which the need ``mcp.Plugins`` is for."""
+        return self._folders.plugins
+
+    @property
+    def libraries(self) -> Libraries:
+        """The resource libraries: ``it.libraries.add(flows)``, with an object."""
+        return self._folders.libraries
+
+    @property
+    def delivery(self) -> _Resolver:
+        """How a request says what it wants to be given. With
+        ``it.delivery.header_prefix = "Acme"`` the header ``Acme-Via`` is read before
+        ``X-MCP-Via``. ``default`` is a function from a client's info to its defaults,
+        and ``clients`` are those that are known by name. What an operator sets is the
+        key ``delivery`` of the config."""
+        return self._folders.delivery

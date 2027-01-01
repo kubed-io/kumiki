@@ -31,6 +31,7 @@ from ..delivery.gateway import prefixed
 from ..delivery.request import get_context
 from ..plugins import skills
 from ..plugins.media import media_type
+from ..problems.failed import Failed
 
 log = logging.getLogger("kubed.mcp.delivery")
 
@@ -172,6 +173,8 @@ class _ResourceTools(Provider):
             result = await get_context().read_resource(uri)
         except MCPError as exc:
             raise ToolError(exc.message, log_level=logging.INFO) from None
+        except Failed:  # of an app on the core, which says the rest
+            raise
         except (NotFoundError, DisabledError):
             # What FastMCP's resources/read handler says, naming the URI as sent.
             raise ToolError(

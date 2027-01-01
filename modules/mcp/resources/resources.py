@@ -19,7 +19,7 @@ from itertools import count
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
-from kubed.core import Group
+from kubed.core import Group, SetupError
 
 if TYPE_CHECKING:
     from mcp_types import Annotations, Implementation, ResourceLink, TextContent
@@ -52,7 +52,7 @@ _KUBED_NAMES = ("_index.md", "_index.json", "_manifest")
 _ORDER = count()
 
 
-class LibraryError(ValueError):
+class LibraryError(SetupError, ValueError):
     """A library that can't be added: ``library <who> is not added: <reason>``."""
 
 

@@ -24,6 +24,9 @@ from kubed.core import (
 from kubed.core.errors import Misconfigured, Missing
 
 from .serving.assembling import Assembling
+from .serving.folders import Folders, Plugins  # noqa: F401 - they are registered there
+from .serving.records import McpLibrary, McpPlugin
+from .serving.settings import DELIVERY
 from .serving.wire import Wire, taken
 from .tools.records import McpPrompt, McpResource, McpTool
 
@@ -46,9 +49,18 @@ later(
 )
 
 
+def _delivery() -> type:
+    from .components.builtins import DeliverySettings
+
+    return DeliverySettings
+
+
+later("delivery", DELIVERY, _delivery)
+
+
 class McpModule(KubedModule):
-    """Brings the key ``transport`` of the config, MCP in the app of ``kubed-http``, and
-    a ``Server`` on standard input where that is the transport."""
+    """Brings the keys ``transport`` and ``delivery`` of the config, MCP in the app of
+    ``kubed-http``, and a ``Server`` on standard input where that is the transport."""
 
     stop: Stop | None = None  # of the HTTP server that it is in
 
@@ -65,7 +77,8 @@ class McpModule(KubedModule):
     def _wanted(self) -> bool:
         """Whether there is something to ask for, or somebody who may put it in."""
         box = self.container
-        if any(box.names(kind) for kind in (McpTool, McpResource, McpPrompt)):
+        kinds = (McpTool, McpResource, McpPrompt, McpPlugin, McpLibrary)
+        if any(box.names(kind) for kind in kinds):
             return True
         things = [*box.values.values(), *box.built.values()]
         asked: Any = Assembling(None)  # type: ignore[arg-type]

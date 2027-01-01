@@ -79,14 +79,17 @@ class _Clients:
     """The table of known clients and the cascade for one server (CLT-3 to CLT-9)."""
 
     def __init__(self, header_prefix: str | None = None) -> None:
+        self.name_headers(header_prefix)
+        self._rows: list[_Row] = list(_BUILTIN_ROWS)  # later rows win a tie
+        self._ignored: list[str] = list(_BUILTIN_IGNORED)
+
+    def name_headers(self, header_prefix: str | None) -> None:
         self._headers = (
             [f"{header_prefix.lower()}-client"] if header_prefix else []
         ) + ["x-mcp-client"]
         self._header_names = ([f"{header_prefix}-Client"] if header_prefix else []) + [
             "X-MCP-Client"
         ]
-        self._rows: list[_Row] = list(_BUILTIN_ROWS)  # later rows win a tie
-        self._ignored: list[str] = list(_BUILTIN_IGNORED)
 
     def add(
         self,

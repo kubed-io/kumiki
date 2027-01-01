@@ -20,6 +20,11 @@ All notable changes to `kubed-mcp` are listed here, in the format of
 - Print what you like on standard input's transport. It goes to standard error, and never into the protocol.
 - Register a middleware of FastMCP's with `@mcp.middleware` on its class, and the server's instructions with `@mcp.instructions` on a function. The container fills in what they need, and the app's own go before a module's.
 - Put whatever else FastMCP can do in its own server before it answers, with `@hook(mcp.Assembling)`, which is the same for both transports.
+- Serve a plugin, a folder of skills, commands and agents, with one line at the top of a file: `mcp.plugin("plugin")` is the folder beside it. A module brings one in the same way, and `remove(McpPlugin, "acme.billing/plugin")` leaves it out. One that the config names goes in by the hook: `it.plugins.add(folder)`.
+- Serve what is under a URI scheme of your own with `@mcp.library` on a class that extends `Library`. The container makes it when it is first read, an app's own goes before a module's for the same scheme, and what it raises is answered as an error of a tool is.
+- Replace the plugins while the app serves: `plugins: mcp.Plugins` is a need, and the clients that can be reached are told. An app whose first plugin comes later says so with `it.plugins` in the hook.
+- Set what a client is given by default with the key `delivery` of the config, `DELIVERY_VIA` or `--delivery-via`, in an app on the core too. The name of the app's own headers is `it.delivery.header_prefix` in the hook.
+- Give a function from `@mcp.instructions`, and it writes the instructions for each client, by what that asked for.
 - Bring them with a module. They count in an app that loaded it, the app's own go before them, and `remove(McpTool, "forecast")` or `move` are as for anything else.
 - Use what lives for one request, such as a connection: it is closed when the request ends, also when its client cancels it.
 - Raise `NotFound`, `Denied`, `Conflict`, `Invalid` or `Unavailable`, and a client reads its message, and never its detail. Nothing is said of a bug, a wrong setup or what failed while something shared was built, and the log has each once, without what was sent.
@@ -34,6 +39,7 @@ All notable changes to `kubed-mcp` are listed here, in the format of
 - The code is in folders, one for each job. The public import paths are the same.
 - The plugin layer is in several files, one for each job, and `kubed.mcp.plugins` gives the same names. The built-in `file` loader is registered from `kubed.mcp.plugins.loaders`.
 - `import kubed.mcp` loads no pydantic: each name is imported on first use.
+- `PluginError` and `LibraryError` are foreseen errors of the core too, so an app that can't serve a folder ends with a line that says so.
 - `kubed.mcp.content.add_content` has any FastMCP server serve plugin folders and resource libraries, and `QuickMCP` calls it.
 
 Versions up to 0.19 are in

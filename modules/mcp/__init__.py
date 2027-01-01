@@ -5,7 +5,9 @@
 touches, re-exported as the same objects, so ``isinstance`` and pydantic keep working.
 ``@tool``, ``@resource`` and ``@prompt`` register a function with the container of
 ``kubed.core``, whose command ``serve`` answers with them once ``module.py`` is loaded,
-and ``put_in`` puts what counts there in any FastMCP server.
+and ``put_in`` puts what counts there in any FastMCP server. ``plugin`` and
+``@library`` do the same for a folder for coding agents and for what is under a URI
+scheme of the app's own.
 Protocol plumbing is in ``kubed.mcp.protocol``, auth in ``kubed.mcp.auth`` and the
 request's headers and query in ``kubed.mcp.request``.
 
@@ -60,10 +62,15 @@ if TYPE_CHECKING:
     from .logs import LoggingSettings, Logs
     from .redis import RedisSettings
     from .serving.assembling import Assembling as Assembling
+    from .serving.folders import Plugins as Plugins
     from .serving.parts import McpInstructions as McpInstructions
     from .serving.parts import McpMiddleware as McpMiddleware
     from .serving.parts import instructions as instructions
     from .serving.parts import middleware as middleware
+    from .serving.records import McpLibrary as McpLibrary
+    from .serving.records import McpPlugin as McpPlugin
+    from .serving.records import library as library
+    from .serving.records import plugin as plugin
     from .settings.config import LoadedConfig, config_schema, load_config
     from .telemetry import TelemetrySettings
     from .tools.records import McpPrompt as McpPrompt
@@ -150,13 +157,16 @@ _LAZY: dict[str, str] = {
     "LoggingSettings": ".logs",
     "Logs": ".logs",
     "McpInstructions": ".serving.parts",
+    "McpLibrary": ".serving.records",
     "McpMiddleware": ".serving.parts",
+    "McpPlugin": ".serving.records",
     "McpPrompt": ".tools",
     "McpResource": ".tools",
     "McpTool": ".tools",
     "Middleware": "fastmcp.server.middleware",
     "NoDecode": "kubed.config",
     "NotFoundError": "fastmcp.exceptions",
+    "Plugins": ".serving.folders",
     "Prompt": "fastmcp.prompts",
     "PromptArgument": "fastmcp.prompts",
     "PromptError": "fastmcp.exceptions",
@@ -181,9 +191,11 @@ _LAZY: dict[str, str] = {
     "config": "kubed.config",
     "config_schema": ".settings.config",
     "instructions": ".serving.parts",
+    "library": ".serving.records",
     "load_config": ".settings.config",
     "lookup": ".inject",
     "middleware": ".serving.parts",
+    "plugin": ".serving.records",
     "prompt": ".tools",
     "put_in": ".tools.server",
     "resource": ".tools",

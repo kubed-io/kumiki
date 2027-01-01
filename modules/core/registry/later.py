@@ -63,6 +63,12 @@ class Later(Declared):
         super().__init__(name, None, {}, caller or sys._getframe(1))
         del self.type  # it is looked up below, once somebody asks
 
+    def is_a(self, cls: Any) -> bool:
+        # A section is a model of pydantic's, so most classes are told without its own.
+        if self._load_type and not hasattr(cls, "__pydantic_validator__"):
+            return False
+        return self.type is cls
+
     def called(self, name: str) -> Any:
         return self._named.setdefault(name, _Key(name, self))  # type: ignore[arg-type]
 

@@ -53,7 +53,7 @@ from ..delivery import gateway
 from ..delivery.delivery import BinaryPointer, Resolved, SkillCount, _resolved
 from ..delivery.request import _warn_once
 from ..protocol import AdvertiseLegacyExtensions
-from ..resources.tools import TOOL_NAMES, _ResourceTools, _Words
+from ..resources.tools import TOOL_NAMES, Words, _ResourceTools, _Words
 from . import skills
 from .agents import EXTENSION_ID, SETTINGS, Agent, parse_agent
 from .agents import usable_name as _usable
@@ -132,9 +132,15 @@ class Plugins:
     request's view has run.
     """
 
-    def __init__(self, server: FastMCP, container: Any = None) -> None:
+    def __init__(
+        self, server: FastMCP, container: Any = None, *, installed: bool = True
+    ) -> None:
+        """``installed`` is whether a loader may come from the group ``LOADERS``."""
         self._server = server
         self._container = container
+        self._installed = installed
+        # Called after each set that is served, from the thread that served it.
+        self.on_serve: Callable[[], None] | None = None
         self._loaders: dict[str, PluginLoader] = {}
         # Schemes whose loader a server may replace once: the built-in file (PLUG-61).
         self._replaceable: set[str] = {"file"}
@@ -189,6 +195,12 @@ class Plugins:
         loader = self._loaders.get(scheme)
         if loader is not None:
             return loader
+        if not self._installed:
+            names = ", ".join(sorted(self._loaders))
+            raise PluginError(
+                f"no loader for {scheme}:// addresses, and there is one for {names}: "
+                "add_loader() takes more"
+            )
         try:
             installed = LOADERS.for_url(f"{scheme}://")
         except LookupError as error:
@@ -237,6 +249,15 @@ class Plugins:
         self._providers(served)
         self._state = _State(self._state.generation + 1, served)
         self._memo = _Memo(OrderedDict(), {})  # last: no build of the old set is kept
+        if self.on_serve is not None:
+            self.on_serve()
+
+    def prepare(self) -> None:
+        """Brings all that any set can need, before there is one. FastMCP takes no
+        extension once it serves, so without this a set that comes then can't have the
+        first skill, nor the first plugin."""
+        self._check_first()
+        self._providers((), prepare=True)
 
     def check_own(self, uri: object) -> None:
         """Refuses ``uri`` for the server's own resource once it has a plugin, when it
@@ -295,6 +316,13 @@ class Plugins:
         """Makes ``fn`` what ``read_resource`` asks where a binary's link is listed
         (DLV-6), in place of any earlier one."""
         self._pointer = fn
+
+    def describe_tools(
+        self, *, list_resources: Words = None, read_resource: Words = None
+    ) -> None:
+        """Sets what the two resource tools say they are for (DLV-25): a text, or a
+        function of the request's ``Resolved`` that gives one or None."""
+        self.set_tool_words(_Words(list_resources, read_resource))
 
     def set_tool_words(self, words: _Words) -> None:
         """Makes ``words`` what the resource tools say they are for (DLV-25), in place
@@ -1005,15 +1033,15 @@ class Plugins:
             catalogue, skill_dirs, prompts, agents, by_name, named, skip.skipped, rules
         )
 
-    def _providers(self, served: tuple[_Served, ...]) -> None:
+    def _providers(self, served: tuple[_Served, ...], prepare: bool = False) -> None:
         # The first plugin with a skill brings the Skills extension (PLUG-20), the
         # first plugin the prompts provider, the files provider (PLUG-66), the agents
         # extension (PLUG-27), which binds resources/directory/read, ReadTheIndex
         # (PLUG-68), the resource tools (DLV-6), and the rules extension (RUL-15).
-        if self._skills is None and any(each.catalogue for each in served):
+        if self._skills is None and (prepare or any(s.catalogue for s in served)):
             self._skills = _Skills(self)
             skills.serve(self._server, self._skills)
-        if not served:
+        if not served and not prepare:
             return
         if self._prompts is None:
             self._prompts = _Prompts(self)

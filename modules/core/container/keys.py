@@ -86,7 +86,7 @@ class Keys:
     def of_type(self, cls: Any) -> str | None:
         """The name of the first key that is a ``cls``."""
         made: dict[str, Any] = {n: t[0].made for n, t in self.there().keys.items()}
-        return next((name for name, each in made.items() if each.type is cls), None)
+        return next((name for name, each in made.items() if each.is_a(cls)), None)
 
     def named(self, declared: Declared) -> Key:
         """``declared`` by the name that it has here."""

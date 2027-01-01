@@ -113,6 +113,10 @@ class Declared(registry.Classifier):
             _Reading(self, name, caller), Annotated[Property, Label(name)], SINGLETON
         )
 
+    def is_a(self, cls: Any) -> bool:
+        """Whether what it gives is a ``cls``."""
+        return self.type is cls
+
     def called(self, name: str) -> Key:
         """The key as it is under ``name``, which its env vars and flags follow from."""
         if name not in self._named:

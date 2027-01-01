@@ -224,6 +224,8 @@ class Libraries:
         plugins: Plugins,
         name: str,
         stop: _Stop | None = None,
+        *,
+        on_core: bool = False,
     ) -> None:
         # Weak: the registry is keyed by the server, and a value that held it would
         # keep its own key alive.
@@ -232,7 +234,11 @@ class Libraries:
         self._stop = stop
         self._container = container
         self._plugins = weakref.ref(plugins)
-        self.group: Group | None = libraries_group(name)
+        # On kubed.core the container knows each class already, and an error is for the
+        # table in problems/failed.py.
+        self._on_core = on_core
+        self._given: dict[type[Library], Library] = {}  # the objects, on the core
+        self.group: Group | None = None if on_core else libraries_group(name)
         self._added: dict[
             type[Library], tuple[str, str]
         ] = {}  # cls -> (scheme, source)
@@ -254,16 +260,20 @@ class Libraries:
                 if isinstance(library, type)
                 else type(library).__name__
             )
+            by = "@mcp.library" if self._on_core else "an entry point"
             tail = (
-                ": a class is registered by an entry point"
-                if isinstance(library, type)
-                else ""
+                f": a class is registered by {by}" if isinstance(library, type) else ""
             )
+            method = "libraries.add" if self._on_core else "add_library"
             raise TypeError(
-                f"add_library takes an instance of a Library subclass, got {got}{tail}"
+                f"{method} takes an instance of a Library subclass, got {got}{tail}"
             )
         self._register(type(library), _ADDED, library)
         return library
+
+    def add_class(self, cls: type[Library]) -> None:
+        """Records a class that the container has, which builds it on its first read."""
+        self._register(cls, _ADDED)
 
     def load_installed(self) -> None:
         """Registers what the server's group names: the classes are imported now, and
@@ -317,7 +327,10 @@ class Libraries:
                     f"bound: {exc}"
                 ) from exc
         self._added[cls] = (scheme, source)
-        if instance is not None:
+        if self._on_core:
+            if instance is not None:
+                self._given[cls] = instance
+        elif instance is not None:
             self._container.provide(cls, instance)
         else:
             self._container.register(cls, Recipe(cls, SINGLETON))
@@ -421,6 +434,10 @@ class Libraries:
             folder = await self.folder(f"{scheme}://{address}")
         except NotFound:
             return []
+        except Exception as exc:
+            if getattr(exc, "data", None) == {"code": "not_found"}:  # the core's own
+                return []
+            raise
         if folder is None:
             return []
         values: list[str] = []
@@ -488,6 +505,8 @@ class Libraries:
 
     async def _library(self, cls: type[Library]) -> Library:
         """The library built by the container: a singleton, so once."""
+        if self._on_core:
+            return self._given.get(cls) or await self._container.resolve(cls)
         try:
             return await self._container.resolve(cls)
         except Exception as exc:
@@ -627,15 +646,8 @@ class Libraries:
             value = await self._invoke(cls, node, variables, caller)
         except NotFound as exc:
             raise _Miss(uri, exc.reason) from None
-        except Exception:
-            log.error(
-                "the %s %r of library %s failed",
-                node.kind,
-                node.path,
-                _who(cls),
-                exc_info=True,
-            )
-            raise _internal_error() from None
+        except Exception as exc:  # noqa: BLE001 - it is logged there
+            raise self._failed(exc, cls, node) from None
         if value is None:
             raise _Miss(uri)
         if isinstance(value, ResourceResult):
@@ -707,14 +719,24 @@ class Libraries:
             return await self._folder(cls, node, variables)
         except NotFound:
             raise
-        except Exception:
-            log.error(
-                "the collection %r of library %s failed",
-                node.path,
-                _who(cls),
-                exc_info=True,
-            )
-            raise _internal_error() from None
+        except Exception as exc:  # noqa: BLE001 - it is logged there
+            raise self._failed(exc, cls, node) from None
+
+    def _failed(self, error: Exception, cls: type[Library], node: _Node) -> Exception:
+        """What a client gets for what a hook raised, which is in the log then."""
+        if self._on_core:
+            from ..problems.failed import failure
+
+            asked = f"the {node.kind} {node.path!r} of library {_who(cls)}"
+            return failure(error, asked)
+        log.error(
+            "the %s %r of library %s failed",
+            node.kind,
+            node.path,
+            _who(cls),
+            exc_info=error,
+        )
+        return _internal_error()
 
     def queried(self, uri: str) -> bool:
         """Whether ``uri`` is an address of a library's scheme that carries a query,

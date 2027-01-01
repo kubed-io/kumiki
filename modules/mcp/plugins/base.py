@@ -9,13 +9,15 @@ from typing import TYPE_CHECKING
 
 from fastmcp.prompts import Prompt
 
+from kubed.core import SetupError
+
 if TYPE_CHECKING:
     from .manifest import Plugin
 
 log = logging.getLogger("kubed.mcp.plugins")
 
 
-class PluginError(ValueError):
+class PluginError(SetupError, ValueError):
     """A plugin that is not served, and why."""
 
 

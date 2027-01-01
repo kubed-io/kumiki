@@ -573,9 +573,34 @@ class _Resolver:
         header_prefix: str | None = None,
         delivery: DeliverySettings | None = None,
     ) -> None:
-        self.header_prefix = header_prefix
+        self._header_prefix, self._delivery = header_prefix, delivery
         self.clients = _Clients(header_prefix)
         self.default: DeliveryDefault | None = None
+        self._set_levels()
+
+    @property
+    def header_prefix(self) -> str | None:
+        """What the server's own headers begin with (DLV-16)."""
+        return self._header_prefix
+
+    @header_prefix.setter
+    def header_prefix(self, prefix: str | None) -> None:
+        self._header_prefix = _header_prefix(prefix)
+        self.clients.name_headers(prefix)
+        self._set_levels()
+
+    @property
+    def delivery(self) -> DeliverySettings | None:
+        """The config's defaults for the inputs."""
+        return self._delivery
+
+    @delivery.setter
+    def delivery(self, delivery: DeliverySettings | None) -> None:
+        self._delivery = delivery
+        self._set_levels()
+
+    def _set_levels(self) -> None:
+        header_prefix, delivery = self._header_prefix, self._delivery
         self.levels: dict[str, list[Level]] = {}
         for entry in _INPUTS.values():
             levels = [_header(f"X-MCP-{entry.name}"), _query(entry)]

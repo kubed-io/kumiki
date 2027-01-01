@@ -48,6 +48,17 @@ def instructions(function: F) -> F:
 
     It is called once, before the server answers, and the container fills in what it
     needs. The app's own goes before a module's.
+
+    It can give a function in place of the text, for what depends on who asks. That is
+    called for each client that connects, with what its request resolved, a
+    ``kubed.mcp.delivery.Resolved``:
+
+        @mcp.instructions
+        def about(region: Property[str]) -> Callable[[Resolved], str]:
+            def for_(asked):
+                how = "Read" if asked.resources == "on" else "Call read_resource with"
+                return f"{how} forecast://{region} before you plan."
+            return for_
     """
     if isinstance(function, type):
         raise TypeError(f"@instructions takes a function, and not {name_of(function)}")

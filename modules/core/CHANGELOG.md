@@ -39,7 +39,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Have many of what a module makes once: `@each(Connection)` on a function that gives settings by name. `Annotated[Connection, Label("orders")]` is then made by the module's own function when it is first asked for, and `@each(Connection, default="orders")` says which one the type alone means. `await container.all_names(Connection)` lists them.
 - Say what your app needs to do its work with `@hook(Ready)`: what it needs is filled in, and it returns, or raises what is wrong. `@hook(Live)` is for what only a restart mends, and `@hook(Started)` for what has to be true once. `Checks` asks them, beside the workers and the connected clients: `await checks.ready()` gives each by name.
 - List what your app talks to: `@client` is `@provide`, and `container.names(Client)` has it by name. `await check_clients(container)` asks each that is connected whether it is well, by its `ping=`, and connects none.
-- Declare a module's key with `later`, and a command that doesn't ask for it loads no pydantic for it.
+- Declare a module's key with `later`, and a command that doesn't ask for it loads no pydantic for it, also when it needs a class that nothing registers.
 - See which value of the config is wrong and where it came from, in one line that never shows the value. It is a `SetupError`, so the app ends with 2.
 - See the keys' flags under "global flags" in every `--help`, with their docs, env vars and defaults, and never the default of a secret.
 - Count on a stop signal being heard: one that comes in the moment before the event loop begins to wait wakes it, and isn't left until something else does.

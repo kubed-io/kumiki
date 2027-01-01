@@ -53,11 +53,14 @@ _SEAM_CALL: ContextVar[_Call | None] = ContextVar("kubed_mcp_seam_call", default
 
 class _ReadScopes:
     """A server middleware: a ``resources/read`` runs inside its call slot,
-    resolution and pin, with its address's gateway prefix taken off."""
+    resolution and pin, with its address's gateway prefix taken off.
+
+    With no ``container`` it opens no call slot: on ``kubed.core`` the ``Edge`` opens
+    the request's, and nothing before that has a need."""
 
     def __init__(
         self,
-        container: Container,
+        container: Container | None,
         resolver: _Resolver,
         plugins: Plugins,
         server: FastMCP | None = None,
@@ -84,6 +87,8 @@ class _ReadScopes:
             asked = dataclasses.replace(ctx, params={**params, "uri": passed})
             return _answered_as_sent(await call_next(asked), passed, uri)
 
+        if self._container is None:
+            return await self._resolved(ctx, uri, ask)
         call = _Call(self._container)
         call_token = _CALL.set(call)
         seam_token = _SEAM_CALL.set(call)
@@ -91,22 +96,25 @@ class _ReadScopes:
             # The component _CallScope exits this stack inside the chain; this exit is
             # for a read whose chain never ran, and finds it empty otherwise.
             async with call.stack:
-                resolved_token = None
-                current = _RESOLVED.get()
-                if current is None or current[0] is not self._resolver:
-                    resolved = _resolve_at_the_seam(self._resolver, ctx)
-                    resolved_token = _RESOLVED.set((self._resolver, resolved))
-                try:
-                    return await _pinned_around(
-                        self._plugins,
-                        lambda: _taken(uri, ask, _schemes_of(self._server)),
-                    )
-                finally:
-                    if resolved_token is not None:
-                        _RESOLVED.reset(resolved_token)
+                return await self._resolved(ctx, uri, ask)
         finally:
             _SEAM_CALL.reset(seam_token)
             _CALL.reset(call_token)
+
+    async def _resolved(self, ctx: Any, uri: str, ask: Any) -> Any:
+        token = None
+        current = _RESOLVED.get()
+        if current is None or current[0] is not self._resolver:
+            resolved = _resolve_at_the_seam(self._resolver, ctx)
+            token = _RESOLVED.set((self._resolver, resolved))
+        try:
+            return await _pinned_around(
+                self._plugins,
+                lambda: _taken(uri, ask, _schemes_of(self._server)),
+            )
+        finally:
+            if token is not None:
+                _RESOLVED.reset(token)
 
 
 def _answered_as_sent(result: Any, passed: str, sent: str) -> Any:

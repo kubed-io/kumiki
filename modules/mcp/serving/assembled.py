@@ -11,6 +11,7 @@ from kubed.core.errors import Miswired
 from ..tools.records import McpPrompt, McpResource, McpTool
 from ..tools.server import put_in
 from .assembling import Assembling
+from .folders import Folders
 from .parts import McpInstructions, McpMiddleware
 
 if TYPE_CHECKING:
@@ -26,15 +27,22 @@ async def assembled(container: Container, server: FastMCP) -> bool:
     logging.getLogger("fastmcp").setLevel(logging.NOTSET)
     theirs = len(server.providers)
     put_in(container, server)
+    folders = await container.get(Folders)
+    folders.begin(server)
     for name in _in_order(container):
         each = await container.get(McpMiddleware, name)
         if not callable(each):
             raise Miswired(f"{name_of(type(each))} is no middleware of FastMCP's")
         server.add_middleware(each)  # type: ignore[arg-type]
     if container.knows(McpInstructions):
-        server.instructions = await container.get(McpInstructions)
-    # The folders of plugins are put in the server here, and handed over with it.
-    await container.tell(Assembling(server))
+        said = await container.get(McpInstructions)
+        if callable(said):
+            folders.content.instructions = said
+        else:
+            server.instructions = said
+    await folders.put_in()
+    await container.tell(Assembling(server, folders))
+    await folders.get_ready()
     if any(container.names(kind) for kind in (McpTool, McpResource, McpPrompt)):
         return True
     own = server.local_provider

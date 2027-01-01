@@ -97,6 +97,11 @@ def answered(
         raise _failed(error, asked, tool, outside) from error
 
 
+def failure(error: Exception, asked: str) -> Failed:
+    """``answered``, for who has the error in hand: what to raise in its place."""
+    return error if isinstance(error, Failed) else _failed(error, asked, False, False)
+
+
 def _failed(error: Exception, asked: str, tool: bool, outside: bool) -> Failed:
     if outside:
         if isinstance(error, MCPError):  # its time was up, and FastMCP has logged that
