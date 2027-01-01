@@ -35,6 +35,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Declare a plugin's key with `later`, and a command that doesn't ask for it loads no pydantic for it.
 - See which value of the config is wrong and where it came from, in one line that never shows the value. It is a `SetupError`, so the app ends with 2.
 - See the keys' flags under "global flags" in every `--help`, with their docs, env vars and defaults, and never the default of a secret.
+- Count on a stop signal being heard: one that comes in the moment before the event loop begins to wait wakes it, and isn't left until something else does.
 - Log with `logging.getLogger(__name__)` and nothing else: an app that runs writes every library's lines to standard error in one format. Set it with `LOG_LEVEL`, `LOG_LEVELS=httpx=debug,acme=warning` and `LOG_FORMAT=json`, their flags or the section `logging`. Change a default with a section of your own that extends `Logging`, or do without with `remove(Property, "logging")`.
 - Keep a library's flood out of the log with `quiet("httpx")`, until `LOG_LEVELS` names it, and what prints secrets with `hold("its.logger")`, whatever is set.
 - Log an error with `exc_info=error`: what was foreseen is a part of the line, with its `log_fields()`, and a bug has its traceback. In JSON both are fields.

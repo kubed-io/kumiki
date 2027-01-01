@@ -7,9 +7,10 @@ import atexit
 import os
 import queue
 import signal
+import socket
 import threading
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from time import monotonic
 from typing import Any
 
@@ -47,11 +48,25 @@ class Run:
         self._news: queue.SimpleQueue[float | None] = queue.SimpleQueue()
         self._since: float | None = None
         self._breaks = False
+        self._guard: threading.Thread | None = None  # whose handlers the signals have
+        self._wakes: tuple[socket.socket, socket.socket] | None = None
 
     async def told_to_stop(self) -> None:
         self._loop = asyncio.get_running_loop()
+        self._let_signals_wake(self._loop)
         if not self.told:
             await self._event.wait()
+
+    def _let_signals_wake(self, loop: asyncio.AbstractEventLoop) -> None:
+        """A signal that comes just before the loop waits, or to another thread, doesn't
+        end that wait, and Python would handle it only after it. So each one writes to a
+        socket that the loop reads."""
+        if self._wakes is None or threading.current_thread() is not self._guard:
+            return
+        reads, writes = self._wakes
+        with suppress(NotImplementedError):  # a loop of Windows, which does it itself
+            loop.add_reader(reads, _emptied, reads)
+            signal.set_wakeup_fd(writes.fileno(), warn_on_full_buffer=False)
 
     def stop(self, error: BaseException | None = None, reason: str = "") -> None:
         """Tells it to stop, from any thread. ``error`` is why, and comes out at the end
@@ -100,9 +115,17 @@ class Run:
             return
         threading.Thread(target=self._watch, daemon=True, name="stop-limit").start()
         before = {each: signal.signal(each, self._signalled) for each in SIGNALS}
+        woke = signal.set_wakeup_fd(-1)  # as it was
+        signal.set_wakeup_fd(woke)
+        self._guard, self._wakes = threading.current_thread(), socket.socketpair()
+        for each in self._wakes:
+            each.setblocking(False)
         try:
             yield
         finally:
+            signal.set_wakeup_fd(woke)
+            for each in self._wakes:
+                each.close()
             for each, handler in before.items():
                 signal.signal(each, handler)
             if self.signal is None:
@@ -132,3 +155,8 @@ class Run:
         said = f"{self.name} hasn't stopped after {self.within:g} s: exiting"
         os.write(2, f"{self.line(said)}\n".encode())
         os._exit(1)
+
+
+def _emptied(reads: socket.socket) -> None:
+    with suppress(OSError):  # nothing is left in it
+        reads.recv(4096)

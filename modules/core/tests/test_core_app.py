@@ -992,6 +992,24 @@ def test_a_thread_that_waits_for_input_does_not_outlive_the_limit(start):
     assert time.monotonic() - began < 4
 
 
+def test_a_signal_that_does_not_end_the_wait_of_the_loop_is_heard(start):
+    """As one that comes in the moment before the loop begins to wait."""
+    process = start("""
+        import signal, threading
+        def hit():
+            time.sleep(0.3)
+            SEEN.append("sent")
+            signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
+        @worker
+        async def waits():
+            threading.Thread(target=hit).start()
+            await asyncio.sleep(60)
+    """)
+    until(process, "sent")
+    process.communicate(timeout=5)
+    assert process.returncode == 0
+
+
 def test_a_loop_that_is_held_up_still_ends_in_time(start):
     process = start("""
         @worker
