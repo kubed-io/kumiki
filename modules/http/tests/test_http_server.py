@@ -486,11 +486,13 @@ async def stream(n: int, feed: Feed):
 @api.get("/slow")
 async def slow(): await asyncio.sleep(60)
 if __name__ == "__main__":
-    app = App("acme", version="1", stop_within=3)
+    app = App("acme", version="1")
     code = app.run(*sys.argv[1:])
     app.run("nomore")
     sys.exit(code)
 """
+
+SERVE = ("serve", "--port", "0", "--graceful-timeout", "1.5")
 
 
 @pytest.fixture
@@ -499,7 +501,7 @@ def script(tmp_path):
     before = "class Feed: ...\n"
     file.write_text(HEAD + before + STREAMS)
     running = subprocess.Popen(
-        [sys.executable, str(file), "serve", "--port", "0"],
+        [sys.executable, str(file), *SERVE],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,

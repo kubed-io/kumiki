@@ -1,4 +1,4 @@
-"""An app is made and runs its commands (RULE-19, RULE-20, RULE-34, RULE-46, RULE-47)."""
+"""An app is made and runs its commands (RULE-19, RULE-20, RULE-34, RULE-47)."""
 
 from __future__ import annotations
 
@@ -493,35 +493,6 @@ def test_a_foreseen_failure_is_a_line_once_and_a_line_when_it_works_again(make, 
     ]
 
 
-# -- the time limit (RULE-46) ----------------------------------------------------------
-
-
-def test_what_hangs_after_a_signal_is_cut_off_and_the_rest_still_comes(make):
-    app, module = make(
-        """
-        @command
-        async def go(run: Run):
-            run.signalled = time.monotonic()
-        @after("late")
-        async def forever(): await asyncio.Event().wait()
-        @after("late")
-        def another(): SEEN.append("another")
-        @command
-        def late(): ...
-        @command
-        def last(): SEEN.append("last")
-        """,
-        stop_within=1.0,
-    )
-    began = time.monotonic()
-    app.run("go")
-    with pytest.raises(ExceptionGroup, match="CommandEnded"):
-        app.run("late")
-    app.run("last")
-    assert module.SEEN == ["another", "last"]
-    assert time.monotonic() - began < 1
-
-
 def test_what_opens_for_one_call_is_closed_when_the_command_ends(make):
     app, module = make("""
         class Lease: ...
@@ -534,27 +505,6 @@ def test_what_opens_for_one_call_is_closed_when_the_command_ends(make):
     """)
     assert app.run("go") == app.run("go") == 0
     assert module.SEEN == ["open", "go", "lease closed", "go", "lease closed"]
-
-
-def test_a_server_that_cannot_be_told_ends_in_time(make):
-    app, module = make(
-        AROUND,
-        """
-        @provide(symbol=Server)
-        class Deaf(Server):
-            def __init__(self, feed: Feed): ...
-            async def serve(self): await asyncio.Event().wait()
-            async def stop(self): await asyncio.Event().wait()
-        @worker(every=60)
-        async def ends_it(run: Run):
-            await asyncio.sleep(0.05)
-            run.stop()
-        """,
-        stop_within=0.5,
-    )
-    with pytest.raises(TimeoutError, match="being answered took too long"):
-        once(app, "serve")
-    assert module.SEEN == ["open"]
 
 
 # -- when more than one thing goes wrong -----------------------------------------------
@@ -794,7 +744,7 @@ async def nomore(workers: Workers, container: Container):
         SEEN.append("closed")
 
 def main():
-    app = App("acme-app", stop_within=1.5)
+    app = App("acme-app")
     try:
         code = app.run(*sys.argv[1:] or ["work"])
     except KubedError as error:
@@ -938,23 +888,6 @@ def test_a_signal_while_the_loop_is_held_up_still_keeps_the_command_from_running
     assert process.returncode == 128 + signal.SIGTERM
 
 
-def test_the_time_counts_from_the_signal_and_not_from_when_the_loop_sees_it(start):
-    process = start("""
-        @hook(Draining)
-        async def forever(): await asyncio.Event().wait()
-        @worker
-        async def holds(feed: Feed):
-            SEEN.append("held")
-            time.sleep(0.9)
-            await asyncio.Event().wait()
-    """)
-    until(process, "held")
-    process.send_signal(signal.SIGTERM)
-    said, _ = process.communicate(timeout=10)
-    assert "forever" in said and "took too long" in said
-    assert "hasn't stopped" not in said
-
-
 def test_a_signal_while_a_worker_is_built_lets_no_round_begin(start):
     process = start("""
         class Slow: ...
@@ -1014,7 +947,7 @@ def test_a_bug_under_a_foreseen_error_is_shown_with_its_place(start):
     assert "acme.py:" in cause
 
 
-def test_a_thread_that_waits_for_input_does_not_outlive_the_limit(start):
+def test_a_thread_that_waits_for_input_does_not_outlive_a_second_signal(start):
     process = start("""
         import threading
         @worker
@@ -1024,11 +957,11 @@ def test_a_thread_that_waits_for_input_does_not_outlive_the_limit(start):
             await asyncio.sleep(60)
     """)
     until(process, "up")
-    began = time.monotonic()
     process.send_signal(signal.SIGTERM)
-    said, _ = process.communicate(timeout=10)
-    assert "acme-app hasn't stopped after 1.5 s" in said
-    assert time.monotonic() - began < 4
+    time.sleep(0.5)
+    assert process.poll() is None
+    process.send_signal(signal.SIGINT)
+    assert process.wait(timeout=1) == 128 + signal.SIGINT
 
 
 def test_a_signal_that_does_not_end_the_wait_of_the_loop_is_heard(start):
@@ -1049,7 +982,7 @@ def test_a_signal_that_does_not_end_the_wait_of_the_loop_is_heard(start):
     assert process.returncode == 0
 
 
-def test_a_loop_that_is_held_up_still_ends_in_time(start):
+def test_a_second_signal_ends_a_loop_that_is_held_up(start):
     process = start("""
         @worker
         def holds():
@@ -1057,15 +990,14 @@ def test_a_loop_that_is_held_up_still_ends_in_time(start):
             time.sleep(60)
     """)
     until(process, "held")
-    began = time.monotonic()
     process.send_signal(signal.SIGTERM)
-    said, _ = process.communicate(timeout=10)
-    assert "acme-app hasn't stopped after 1.5 s" in said
-    assert process.returncode == 1
-    assert time.monotonic() - began < 4
+    time.sleep(0.3)
+    assert process.poll() is None
+    process.send_signal(signal.SIGTERM)
+    assert process.wait(timeout=1) == 128 + signal.SIGTERM
 
 
-def test_what_does_not_listen_is_left_behind_and_the_process_still_ends(start):
+def test_a_second_signal_ends_what_does_not_listen(start):
     process = start(
         """
         @command
@@ -1082,12 +1014,16 @@ def test_what_does_not_listen_is_left_behind_and_the_process_still_ends(start):
     )
     until(process, "up")
     process.send_signal(signal.SIGTERM)
-    said, _ = process.communicate(timeout=10)
-    assert "deaf" in said
-    assert process.returncode not in (0, None)
+    until(process, "deaf")
+    time.sleep(0.3)
+    assert process.poll() is None  # it was told once, and not again
+    process.send_signal(signal.SIGTERM)
+    said, _ = process.communicate(timeout=1)
+    assert said == ""
+    assert process.returncode == 128 + signal.SIGTERM
 
 
-def test_a_thread_that_never_ends_does_not_keep_the_process(start):
+def test_a_thread_that_never_ends_does_not_outlive_a_second_signal(start):
     process = start(
         """
         @command
@@ -1100,7 +1036,10 @@ def test_a_thread_that_never_ends_does_not_keep_the_process(start):
     )
     until(process, "gone")
     process.send_signal(signal.SIGTERM)
-    assert process.wait(timeout=5) == 1
+    time.sleep(0.5)
+    assert process.poll() is None
+    process.send_signal(signal.SIGTERM)
+    assert process.wait(timeout=1) == 128 + signal.SIGTERM
 
 
 def test_the_signals_are_given_back(make):

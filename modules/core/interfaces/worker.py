@@ -76,7 +76,7 @@ class Worker(ABC):
         """Starts it and doesn't wait for anything that it does. One that runs just goes
         on, and one that is being stopped starts again after that. What goes wrong later
         is in the log, and comes out of ``app.run``."""
-        from ..container.limit import held
+        from ..leaving import held
 
         while self.running:
             if not self._told:

@@ -40,10 +40,11 @@ T = TypeVar("T")
 
 log = logging.getLogger("kubed.mcp")
 
-# Of what is left when it is told to stop: for what has begun, then until the client has
-# read the last answer, and then to end what was cut off. The core gives ``serve`` three
-# quarters.
-_SHARE, _TO_READ, _TO_END = 0.4, 0.05, 0.04
+# The seconds that what has begun has when it is told to stop, in an app without the key
+# ``server``. They are those of ``server.graceful_timeout`` too.
+GRACEFUL = 15.0
+# Then, until the client has read the last answer, and to end what was cut off.
+_TO_READ = _TO_END = 1.0
 # For what was asked right before the input ended, as when a shell pipes it in. A client
 # that closes the input waits for the process to end, and not for long.
 _AT_THE_END = 2.0
@@ -52,15 +53,15 @@ _LISTEN = "subscriptions/listen"  # its answer comes when the client ends it
 _STOPPING = ErrorData(code=-32000, message="The server is stopping")
 
 
-async def made(container: Container, run: Run) -> StdioServer | None:
+async def made(container: Container, run: Run, graceful: float) -> StdioServer | None:
     """The server of an app, or None when nobody put anything in it. It answers once it
-    serves."""
+    serves, and ``graceful`` is how long what has begun has when it stops."""
     wire = Wire()  # before anything that can print is built for it
     version = run.version() or "unknown"
     server = FastMCP(run.name, version=version, mask_error_details=True)
     try:
         if await assembled(container, server):
-            return StdioServer(container, server, wire, run)
+            return StdioServer(container, server, wire, graceful)
     except BaseException:
         wire.give_back()
         raise
@@ -70,14 +71,13 @@ async def made(container: Container, run: Run) -> StdioServer | None:
 
 class StdioServer(Server):
     def __init__(
-        self, container: Container, server: FastMCP, wire: Wire, run: Run
+        self, container: Container, server: FastMCP, wire: Wire, graceful: float
     ) -> None:
-        self.server, self.run = server, run
+        self.server, self.graceful = server, graceful
         self.input = _Input(wire.input)
         self.output = _Output(wire.output, self._left)
         self.asked = _Asked(container)
         self._over = asyncio.get_running_loop().create_future()
-        self._to_end = 1.0
 
     async def serve(self) -> None:
         serving = asyncio.create_task(self._serve())
@@ -87,7 +87,7 @@ class StdioServer(Server):
         finally:
             if not serving.done():
                 serving.cancel()
-                await asyncio.wait([serving], timeout=self._to_end)
+                await asyncio.wait([serving], timeout=_TO_END)
         # A call in a thread can't be ended, and is left behind.
         if serving.done() and not serving.cancelled():
             serving.result()
@@ -109,15 +109,13 @@ class StdioServer(Server):
             reset_transport(token)
 
     async def stop(self) -> None:
-        """Takes nothing new, and gives what has begun the time that there is. Then it
-        is as if the client had left."""
+        """Takes nothing new, and gives what has begun its time. Then it is as if the
+        client had left."""
         self.asked.stopping = True
-        left, loop = self.run.left(), asyncio.get_running_loop()
-        loop.call_later(left * (_SHARE + _TO_READ), self._end)
-        self._to_end = left * _TO_END
-        for each in await self.asked.answered(left * _SHARE):
+        for each in await self.asked.answered(self.graceful):
             log.error("%s was cut off: the app had to stop", each)
         self._left()
+        asyncio.get_running_loop().call_later(_TO_READ, self._end)
 
     def _end(self) -> None:
         self.output.end()

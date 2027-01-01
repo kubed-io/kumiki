@@ -462,7 +462,7 @@ async def slow(checks: Checks, app: Run):
 
 
 async def test_one_that_is_told_to_stop_while_it_is_asked_is_not_ready(box):
-    box.provide(Run, run := Run("acme", 5))
+    box.provide(Run, run := Run("acme"))
     box.hook(Ready, run.stop)
     checks = await box.get(Checks)
     assert await checks.ready() == {"stopping": False}

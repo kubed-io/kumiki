@@ -27,8 +27,8 @@ from time import monotonic
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from ..container.container import _CALL
-from ..container.limit import held
-from ..container.moments import collected
+from ..container.moments import also
+from ..leaving import held
 from ..registry import registry
 from ..registry.symbols import name_of
 from ..run import APP, Run
@@ -80,12 +80,12 @@ class _Serving:
         """Serves until the app is told to stop, and what had begun is finished. When
         the server ends by itself, the app is told to stop.
 
-        Then it returns, and what comes after it still runs, in the time that is left:
-        ``Run.left()`` says how long. An error of the server comes out of it, and of
-        the app too. Whoever needs something done in any case writes ``finally``.
+        Then it returns, and what comes after it still runs. An error of the server
+        comes out of it, and of the app too. Whoever needs something done in any case
+        writes ``finally``.
         """
         run, failed, served = self._run, None, self._app._served
-        if run.cancelled or run.late:
+        if run.cancelled:
             return
         if any(each is self._server for each in served):
             raise RuntimeError(
@@ -150,20 +150,24 @@ class _Serving:
             log.info("nothing has started %s", named(left))
 
     async def _cut(self) -> None:
-        """Ends it now."""
+        """Ends it, and waits until it has."""
         if self._answering is not None:
             self._answering.cancel()
-            await asyncio.wait([self._answering], timeout=1)
+            await asyncio.wait([self._answering])
 
     async def _finish(self) -> None:
-        """What had begun is finished. Being cancelled again ends that."""
+        """What had begun is finished, for as long as the server takes. Whoever is
+        around it and gives up waiting, as a timeout does, cuts that off."""
         if (answering := self._answering) is None:
             return
         errors: list[BaseException] = []
-        run = self._run
+        run, told = self._run, monotonic()
         log.info("stopping %s: %s", self._name, run.reason)
         try:
-            await collected(self._app.container.tell(Draining()), errors)
+            try:
+                await self._app.container.tell(Draining())
+            except BaseExceptionGroup as error:  # it ends all the same
+                errors.append(error)
             if not answering.done():
                 try:
                     await self._server.stop()
@@ -172,17 +176,18 @@ class _Serving:
                     answering.cancel()  # it doesn't know that it has to end
             await asyncio.wait([answering])
         except asyncio.CancelledError:
-            run.heard()
-            errors.append(TimeoutError("what was being answered took too long to stop"))
             await self._cut()
+            for each in errors:
+                also(each)
+            raise
         if answering.done() and not answering.cancelled():
             error = answering.exception() or answering.result()[1]
             if isinstance(error, Exception) and error is not run.error:
                 errors.append(error)
         log.info(
             "stopped %s, after %.1f s. It had served for %s",
-            *(self._name, monotonic() - run.stopping()),
-            timedelta(seconds=round(run.stopping() - self._since)),
+            *(self._name, monotonic() - told),
+            timedelta(seconds=round(told - self._since)),
         )
         if errors:
             raise BaseExceptionGroup("serving", errors) if errors[1:] else errors[0]

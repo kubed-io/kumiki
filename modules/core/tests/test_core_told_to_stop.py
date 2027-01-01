@@ -1,0 +1,331 @@
+"""A command that is told to stop, and how long that takes: for as long as it needs, or
+until a second signal (RULE-47, RULE-54)."""
+
+from __future__ import annotations
+
+import signal
+import subprocess
+import sys
+import textwrap
+import time
+
+import pytest
+
+pytestmark = pytest.mark.unit
+
+HEAD = """
+import asyncio, os, signal, sys, threading, time
+from kubed.core import *
+from kubed.core import App
+def say(what): print(what, flush=True)
+def how(at): return type(at.error).__name__
+"""
+MAIN = """
+app = App("acme", version="1")
+for each in sys.argv[1:]: code = app.run(each)
+say(code)
+"""
+
+
+@pytest.fixture
+def told(tmp_path):
+    """Runs the commands, sends the signals of ``at`` after each line that is in it, and
+    gives what was said but for the log, and the exit code. What goes on for ``after`` seconds after the
+    last one is ended, and that is the code -9."""
+
+    def run(source: str, *commands: str, after: float = 5, main: str = MAIN, **at):
+        file = tmp_path / "acme.py"
+        file.write_text(HEAD + textwrap.dedent(source) + textwrap.dedent(main))
+        process = subprocess.Popen(
+            [sys.executable, str(file), *commands],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        said = []
+        while at and (line := process.stdout.readline()):
+            said.append(line.strip())
+            if said[-1] in at:
+                time.sleep(0.05)  # until it waits for what comes next
+                process.send_signal(at.pop(said[-1]))
+        try:
+            rest, _ = process.communicate(timeout=after)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            rest, _ = process.communicate()
+        said += rest.splitlines()
+        return [each for each in said if " INFO " not in each], process.returncode
+
+    return run
+
+
+HOLDS = """
+@command
+async def hold():
+    say("up")
+    await asyncio.sleep(60)
+"""
+HANGS = {
+    "a hook before": """
+        @before("go")
+        async def first():
+            say("up")
+            try: await asyncio.sleep(60)
+            finally: say("hangs"); await asyncio.sleep(60)
+        @command
+        def go(): ...
+    """,
+    "the command": """
+        @command
+        async def go():
+            say("up")
+            try: await asyncio.sleep(60)
+            finally: say("hangs"); await asyncio.sleep(60)
+    """,
+    "one that isn't async": """
+        @command
+        def go():
+            say("up")
+            try: time.sleep(60)
+            finally: say("hangs"); time.sleep(60)
+    """,
+    "a hook after": """
+        @command
+        async def go(): say("up"); await asyncio.sleep(60)
+        @after(go)
+        async def last(): say("hangs"); await asyncio.sleep(60)
+    """,
+    "a hook after that isn't async": """
+        @command
+        async def go(): say("up"); await asyncio.sleep(60)
+        @after(go)
+        def last(): say("hangs"); time.sleep(60)
+    """,
+    "the server": """
+        @provide(symbol=Server)
+        class Deaf(Server):
+            async def serve(self): say("up"); await asyncio.sleep(60)
+            async def stop(self): say("hangs"); await asyncio.sleep(60)
+        move(Command, "serve", "go")
+    """,
+}
+NEXT = """
+@command
+async def go(): say("up"); await asyncio.sleep(60)
+"""
+MAINS = {
+    "between two runs": """
+        app.run("go")
+        say("hangs")
+        time.sleep(60)
+    """,
+    "the finally of a main function": """
+        try:
+            app.run("go")
+            say("hangs")
+            time.sleep(60)
+        finally:
+            app.run("go")
+    """,
+    "a thread that Python waits for": """
+        app.run("go")
+        threading.Thread(target=time.sleep, args=(60,)).start()
+        threading.Thread(target=lambda: (time.sleep(0.2), say("hangs"))).start()
+    """,
+}
+
+
+@pytest.mark.parametrize("where", [*HANGS, *MAINS])
+@pytest.mark.parametrize("second", [None, signal.SIGINT, signal.SIGTERM])
+def test_what_never_ends_goes_on_until_a_second_signal(told, where, second):
+    at = {"up": signal.SIGTERM} | ({"hangs": second} if second else {})
+    made = 'app = App("acme", version="1")\n' + textwrap.dedent(MAINS.get(where, ""))
+    given = {"main": made} if where in MAINS else {}
+    said, code = told(HANGS.get(where, NEXT), "go", after=1, **given, **at)
+    assert said == ["up", "hangs"]
+    assert code == (128 + second if second else -signal.SIGKILL)
+
+
+def test_the_hooks_after_it_run_and_then_the_next_command(told):
+    source = HOLDS + textwrap.dedent("""
+    @after(hold)
+    async def one(at: CommandEnded):
+        say(how(at))
+        async with asyncio.TaskGroup() as group:  # it isn't cancelled itself
+            group.create_task(asyncio.sleep(0.1))
+        say("one")
+    @after(hold)
+    def two(): say("two")
+    @command
+    async def other(): await asyncio.sleep(0.05); say("other")
+    """)
+    said, code = told(source, "hold", up=signal.SIGTERM)
+    assert said == ["up", "CancelledError", "one", "two", "143"]
+    assert code == 0
+    said, _ = told(source, "hold", "other", up=signal.SIGINT)
+    assert said == ["up", "CancelledError", "one", "two", "other", "0"]
+
+
+def test_a_signal_in_a_hook_before_lets_the_command_not_begin(told):
+    source = """
+    @before("go")
+    async def first(): say("first"); await asyncio.sleep(60)
+    @before("go")
+    def second(): say("second")
+    @command
+    def go(): say("go")
+    @after(go)
+    async def last(at: CommandEnded): await asyncio.sleep(0.05); say(how(at))
+    """
+    said, _ = told(source, "go", first=signal.SIGTERM)
+    assert said == ["first", "CancelledError", "143"]
+
+
+def test_a_signal_in_a_hook_after_ends_that_one_and_the_rest_are_called(told):
+    source = """
+    @command
+    def go(): ...
+    @command
+    def bad(): raise Unavailable("no")
+    @after()
+    async def one():
+        say("one")
+        try: await asyncio.sleep(60)
+        finally: say("cut")
+    @after()
+    async def two(at: CommandEnded): await asyncio.sleep(0.05); say(how(at))
+    """
+    said, _ = told(source, "go", one=signal.SIGTERM)
+    assert said == ["one", "cut", "NoneType", "143"]
+    main = """
+    try: App("acme", version="1").run("bad")
+    except Unavailable as error: say(error)
+    """
+    said, _ = told(source, main=main, one=signal.SIGTERM)
+    assert said == ["one", "cut", "Unavailable", "no"]
+
+
+@pytest.mark.parametrize(
+    ("command", "says"),
+    [
+        ("def go(): say('up'); time.sleep(0.5)", ["CancelledError", "last", "143"]),
+        # It ends by itself before it can hear of it.
+        ("async def go(): say('up'); time.sleep(0.5)", ["NoneType", "last", "0"]),
+        (
+            "async def go(): say('up'); time.sleep(0.5); raise OSError",
+            ["OSError", "last"],
+        ),
+    ],
+)
+def test_a_signal_while_the_command_holds_the_loop_up_cuts_no_hook(told, command, says):
+    source = f"""
+    @command
+    {command}
+    @after(go)
+    async def last(at: CommandEnded):
+        say(how(at))
+        await asyncio.sleep(0.1)
+        say("last")
+    """
+    said, _ = told(source, "go", up=signal.SIGTERM)
+    assert said[: 1 + len(says)] == ["up", *says]
+
+
+@pytest.mark.parametrize("held", ["await asyncio.sleep(60)", "time.sleep(0.5)"])
+def test_a_signal_while_a_server_is_built_lets_it_not_serve(told, held):
+    source = f"""
+    @provide(symbol=Server)
+    async def server() -> Server:
+        say("building")
+        {held}
+        return Mine()
+    class Mine(Server):
+        async def serve(self): say("serves")
+        async def stop(self): ...
+    @after("serve")
+    def last(): say("last")
+    """
+    said, _ = told(source, "serve", building=signal.SIGTERM)
+    assert said == ["building", "last", "143"]
+
+
+@pytest.mark.parametrize("runs", ["await asyncio.sleep(0)", "time.sleep(0)"])
+def test_two_signals_at_the_same_moment_are_two(told, runs):
+    source = f"""
+    @command
+    async def go():
+        both = (signal.SIGINT, signal.SIGTERM)
+        signal.pthread_sigmask(signal.SIG_BLOCK, both)
+        for each in both: os.kill(os.getpid(), each)
+        say("sent")
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, both)
+        {runs}
+        say("never")
+    """
+    said, code = told(source, "go")
+    assert said == ["sent"]
+    assert code in (128 + signal.SIGINT, 128 + signal.SIGTERM)
+
+
+def test_in_another_thread_code_tells_it_and_a_signal_is_somebody_elses(told):
+    source = HOLDS + textwrap.dedent("""
+    @after(hold)
+    async def last(): await asyncio.sleep(0.05); say("last")
+    @command
+    async def tells(run: Run):
+        threading.Timer(0.1, run.stop).start()
+        await asyncio.sleep(60)
+    @after(tells)
+    async def told(): await asyncio.sleep(0.05); say("told")
+    """)
+    main = """
+    app = App("acme", version="1")
+    signal.signal(signal.SIGTERM, lambda *_: say("mine"))
+    thread = threading.Thread(target=lambda: [app.run("tells"), app.run("hold")])
+    thread.start()
+    time.sleep(0.5)
+    os.kill(os.getpid(), signal.SIGTERM)
+    os.kill(os.getpid(), signal.SIGTERM)
+    app._run.stop()
+    app._run.stop()
+    thread.join()
+    """
+    said, code = told(source, main=main)
+    assert (said, code) == (["told", "up", "mine", "mine", "last"], 0)
+
+
+def test_who_waits_no_longer_for_a_server_cuts_it_off(told):
+    """And nobody else does, however long it takes."""
+    source = """
+    @provide(symbol=Server)
+    class Slow(Server):
+        async def serve(self):
+            say("up")
+            try: await asyncio.sleep(60)
+            except asyncio.CancelledError: await asyncio.sleep(1.2); say("cut")
+        async def stop(self): say("told")
+    @command
+    async def go(server: Server):
+        try:
+            async with asyncio.timeout(0.5): await server.serve()
+        except TimeoutError: say("no longer")
+        await asyncio.sleep(0.05)
+        say("on")
+    """
+    said, code = told(source, "go", up=signal.SIGTERM)
+    assert said == ["up", "told", "cut", "no longer", "on", "0"]
+    assert code == 0
+
+
+def test_a_round_that_is_cut_off_has_ended_too(told):
+    source = """
+    @worker
+    async def waits(): say("up"); await asyncio.sleep(60)
+    @hook(RoundEnded)
+    async def ended(at: RoundEnded): await asyncio.sleep(0.05); say(how(at))
+    @command
+    async def go(workers: Workers): await workers.run()
+    """
+    said, code = told(source, "go", up=signal.SIGTERM)
+    assert said == ["up", "CancelledError", "0"]
+    assert code == 0

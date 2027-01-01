@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from time import monotonic
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from ..container.container import _made
 from ..container.moments import between
@@ -33,7 +33,10 @@ class RoundStarting:
 
 @dataclass(frozen=True)
 class RoundEnded:
-    """A worker has gone round. ``error`` is why it failed."""
+    """A worker has gone round. ``error`` is why it failed, and a ``CancelledError``
+    when the worker was told to stop while it waited."""
+
+    to_the_last: ClassVar[bool] = True
 
     worker: str
     error: BaseException | None = None

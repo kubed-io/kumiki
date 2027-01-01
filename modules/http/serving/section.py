@@ -19,6 +19,16 @@ from .foreign import origin_of
 class HttpSettings(ServerSettings):
     """What any server on an address has, and the address that it is reached by."""
 
+    graceful_timeout: float = Field(
+        15,
+        ge=0,
+        doc=(
+            "The seconds that what was asked has to finish in when the server stops. "
+            "What takes longer is cut off."
+        ),
+        env="GRACEFUL_TIMEOUT",
+        arg="--graceful-timeout",
+    )
     public_url: str | None = Field(
         None,
         doc=(

@@ -31,13 +31,13 @@ async def slow(seconds: float, db: Db) -> str:
 """
 MAIN = """
 if __name__ == "__main__":
-    app = App("acme", version="1.2.3", stop_within=3)
+    app = App("acme", version="1.2.3")
     try:
         sys.exit(app.run(*sys.argv[1:]))
     except KubedError as error:
         sys.exit(app.report(error))
 """
-STDIO = ("serve", "--transport", "stdio")
+STDIO = ("serve", "--transport", "stdio", "--graceful-timeout", "1.5")
 MODERN = {
     "_meta": {
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -163,8 +163,16 @@ def test_it_is_the_same_in_a_command_of_the_apps_own(start, name, seconds):
     assert "after\n" in err
 
 
+def test_without_the_key_server_it_has_the_same_time():
+    from kubed.mcp.serving.stdio import GRACEFUL
+    from kubed.server import ServerSettings
+
+    assert ServerSettings().graceful_timeout == GRACEFUL
+
+
 def test_a_call_in_a_thread_that_cant_be_ended_is_left_behind(start):
-    """The process ends at its limit then, as it does over HTTP."""
+    """Serving ends. Python waits for the thread, as it does over HTTP, and a second
+    signal ends that too."""
     client = start(
         "import time\n@mcp.tool\ndef stuck() -> str: time.sleep(60); return ''"
     )
@@ -172,8 +180,16 @@ def test_a_call_in_a_thread_that_cant_be_ended_is_left_behind(start):
     client.call(2, "stuck")
     client.send("ping", 3)
     client.read()
-    code, _, err, took = client.end(signal.SIGTERM)
-    assert (code, 2.5 < took < 4) == (1, True)
+    client.process.send_signal(signal.SIGTERM)
+    err = ""
+    while "stopped StdioServer" not in err:
+        line = client.process.stderr.readline()
+        assert line, err
+        err += line
+    time.sleep(0.5)
+    assert client.process.poll() is None
+    code, _, rest, took = client.end(signal.SIGTERM)
+    assert (code, took < 1, rest) == (128 + signal.SIGTERM, True, "")
     assert "the tool stuck was cut off: the app had to stop" in err
     assert "stopped StdioServer" in err
     assert "Traceback" not in err
@@ -356,7 +372,7 @@ def test_on_standard_input_nothing_listens_on_a_port(start):
     assert "fastapi" not in err
 
 
-ALONE = MAIN.replace("stop_within=3)", "autoload=False)\n    app.load(McpModule)")
+ALONE = MAIN.replace('3")', '3", autoload=False)\n    app.load(McpModule)')
 ALONE = "from kubed.mcp.module import McpModule" + ALONE
 
 

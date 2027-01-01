@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from ..leaving import uncancelled
 from .container import Container
 
 log = logging.getLogger("kubed.core")
@@ -18,15 +20,19 @@ async def between(
     ended: Callable[..., Any],
 ) -> Any:
     """What ``doing`` gives, between the two moments. Its error is the one that is
-    raised, whatever a hook adds to it."""
+    raised, whatever a hook adds to it. What was cancelled has ended too, and that is
+    its error. The hooks after it run as if it hadn't been."""
     try:
         await container.tell(starting)
         result = await doing()
-    except (Exception, SystemExit) as error:
+    except (Exception, SystemExit, asyncio.CancelledError) as error:
+        uncancelled()
         left_well = isinstance(error, SystemExit) and not error.code
-        others: list[BaseException] = []
-        await collected(container.tell(ended() if left_well else ended(error)), others)
-        for other in others:
+        try:
+            await container.tell(ended() if left_well else ended(error))
+        except asyncio.CancelledError:
+            pass  # a hook was cut off, and each was called
+        except BaseException as other:  # noqa: BLE001 - the first is raised
             also(other)
         raise
     await container.tell(ended())
@@ -36,10 +42,3 @@ async def between(
 def also(error: BaseException) -> None:
     """For an error that came after the one that is raised."""
     log.error("another error, after the first", exc_info=error)
-
-
-async def collected(step: Awaitable[Any], errors: list[BaseException]) -> None:
-    try:
-        await step
-    except BaseException as error:  # noqa: BLE001 - the rest has to stop too
-        errors.append(error)

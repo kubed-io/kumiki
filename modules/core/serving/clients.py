@@ -11,8 +11,8 @@ from typing import Annotated, Any, Literal
 
 from ..container.clients import MadeClient
 from ..container.container import Container
-from ..container.limit import held
 from ..errors import Missing, Miswired
+from ..leaving import held
 from ..registry.clients import Client
 from ..registry.registry import provide
 from ..registry.symbols import SINGLETON, Label

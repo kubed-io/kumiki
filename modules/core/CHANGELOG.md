@@ -19,11 +19,10 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Hand a function to another framework and have its needs filled: `needs = container.needs_of(fn)` says which parameters the container fills, `needs.left` which are left, and `await needs.fill()` fills them for one call. `container.in_call()` opens that, such as a request, and with `join=True` it is a part of the one that is open.
 - Declare a key of one value in a module without loading pydantic: `later("region", (Setting("region", str, "REGION", "--region", "Where it is.", "north"),))`.
 - Put a hook on a container that is there only while something is so: `container.hook(Moment, function, when=wanted)`.
-- Share out the time that is left to stop in, in a server of your own: `run.left()`, by needing `Run`.
 - Put `@command` or `@worker` on a method of any class that is in the container, whatever put it there: `@service`, `@provide`, `@client`, a function that gives one, or a `KubedModule` that is loaded. The class is built when the method is called. A class of the app that has such a method and is in no container is named in `--help`, when a command isn't found, and when the app serves.
 - Put a plain class of your app in the container with `@service`. One is shared by all, and one that takes a flag is built for each call.
 - Let a method be what your library records: `record(thing, label, method)` works for a dataclass that holds the method, and the thing is handed out with a function that needs the object. `container.needs_of` fills that like any other need, and `self` is never an argument.
-- Write your own `serve`, or a command of any other name that serves: need the `Server`, and write what comes before and after `await server.serve()`. What is being answered is finished, and what comes after has the time that is left. Then the next `app.run(...)` goes on.
+- Write your own `serve`, or a command of any other name that serves: need the `Server`, and write what comes before and after `await server.serve()`. What is being answered is finished, and what comes after runs. Then the next `app.run(...)` goes on.
 - Serve with `app.run("serve")` in an app that has a `Server`. The command is the server's own method, so an app without one has none, `move(Command, "serve", "up")` renames it, and your own of that name goes before it.
 - Do something while a server that was told to stop still answers, with `@hook(Draining)`.
 - Build what you ask for, and what it needs, with `Container` (singleton, session and transient lifetimes), and load installed extensions with `Group`.
@@ -82,7 +81,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 - List, start and stop all of them with `Workers`: `workers.list()`, `await workers.start("poll")`, `start_all`, `stop_all`. `await workers.run()` keeps an app without a server up by them.
 - Write a worker of another kind, such as one of a library: extend `Worker` and write `work`.
 - See which worker your app forgot to stop: the process ends with an error that names the line that started it, and with exit code 1.
-- Stop on SIGTERM or Ctrl+C with what was begun finished. All that your main function runs after that has the time that is left, 25 seconds in all whatever hangs: `App(..., stop_within=...)`. A second signal ends it at once.
+- Stop on SIGTERM or Ctrl+C with what was begun finished, for as long as that takes. The hooks after the command are called then, with a `CancelledError` in `CommandEnded.error` if it didn't return by itself, and the next `app.run(...)` of your main function runs as any other. A second signal ends the process at once, wherever it is.
 - Raise errors that say what happened to whoever asked: extend `KubedError` by a kind, `Invalid`, `NotFound`, `Conflict`, `Denied`, `Unavailable` or `SetupError`. `known(error)` tells them from bugs, inside an `ExceptionGroup` too.
 - See what was being built when something fails: a `KubedError` has it in `building`, and any other error in a note.
 - Fill `Server` to serve in a way of your own, in your app or in a module.

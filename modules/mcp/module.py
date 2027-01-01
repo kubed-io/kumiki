@@ -124,9 +124,13 @@ class McpModule(KubedModule):
         the one that is there without this, which MCP is a part of when it is HTTP."""
         box = self.container
         if self._wanted() and await self._transport() == "stdio":
-            from .serving.stdio import made
+            from .serving.stdio import GRACEFUL, made
 
-            if (server := await made(box, await box.get(Run))) is not None:
+            # It is the key of kubed-http, which an app on standard input may not have.
+            there = "server" in box.names(Property)
+            settings: Any = await box.get(Property, "server") if there else None
+            graceful = getattr(settings, "graceful_timeout", GRACEFUL)
+            if (server := await made(box, await box.get(Run), graceful)) is not None:
                 return server
         if (default := box.meanings._default_of(Server)) is not None:
             return await box.resolve(default)

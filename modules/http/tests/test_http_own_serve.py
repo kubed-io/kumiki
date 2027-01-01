@@ -38,7 +38,7 @@ async def needs_it(server: Server):
     print("after", flush=True)
 
 if __name__ == "__main__":
-    sys.exit(App("acme", version="1", stop_within=10).run(sys.argv[1]))
+    sys.exit(App("acme", version="1").run(sys.argv[1]))
 """
 
 

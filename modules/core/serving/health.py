@@ -8,8 +8,8 @@ from collections.abc import Callable
 from time import monotonic
 from typing import Any, NamedTuple
 
-from ..container.limit import held
 from ..errors import Unavailable
+from ..leaving import held
 
 
 class Health(NamedTuple):

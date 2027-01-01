@@ -260,7 +260,7 @@ async def nomore(workers: Workers, router: Router):
 async def hangs(): await asyncio.sleep(60)
 @command
 def fails(): raise Unavailable("no")
-app = App("acme", version="1", stop_within=2)
+app = App("acme", version="1")
 """
 
 
@@ -300,20 +300,17 @@ def test_one_function_is_a_command_and_a_hook(tmp_path):
     assert "CRITICAL" not in err
 
 
-def test_after_a_signal_all_that_follows_has_what_is_left_of_the_time(tmp_path):
-    """And nothing is served any more."""
+def test_after_a_signal_the_next_command_runs_as_any_other(tmp_path):
+    """One that serves too: whoever runs it after a signal means that."""
     main = """
     app.run("breakfast")
     app.run("hold")
-    try: app.run("hangs")
-    except TimeoutError as error: print(error, flush=True)
+    app.run("nomore")
     app.run("hold")
-    sys.exit(app.run("nomore"))
     """
-    said, code, _, took = signalled(tmp_path, main, "up")
-    late = "acme took too long after it was told to stop"
-    assert (said, code) == (["made", "up", late, "ended"], 0)
-    assert 1 < took < 2
+    said, code, _, _ = signalled(tmp_path, main, "up", "up")
+    assert said == ["made", "up", "ended", "up"]
+    assert code == 128 + signal.SIGTERM  # it was the second
 
 
 def test_a_second_signal_ends_it_at_once_whatever_runs_by_then(tmp_path):

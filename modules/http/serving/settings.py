@@ -21,8 +21,8 @@ SETTINGS = (
     ),
     Setting(
         *("server.graceful_timeout", float, "GRACEFUL_TIMEOUT", "--graceful-timeout"),
-        "The seconds that what was asked has to finish in when the server stops. It is "
-        "less when the app has less time left.",
+        "The seconds that what was asked has to finish in when the server stops. What "
+        "takes longer is cut off.",
         15,
     ),
     Setting(

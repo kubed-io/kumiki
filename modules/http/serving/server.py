@@ -38,9 +38,6 @@ if TYPE_CHECKING:
 log = logging.getLogger("kubed.http")
 requests = logging.getLogger("kubed.http.requests")
 
-# Of what is left when it is told to stop. The core gives ``serve`` three quarters of
-# that, and what an app does before it takes nothing new counts too.
-_SHARE = 0.4
 _BACKLOG = 2048  # uvicorn's own
 
 
@@ -72,7 +69,7 @@ async def made(
             each.close()
         raise
     let_pages_in(http.app, settings)
-    return HttpServer(http.app, sockets, settings.graceful_timeout, run)
+    return HttpServer(http.app, sockets, settings.graceful_timeout)
 
 
 def _served_by(app: FastAPI) -> int:
@@ -104,9 +101,9 @@ async def _listening(host: str, port: int) -> list[socket.socket]:
 
 class HttpServer(Server):
     def __init__(
-        self, app: ASGIApp, sockets: list[socket.socket], graceful: float, run: Run
+        self, app: ASGIApp, sockets: list[socket.socket], graceful: float
     ) -> None:
-        self.sockets, self.graceful, self.run = sockets, graceful, run
+        self.sockets, self.graceful = sockets, graceful
         logging.getLogger("uvicorn.error").addFilter(_unsaid)
         self.edge = _Edge(app)
         self.uvicorn = _Uvicorn(
@@ -123,7 +120,7 @@ class HttpServer(Server):
         except asyncio.CancelledError:
             self._cut()
             raise
-        finally:  # what was cut ends before anything that it uses is closed
+        finally:  # what was cut ends before it says that it has
             if left := [*self.uvicorn.server_state.tasks]:
                 await asyncio.wait(left, timeout=1)
             for each in self.sockets:
@@ -138,8 +135,9 @@ class HttpServer(Server):
             task.cancel()
 
     async def stop(self) -> None:
-        """Takes nothing new, and gives what has begun the time that there is."""
-        within: Any = min(self.graceful, self.run.left() * _SHARE)
+        """Takes nothing new. What has begun has ``server.graceful_timeout``, and then
+        uvicorn cuts it off."""
+        within: Any = self.graceful
         self.uvicorn.config.timeout_graceful_shutdown = within
         self.uvicorn.should_exit = True
 
@@ -197,7 +195,7 @@ class _Edge:
             await self.app(scope, receive, sending)
         except (ClientDisconnect, WebSocketDisconnect):
             pass  # nobody is there to be answered
-        except asyncio.CancelledError:  # it took longer than there was to stop in
+        except asyncio.CancelledError:  # it took longer than ``graceful``
             log.error("%s was cut off: the app had to stop", asked(scope))
             if status or scope["type"] != "http":
                 raise _Said from None

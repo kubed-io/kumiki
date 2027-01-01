@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from time import monotonic
 from typing import Annotated
 
 import pytest
@@ -18,7 +17,6 @@ from kubed.core import (
     KubedError,
     Label,
     Recipe,
-    Run,
 )
 
 pytestmark = pytest.mark.unit
@@ -148,15 +146,6 @@ async def test_a_call_can_be_a_part_of_the_one_that_is_open(container):
     assert await left is not outer
     alone = await work(join=True)
     assert not alone.open
-
-
-async def test_a_run_says_how_long_is_left_to_stop_in():
-    run = Run("a", 10)
-    assert 9 < run.left() <= 10
-    run._since = monotonic() - 4
-    assert 5 < run.left() <= 6
-    run._since = monotonic() - 20
-    assert run.left() == 0
 
 
 @dataclass

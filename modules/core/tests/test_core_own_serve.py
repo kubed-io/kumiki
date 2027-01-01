@@ -1,5 +1,5 @@
 """A command that holds itself open: an app's own lines around ``Workers.run``, and
-around ``Server.serve``, which has the same around it (RULE-46, RULE-54)."""
+around ``Server.serve``, which has the same around it (RULE-54)."""
 
 from __future__ import annotations
 
@@ -312,29 +312,6 @@ def test_with_nothing_to_go_on_with_it_says_so(make):
     assert module.SEEN == ["open", "before"]
 
 
-@pytest.mark.parametrize("deaf", [False, True])
-def test_what_comes_after_has_the_time_that_is_left(make, deaf):
-    again = "except asyncio.CancelledError: await asyncio.sleep(60)" if deaf else ""
-    app, module = make(
-        ROUND,
-        f"""
-        @command
-        async def serve(workers: Workers, run: Run):
-            await workers.run()
-            SEEN.append(0 < run.left() < 0.6)
-            try: await asyncio.sleep(60)
-            {again or "finally: SEEN.append('cut')"}
-        """,
-        stop_within=0.6,
-    )
-    began = time.monotonic()
-    with pytest.raises(TimeoutError, match="acme took too long to stop"):
-        once(app, "serve")
-    assert time.monotonic() - began < 0.8
-    cut = [] if deaf else ["cut"]
-    assert ["open", "tick", "tock", True, *cut] == module.SEEN
-
-
 # -- a whole process, and its signals --------------------------------------------------
 
 PROCESS = """
@@ -342,7 +319,7 @@ PROCESS = """
 async def nomore(workers: Workers): await workers.stop_all()
 SEEN = type("Said", (), {"append": staticmethod(lambda what: print(what, flush=True))})
 def main():
-    app = App("acme", version="1", stop_within=2)
+    app = App("acme", version="1")
     for phase in [*sys.argv[1:], "nomore"]:
         if code := app.run(phase): return code
     return 0

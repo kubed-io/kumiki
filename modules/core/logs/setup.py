@@ -95,13 +95,6 @@ class Logs:
         mask_none()
         self.up, self.source = False, None
 
-    def line(self, said: str) -> str:
-        """``said`` as a line of the log, for who can't wait for a handler."""
-        if not self.up:
-            return said
-        given = {"name": "kubed.core", "msg": said, "levelname": "CRITICAL"}
-        return self.handler.format(logging.makeLogRecord(given))
-
 
 class _From(logging.Filter):
     """Lets through what comes from ``level`` on, or from a logger with a level that we

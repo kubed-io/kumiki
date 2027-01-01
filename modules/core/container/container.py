@@ -49,6 +49,7 @@ from time import monotonic
 from typing import TYPE_CHECKING, Annotated, Any, TypeVar
 
 from ..errors import Missing, Miswired, known
+from ..leaving import uncancelled
 from ..registry import registry
 from ..registry.annotations import _parameters, is_kit, takes_the_rest
 from ..registry.changes import Change
@@ -78,7 +79,6 @@ from .all import get_all, get_all_now, shortest, why_not_all
 from .changes import being_built
 from .each import NoSuchName, One, all_names, settings_of
 from .hooks import Found, Hooks
-from .limit import limited
 from .meanings import Meaning, Meanings
 from .plain import may_be_missing
 from .strict import Strict
@@ -863,19 +863,27 @@ class Container(_Keeper):
         is called on what is built: whatever is kept here, and the transients of the
         call that tells (RULE-42). All are called, and then the errors come as one
         ``ExceptionGroup``, for whoever tells to decide what they mean (RULE-40).
+
+        When whoever tells is cancelled, that ends it. But for a moment whose class says
+        ``to_the_last`` it ends only the hook that runs, and the rest are still called.
         """
         errors: list[BaseException] = []
+        cut: asyncio.CancelledError | None = None
         called: dict[tuple[int, str], Found] = {}
         while found := self.hooks.next(moment, self._there(), called):
             called[found.key] = found
             task = asyncio.current_task()
             cancels = task.cancelling() if task else 0
             try:
-                telling = self._tell_one(found.function, moment)
-                await limited(telling, place_of(found.function))
+                await self._tell_one(found.function, moment)
             except asyncio.CancelledError as error:
                 if task is None or task.cancelling() > cancels:
-                    raise  # whoever tells is cancelled, and not something in the hook
+                    # Whoever tells is cancelled, and not something in the hook.
+                    if not getattr(moment, "to_the_last", False):
+                        raise
+                    uncancelled()
+                    cut = error
+                    continue
                 cancelled = RuntimeError(f"{place_of(found.function)} was cancelled")
                 cancelled.__cause__ = error
                 errors.append(cancelled)
@@ -887,6 +895,8 @@ class Container(_Keeper):
         if errors:
             # It is an ExceptionGroup, unless something in it is no Exception.
             raise BaseExceptionGroup(f"hooks of {name_of(type(moment))} failed", errors)
+        if cut is not None:
+            raise cut
 
     async def _tell_one(self, function: Any, moment: Any) -> Any:
         call = _CALL.get()

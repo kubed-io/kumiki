@@ -1,4 +1,4 @@
-"""``App``: runs one app, and stops it (SYS-4).
+"""``App``: runs the commands of one app (SYS-4).
 
     def main() -> int:
         app = App("asus-otel")
@@ -9,8 +9,9 @@
 
 It has a container, which is a tool that it uses, and isn't one. What runs is a command
 that it gets out of there, and it knows none by name. A command ends by itself, or is
-told to by a signal or by ``Run.stop``, which cancel it and let it finish what it had
-begun. An error goes out to the main function, which is the app author's own.
+told to by a signal or by ``Run.stop``, which cancel it once and let it finish what it
+had begun, for as long as that takes. The hooks after it run then. An error goes out to
+the main function, which is the app author's own.
 
 A run is like a line in a shell. It closes nothing, and what the command has built or
 started is there for the next one: the same client, the same worker. They share one
@@ -36,11 +37,11 @@ from typing import Any, TypeVar
 
 from . import principal, serving  # noqa: F401 - what the core brings is there
 from .container.container import Container
-from .container.limit import LIMIT, Limit, held
 from .container.moments import also
 from .container.plain import package_of
 from .errors import Invalid, KubedError, Missing, SetupError, known, level_of, more_of
 from .interfaces import Server, Worker
+from .leaving import held
 from .logs import key  # noqa: F401 - the core's own key
 from .modules import Modules
 from .registry import registry
@@ -66,10 +67,10 @@ __all__ = [
 
 log = logging.getLogger("kubed.core")
 
-# Of what is left when it is told to stop, for the command and the hooks after it. The
-# rest is for what the main function runs then.
-_SHARE = 3 / 4
-_AT_THE_END = 5.0  # seconds, for what others have registered with atexit
+# Seconds for what others have registered with atexit, when a worker was left running.
+# The process is ended before Python has waited for its threads, and what counts on that
+# may never return, such as the end of a pool of processes.
+_AT_THE_END = 5.0
 
 
 class Exit(IntEnum):
@@ -87,10 +88,6 @@ class App:
     before anything is built (RULE-34). It is the one that makes the app, unless it is
     named here. What is registered in its package replaces a module's.
 
-    ``stop_within`` is the seconds from being told to stop until the command has ended,
-    whatever hangs (RULE-46). After a signal it is until the process has, with all that
-    the main function still runs. It is less than the 30 that Kubernetes gives.
-
     Before the first command it loads every module that is installed. With ``autoload``
     off it loads none, and whatever decides calls ``load`` (RULE-91).
     """
@@ -100,7 +97,6 @@ class App:
         name: str,
         *,
         file: str | None = None,
-        stop_within: float = 25.0,
         autoload: bool = True,
         version: str | None = None,
     ) -> None:
@@ -120,7 +116,7 @@ class App:
         self.container.restrict(Command, implies=implied)
         self.container.restrict(Worker)
         self.container.restrict(Server)
-        self._run = Run(name, stop_within, self._known_version, _line)
+        self._run = Run(name, self._known_version)
         self.container.provide(Run, self._run)
         self._served: list[Server] = []
         self._runner: asyncio.Runner | None = None
@@ -297,45 +293,28 @@ class App:
             self._look_after()
 
     async def _life(self, run: Run, what: Any) -> int:
-        """Runs ``what`` until it ends or is told to, and closes nothing."""
+        """Runs ``what`` until it ends, by itself or when it was told to."""
         from .serving.workers import unseen
 
         errors: list[BaseException] = []
         APP.set(self)
-        limit = Limit(run.within, since=run.signalled)
-        if run.late:  # each of its hooks has a share of the time that is left
-            LIMIT.set(limit)
         told = asyncio.create_task(run.told_to_stop())
-        context = copy_context()
-        running = asyncio.create_task(held(what()), context=context)
+        running = asyncio.create_task(held(what()))
         try:
-            await asyncio.wait(
-                {told, running},
-                # After a signal some of the time is for what comes after this.
-                timeout=limit.left() * _SHARE if run.late else None,
-                return_when=asyncio.FIRST_COMPLETED,
-            )
+            await asyncio.wait({told, running}, return_when=asyncio.FIRST_COMPLETED)
         except asyncio.CancelledError as cancelled:  # the loop itself is ending
-            errors.append(cancelled)
+            run.stop(cancelled)
         told.cancel()
-        ended, cut = running.done(), False  # by itself
+        ended = running.done()  # by itself
         code = Exit.OK if run.signal is None else 128 + run.signal
         if not ended:
-            if not run.told:
-                said = f"{self.name} took too long after it was told to stop"
-                run.stop(TimeoutError(said), "its time is over")
-            limit = Limit(run.within, since=run.stopping())
-            context.run(LIMIT.set, limit)
-            run.cancelled = True
-            # To finish what it had begun, and then to give up.
-            for share in (_SHARE, 1 / 4):
-                if not running.done():
-                    cut = share != _SHARE
-                    running.cancel()
-                    await asyncio.wait([running], timeout=limit.left() * share)
+            if not run.cancelled:  # as a signal does that breaks into something
+                run.cancelled = True
+                running.cancel()
+            await asyncio.wait([running])
         if run.error is not None:
             errors.append(run.error)
-        if running.done() and not running.cancelled():
+        if not running.cancelled():
             error = running.exception()
             if error is None:
                 code, error = running.result()
@@ -344,8 +323,6 @@ class App:
         elif ended and not run.told:
             said = f"{self.name} was cancelled by something that it ran"
             errors.insert(0, RuntimeError(said))
-        elif run.holds and cut:
-            errors.append(TimeoutError(f"{self.name} took too long to stop"))
         elif run.holds:  # and something around it was cancelled with it
             code = Exit.OK
         elif run.signal is None:
@@ -423,12 +400,6 @@ def _package_of(file: str) -> str:
         spec = getattr(sys.modules["__main__"], "__spec__", None)
         file = spec.name if spec else file
     return package_of(file)
-
-
-def _line(said: str) -> str:
-    """As the log writes it, when that is set up."""
-    setup = sys.modules.get("kubed.core.logs.setup")
-    return setup.LOGS.line(said) if setup else said
 
 
 def _left(code: Any) -> int:

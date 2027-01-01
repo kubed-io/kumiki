@@ -5,11 +5,11 @@ The app's own count, and the commands of each module that is loaded.
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 from collections.abc import Awaitable, Callable, Iterable
+from contextlib import nullcontext
 from dataclasses import dataclass
-from typing import Annotated, Any, TypeVar, overload
+from typing import Annotated, Any, ClassVar, TypeVar, overload
 
 from ..errors import Missing, Miswired
 from ..run import Run
@@ -36,7 +36,10 @@ class CommandStarting:
 
 @dataclass(frozen=True)
 class CommandEnded:
-    """A command has run. ``error`` is why it failed."""
+    """A command has run. ``error`` is why it failed, and a ``CancelledError`` when it
+    was told to stop, as by a signal, and didn't return by itself."""
+
+    to_the_last: ClassVar[bool] = True
 
     command: str
     error: BaseException | None = None
@@ -141,16 +144,18 @@ class Command:
             function, (), box._refuse_session, given=given, who=self.name
         )
         run = box.values.get(Run)
-        if run is not None and run.told and not run.cancelled:
-            # While the loop was held up.
-            await asyncio.Event().wait()  # until this is cancelled
-        inner = inspect.unwrap(getattr(function, "__func__", function))
-        if run is None or inspect.iscoroutinefunction(inner):
+        if run is None:
             found = function(**kwargs)
-        else:
-            with run.breakable():
+            return await found if inspect.isawaitable(found) else found
+        await run.catch_up()
+        inner = inspect.unwrap(getattr(function, "__func__", function))
+        is_async = inspect.iscoroutinefunction(inner)
+        try:
+            with nullcontext() if is_async else run.breakable():
                 found = function(**kwargs)
-        return await found if inspect.isawaitable(found) else found
+            return await found if inspect.isawaitable(found) else found
+        finally:
+            await run.over()
 
 
 def _commands(made: Any, names: tuple[str, ...]) -> list[registry.Classifier]:
@@ -445,8 +450,8 @@ def before(*commands: Any) -> Callable[[F], F]:
 
 def after(*commands: Any) -> Callable[[F], F]:
     """Has a function, or a method, called after a command ran, as ``before`` does. It
-    is called when the command failed too: a parameter of the type ``CommandEnded`` has
-    the ``error``."""
+    is called when the command failed or was told to stop too: a parameter of the type
+    ``CommandEnded`` has the ``error``."""
     return hooked(CommandEnded, _names_of(commands, "@after"), "@after")
 
 
