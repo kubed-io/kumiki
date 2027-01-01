@@ -33,7 +33,7 @@ from contextlib import suppress
 from contextvars import copy_context
 from enum import IntEnum
 from importlib import import_module, metadata
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from . import principal, serving  # noqa: F401 - what the core brings is there
 from .container.container import Container
@@ -57,6 +57,9 @@ from .run import APP, Run
 from .usage import usage
 
 M = TypeVar("M", bound=KubedModule)
+
+if TYPE_CHECKING:
+    from .serving.config import AppConfig
 
 __all__ = [
     "App",
@@ -122,6 +125,7 @@ class App:
         self._runner: asyncio.Runner | None = None
         self._drop: Any = None
         self._watched = False
+        self._is_ready = False  # its logging is set up, and its modules are loaded
         for each in type(self).__mro__:
             if issubclass(each, App):
                 self.container.provide(each, self)
@@ -157,12 +161,44 @@ class App:
             self._load_modules()
             left = [each for each in flags if each != "--help"]
             return self._until_stopped(lambda: self._helping(left))
-        from .logs.setup import set_up, set_up_again  # which the two above don't need
+        self._get_ready(flags)
+        return self._until_stopped(lambda: self._running(words, given))
+
+    @property
+    def config(self) -> AppConfig:
+        """The config, as the file, the env vars and the flags have it, for a main
+        function to go by:
+
+            app.run(app.config.entrypoint)
+            port = app.config.server.port
+
+        A key is read when it is asked for, and stays as it is from then on. Whatever
+        the container fills in needs the ``ConfigService`` for the same.
+        """
+        from .serving.config import AppConfig
+
+        if not self._is_ready:
+            self._get_ready(())
+        return AppConfig(self)
+
+    def _configured(self, path: str) -> Any:
+        from .serving.config import ConfigService
+
+        async def got() -> Any:
+            return await (await self.container.get(ConfigService)).get(path)
+
+        if not _in_a_loop():
+            return self._the_runner().run(got(), context=copy_context())
+        # Within a command, which can't wait for what isn't async.
+        return self.container._now(ConfigService, (), None).get_now(path)
+
+    def _get_ready(self, flags: tuple[str, ...]) -> None:
+        from .logs.setup import set_up, set_up_again  # which ``--help`` doesn't need
 
         set_up(self.container, flags)
         self._load_modules()
         set_up_again(self.container, flags)
-        return self._until_stopped(lambda: self._running(words, given))
+        self._is_ready = True
 
     def _load_modules(self) -> None:
         if self.autoload:
@@ -223,14 +259,11 @@ class App:
         return Exit.INVALID if wrong else Exit.FAILED
 
     def _check_no_loop(self) -> None:
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        raise RuntimeError(
-            f"{self.name} has an event loop of its own, so app.run can't be called "
-            "where one runs already"
-        )
+        if _in_a_loop():
+            raise RuntimeError(
+                f"{self.name} has an event loop of its own, so app.run can't be called "
+                "where one runs already"
+            )
 
     def _the_runner(self) -> asyncio.Runner:
         """One for the whole life of the app. So what a command has built or started is
@@ -370,6 +403,14 @@ class App:
         finally:
             box.warn_of_the_file()
         raise failed
+
+
+def _in_a_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
 
 
 def _first_of(errors: list[BaseException]) -> BaseException:
