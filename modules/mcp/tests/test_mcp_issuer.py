@@ -192,8 +192,14 @@ class _Browser(OAuth):
 
     async def redirect_handler(self, authorization_url):
         async def go():
-            async with httpx2.AsyncClient(follow_redirects=True) as http:
-                await http.get(authorization_url)
+            async with httpx2.AsyncClient() as http:
+                back = (await http.get(authorization_url)).headers["location"]
+                while True:
+                    try:
+                        await http.get(back)
+                        return
+                    except httpx2.ConnectError:  # the client doesn't listen there yet
+                        await asyncio.sleep(0.05)
 
         self.opened = asyncio.create_task(go())
 

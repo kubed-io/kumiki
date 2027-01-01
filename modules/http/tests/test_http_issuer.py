@@ -416,11 +416,21 @@ def test_what_is_no_jwt_is_refused_and_no_error(closed, token, said):
     assert said("a JWT was refused: it can't be read as one")
 
 
-def test_a_claim_of_many_levels_is_refused_and_no_error(closed, issuer):
+async def test_a_claim_of_many_levels_is_refused_and_no_error(issuer):
+    from starlette.requests import HTTPConnection
+
+    from kubed.http.auth.issuer import ByIssuer
+    from kubed.http.auth.section import OidcSettings
+
     key = issuer.keys["k1"]
     deep = b"[" * 20_000 + b"]" * 20_000
     token = jwt.api_jws.encode(b'{"a":' + deep + b"}", key, "RS256", {"kid": "k1"})
-    assert status(closed, token) == 401
+    # Not over HTTP: a header this long is refused by uvicorn when it comes in parts.
+    asked = HTTPConnection(
+        {"type": "http", "headers": [(b"authorization", f"Bearer {token}".encode())]}
+    )
+    settings = OidcSettings(issuer=issuer.url, audience=["acme"])
+    assert await ByIssuer(settings).who(asked) is None
 
 
 # --- Who it is ------------------------------------------------------------------------
