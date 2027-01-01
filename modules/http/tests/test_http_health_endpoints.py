@@ -122,11 +122,10 @@ def test_what_fails_is_named_and_why_is_for_the_log(make, serving, caplog):
             "status": 503,
             "checks": {"has_room": "failed"},
         }
-        assert http.get("/started").status_code == 503
+        assert http.get("/started").status_code == 200
         assert http.get("/health").status_code == 200
         module.SEEN.append(1)
         assert http.get("/ready").json() == {"checks": {"has_room": "ok"}}
-        assert http.get("/started").status_code == 200
         module.SEEN.clear()
         assert http.get("/ready").status_code == 503
         assert http.get("/started").json() == {"checks": {}}

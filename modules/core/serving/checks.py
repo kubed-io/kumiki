@@ -41,7 +41,8 @@ class Live:
 @dataclass(frozen=True)
 class Started:
     """Somebody asks whether the app has finished starting. A hook that raises says that
-    it hasn't. Once all is well, nobody asks again."""
+    it hasn't. Once all is well, nobody asks again. Who doesn't start in time is killed,
+    so it is never for something outside that is down."""
 
 
 @dataclass(frozen=True)
@@ -84,24 +85,17 @@ class Checks:
             moment: {} for moment in _SAID
         }
         self._seen: dict[type, dict[str, set[type]]] = {}  # what the log has by now
-        self._once: set[type] = set()  # what was well once
+        self._started = False
 
     async def live(self, *, within: float = WITHIN) -> dict[str, bool]:
         """Nothing but the app's own checks: that this runs says the rest."""
         return await self._shared(Live, within)
 
     async def started(self, *, within: float = WITHIN) -> dict[str, bool]:
-        """What ``ready`` asks for, and the hooks on ``Started``, until each of the two
-        was well once. After that it is empty."""
-        asks = {Ready: self.ready, Started: partial(self._shared, Started)}
-        left = [
-            ask(within=within) for kind, ask in asks.items() if kind not in self._once
-        ]
-        merged: dict[str, bool] = {}
-        for found in await asyncio.gather(*left):
-            for name, well in found.items():
-                merged[name] = merged.get(name, True) and well
-        return merged
+        """Whether each worker has been round once, well or not, and the hooks on
+        ``Started``, until all of it was so. After that it is empty. Nothing outside the
+        app has a say: whoever asks may kill what doesn't start, and that mends none."""
+        return {} if self._started else await self._shared(Started, within)
 
     async def ready(self, *, within: float = WITHIN) -> dict[str, bool]:
         """Each worker, each client that is connected and each hook on ``Ready``. An app
@@ -130,18 +124,20 @@ class Checks:
     async def _ask(self, moment: type, within: float) -> dict[str, bool]:
         wrong: dict[str, BaseException | None] = {}
         asks = [all_answer(self._hooks(moment), within, self._left[moment])]
-        if moment is Ready:
+        if moment is not Live:
             serving = self._container.built.get(Serving)  # or no worker runs
             for rounds in serving.rounds if serving is not None else ():
-                wrong[_free(f"worker {rounds.name}", wrong)] = rounds.wrong()
+                is_wrong = rounds.wrong if moment is Ready else rounds.not_yet
+                wrong[_free(f"worker {rounds.name}", wrong)] = is_wrong()
+        if moment is Ready:
             asks.append(self._clients(within))
         for answers in await asyncio.gather(*asks):
             for name, health in answers.items():
                 wrong[name] = health.error
         self._log(moment, wrong)
         found = {name: error is None for name, error in wrong.items()}
-        if all(found.values()):
-            self._once.add(moment)
+        if moment is Started and all(found.values()):
+            self._started = True
         return found
 
     def _hooks(self, moment: type) -> dict[str, Callable[[], Any]]:

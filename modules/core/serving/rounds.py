@@ -77,5 +77,14 @@ class Rounds:
             return RoundFailed("its last round failed")
         if self._worked:
             return None
+        return self._first()
+
+    def not_yet(self) -> OfWorker | None:
+        """Whether the first round is still to come or under way. A failed
+        one counts: the worker goes on by itself once what was missing is there."""
+        met = self.by_itself and self._met is not None
+        return None if self._worked or self.failed or met else self._first()
+
+    def _first(self) -> OfWorker:
         what = "got what it needs" if self.by_itself else "finished a round"
         return NotYet(f"it hasn't {what} yet")

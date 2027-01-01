@@ -173,7 +173,7 @@ async def drain(checks: Checks):
 """)
     assert seen[0] == {"stopping": False}
     assert seen[1] == {}
-    assert seen[2] in ({}, {"stopping": False})
+    assert set(seen[2].values()) <= {True}
 
 
 def test_a_server_that_is_asked_before_the_workers_went_round(run):
@@ -345,7 +345,6 @@ async def test_one_that_hangs_costs_the_others_nothing(box):
     async with asyncio.timeout(1):
         found = await checks.ready(within=0.02)
         assert found == {"hangs": False, "_fine": True}
-        assert await checks.started(within=0.02) == found
 
 
 def _fine() -> None: ...
@@ -408,39 +407,52 @@ async def test_two_who_ask_at_once_share_it_and_one_may_give_up(box):
     who.set("the first")
     first = asyncio.create_task(checks.ready())
     others = [asyncio.create_task(checks.ready()) for _ in range(3)]
-    others.append(asyncio.create_task(checks.started()))
     await asyncio.sleep(0.01)
     first.cancel()
-    assert await asyncio.gather(*others) == [{"slow": True}] * 4
+    assert await asyncio.gather(*others) == [{"slow": True}] * 3
     assert asked == ["nobody"]
     await checks.ready()
     assert len(asked) == 2
 
 
-async def test_started_is_what_was_true_once(box):
-    there = {"up": False, "warm": False}
-    asked = []
-
-    def up():
-        asked.append("up")
-        return there["up"]
+async def test_started_asks_its_own_hooks_until_they_were_well_once(box):
+    there, asked = {"warm": False}, []
 
     def warm():
         asked.append("warm")
         return there["warm"]
 
-    box.hook(Ready, up)
+    def down():
+        raise Unavailable("the router is away")
+
+    box.hook(Ready, down)  # which is no reason to start the app again
     box.hook(Started, warm)
     checks = await box.get(Checks)
-    assert await checks.started() == {"up": False, "warm": False}
-    there["up"] = True
-    assert await checks.started() == {"up": True, "warm": False}
-    there.update(up=False, warm=True)
+    assert await checks.started() == {"warm": False}
+    there["warm"] = True
     assert await checks.started() == {"warm": True}
+    there["warm"] = False
     asked.clear()
     assert await checks.started() == {}
     assert asked == []
-    assert await checks.ready() == {"up": False}
+
+
+def test_a_round_that_failed_has_started_and_one_under_way_has_not(run):
+    seen = run("""
+@worker(every=5)
+async def poll(): raise Unavailable("the router is away")
+
+@worker(every=5)
+async def slow(checks: Checks, app: App):
+    while "worker poll" not in SEEN[-1:]:
+        found = await checks.started()
+        if found.get("worker poll"): SEEN.extend([found, "worker poll"])
+        await asyncio.sleep(0.001)
+    SEEN.append(await checks.ready())
+    app.stop()
+""")
+    assert seen[0] == {"worker poll": True, "worker slow": False}
+    assert seen[2] == {"worker poll": False, "worker slow": False}
 
 
 async def test_one_that_is_told_to_stop_while_it_is_asked_is_not_ready(box):
