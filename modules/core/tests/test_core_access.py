@@ -244,3 +244,21 @@ def test_what_answers_for_any_name_has_no_mark():
     thing = MagicMock()
     del thing.__wrapped__
     assert access_of(thing) is None
+
+
+def test_a_model_of_pydantics_beside_them_is_looked_at_too(doors):
+    """Some of what is in its class has an error for whoever looks at it."""
+    assert doors(
+        """
+from pydantic import BaseModel
+class Card(BaseModel):
+    name: str = "x"
+@provide
+def card() -> Card: return Card()
+@service
+class Desk:
+    @door("it")
+    @public
+    def it(self): ...
+"""
+    ) == {"it": PUBLIC}
