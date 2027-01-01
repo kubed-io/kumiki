@@ -51,7 +51,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Find no secret of the config in a line, a traceback or another handler's: each is written `***`, and so is a password in a URL.
 - See in the log what an app serves, which of its workers nobody has started, why the server is stopping, and when it has stopped.
 - Import a module's files without loading it. What they register counts once the module is loaded, and only in the app that loaded it.
-- Give a module a lifecycle: `on_load()`, and methods with `@before("serve")`, `@after()` or `@hook(Stopping)`. Its methods with `@provide` make things for the app that loaded it.
+- Give a module a lifecycle: `on_load()`, and methods with `@before("serve")`, `@after()` or `@hook(Draining)`. Its methods with `@provide` make things for the app that loaded it.
 - Do something before or after a command, whoever wrote it: `@before("serve")`, `@after(deploy)`, or `@before()` for every one. An app that wants phases makes them of commands: `app.run("init")`, then `app.run("start")`.
 - Explain a command with `--help`, anywhere on the line: its docstring, its arguments and flags, and those that it shares with others. Short of a command it lists the next words. Nothing is run or opened for it.
 - Print the version of the app alone with `--version`. It comes from `App(version=...)`, from the package's `__version__` or from its metadata.
@@ -63,7 +63,6 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Ask for something that may not be there: `tracer: Tracer | None` is filled when anything fills `Tracer`, and is left when nothing does.
 - Add to what someone else registers with `@wrap`: a function that takes a `Redis` and gives one is handed the original, and everyone who asks gets yours.
 - Have a function or a method called when something happens: put `@hook(Moment)` on it, or `container.hook(Moment, fn)` for one container alone. `container.tell(Moment(...))` calls them all, each with its needs filled.
-- Let go of what waits before anything closes, with `@hook(Stopping)`.
 - Run your app with `App("my-app")` and `app.run(*sys.argv[1:])`: the first word names the command, which it gets from the container and calls. It gives the exit code, by the names in `Exit`. A run is like a line in a shell: what a command has built or started is there for the next `app.run(...)`, the same client and the same worker, and ending it is for a command or a hook of your own.
 - Tell the command that runs to stop, from any thread: need `Run`, and call `run.stop()`.
 - Make a command of a function, or of a class with `__call__`, with `@command`, and of each method of a class with `@commands` on the class. Whoever gets one calls it, `await cmd()`, and doesn't know which it is.
@@ -85,18 +84,17 @@ All notable changes to `kubed-core` are listed here, in the format of
 
 ### Changed
 
-- A singleton and a session are built, held and closed in a task of their own, so a loop that one starts doesn't go on as whoever asked first, and one that holds a task group closes cleanly.
+- A singleton and a session are built in a task of their own, so a loop that one starts doesn't go on as whoever asked first.
+- The container makes things and ends none of them. What has to be closed is closed by your app, in a command or a hook that needs it: `async def log_out(router: Router): await router.log_out()`. So `Container.aclose` and the moment `Stopping` are gone, the factory of something shared returns it, and one that yields is refused where it is written. What is made for one call, with `lifetime="transient"`, still opens before its `yield` and closes after it.
 - Everyone who asks for something while it is being built gets that build's result or its error, and an asker that gives up doesn't end the build.
-- What is asked for while the container closes, and isn't built yet, is refused with a `RuntimeError`.
 - Registering something else for what a container has built is a `RuntimeError`. It was ignored, or gave whoever asked next another one.
 - What nothing provides, a loop, a label that nothing has and a module that can't be imported are `SetupError`s now. Each is still the `LookupError`, `TypeError`, `RuntimeError` or `ImportError` that it was.
 
 ### Fixed
 
 - A label that nothing has is an error for whoever calls a function by `needs_of`, and no longer left for the request to fill.
-- A session isn't closed by its `ttl` while a call still uses it.
+- A session isn't forgotten by its `ttl` while a call still uses it.
 - A flag that is mistyped is named without what comes after it, which could be a secret.
 - `Container.build_now` hands a factory of the core the container itself.
 - Two tasks that ask for two things that need each other get the error that names the loop. They waited forever.
-- Closing the container goes on when a session fails to close, and ends a build that is under way.
 - Two threads that build with `build_now` at once get the same singleton, and it is built without the context of whoever asked.

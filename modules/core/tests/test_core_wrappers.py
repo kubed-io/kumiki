@@ -72,11 +72,9 @@ def needing(key: Any) -> Any:
         "@wrap\nasync def traced(client: Client) -> Client: return Traced(client)",
         "@wrap()\ndef traced(client: Client | None = None) -> Client: return Traced(client)",
         "@wrap(symbol=Client)\ndef traced(client: Client): return Traced(client)",
-        "from collections.abc import Iterator\n@wrap\ndef traced(client: Client) -> Iterator[Client]: yield Traced(client)",
-        "from collections.abc import AsyncIterator\n@wrap\nasync def traced(client: Client) -> AsyncIterator[Client]: yield Traced(client)",
         "@wrap(symbol=Client)\nclass Mine(Traced):\n    def __init__(self, client: Client): super().__init__(client)",
     ],
-    ids=["def", "async", "may be none", "symbol", "yields", "async yields", "class"],
+    ids=["def", "async", "may be none", "symbol", "class"],
 )
 async def test_it_gets_the_one_below_and_is_what_everyone_gets(load, sdk, written_as):
     load("acme_plug", PLUG)
@@ -86,7 +84,6 @@ async def test_it_gets_the_one_below_and_is_what_everyone_gets(load, sdk, writte
     assert client.of == "traced(plug)"
     assert await c.resolve(sdk.Client) is client
     assert await c.call(needing(sdk.Client)) == [client]
-    await c.aclose()
 
 
 async def test_it_can_have_other_needs(load, sdk):
@@ -133,22 +130,6 @@ async def test_it_wraps_the_one_that_the_layers_chose(load, sdk):
     c = app()
     c.provide(sdk.Client, sdk.Client("value"))
     assert (await c.resolve(sdk.Client)).of == "w(value)"
-
-
-async def test_a_value_is_not_closed_and_its_wrapper_is(load, sdk):
-    load(
-        "acme_app",
-        "from collections.abc import Iterator",
-        "@wrap\ndef traced(client: Client) -> Iterator[Client]:",
-        "    yield Traced(client)",
-        "    SEEN.append('closed')",
-    )
-    c, value = app(), sdk.Client("value")
-    c.provide(sdk.Client, value)
-    assert (await c.resolve(sdk.Client)).below is value
-    await c.aclose()
-    assert sdk.SEEN == ["closed"]
-    assert (await c.resolve(sdk.Client)).below is value
 
 
 async def test_an_override_is_wrapped_by_nothing(load, sdk):
@@ -283,15 +264,18 @@ OPENS = """
 from contextlib import asynccontextmanager
 
 @{how}
-async def {name}({needs}) -> AsyncIterator[Client]:
+async def {name}({needs}) -> {of}:
     SEEN.append("{name} opened")
-    yield {gives}
-    SEEN.append("{name} closed")
+    {gives}
 """
 
 
 def opens(how: str, name: str, needs: str, gives: str) -> str:
-    source = OPENS.format(how=how, name=name, needs=needs, gives=gives)
+    shared = "SESSION" in how or how == "provide"
+    of = "Client" if shared else "AsyncIterator[Client]"
+    gives = f"return {gives}" if shared else f"yield {gives}"
+    gives += "" if shared else f"\n    SEEN.append('{name} closed')"
+    source = OPENS.format(how=how, name=name, needs=needs, gives=gives, of=of)
     return "from collections.abc import AsyncIterator\n" + source
 
 
@@ -299,14 +283,19 @@ IN_AND_OUT = ["base opened", "over opened", "over closed", "base closed"]
 OVER = opens("wrap", "over", "client: Client", "Traced(client)")
 
 
-async def test_a_singleton_is_closed_after_its_wrapper(load, sdk):
+async def test_a_singletons_wrapper_is_one_too(load, sdk):
     load("acme_plug", opens("provide", "base", "", "Client()"))
-    load("acme_app", OVER)
+    load("acme_app", wrapper("w"))
     c = app()
     clients = await asyncio.gather(*(c.resolve(sdk.Client) for _ in range(5)))
     assert len(set(clients)) == 1
-    await c.aclose()
-    assert sdk.SEEN == IN_AND_OUT
+
+
+async def test_a_wrapper_of_what_is_shared_does_not_yield(load, sdk):
+    load("acme_plug", opens("provide", "base", "", "Client()"))
+    load("acme_app", OVER)
+    with pytest.raises(TypeError, match=r"acme_app\.over .* yields.*Return it"):
+        await app().resolve(sdk.Client)
 
 
 async def test_a_transients_wrapper_lives_for_the_call(load, sdk):
@@ -327,17 +316,15 @@ async def test_a_transients_wrapper_lives_for_the_call(load, sdk):
 async def test_a_sessions_wrapper_lives_for_the_session(load, sdk):
     how = "provide(lifetime=SESSION, by=Owner)"
     load("acme_plug", opens(how, "base", "", "Client()"))
-    load("acme_app", OVER)
+    load("acme_app", wrapper("w"))
     c = app()
     c.provide(sdk.Owner, "ada")
     assert c.lifetime_of(sdk.Client) == SESSION
     first = await c.resolve(sdk.Client)
     assert await c.resolve(sdk.Client) is first
     await c.end_session("ada")
-    assert sdk.SEEN == IN_AND_OUT
     assert await c.resolve(sdk.Client) is not first
-    await c.aclose()
-    assert sdk.SEEN == IN_AND_OUT * 2
+    assert sdk.SEEN == ["base opened"] * 2
 
 
 async def test_a_wrapper_needs_nothing_that_lives_shorter(load, sdk):

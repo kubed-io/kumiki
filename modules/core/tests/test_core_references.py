@@ -47,7 +47,6 @@ OP = (
     MORE
     + """
 import asyncio
-from collections.abc import AsyncIterator
 class Plug(KubedModule): ...
 VAULT = {"op://v/a": "s3cret-a", "op://v/b": "s3cret-b"}
 @config("onepassword")
@@ -62,11 +61,10 @@ class OnePassword:
         if isinstance(VAULT[uri], Exception): raise VAULT[uri]
         return VAULT[uri]
 @provide
-async def connect(onepassword: Property[OpConfig]) -> AsyncIterator[OnePassword]:
+async def connect(onepassword: Property[OpConfig]) -> OnePassword:
     await asyncio.sleep(0)
     SEEN.append("signed in")
-    yield OnePassword(onepassword.token.get_secret_value())
-    SEEN.append("signed out")
+    return OnePassword(onepassword.token.get_secret_value())
 @reference("op")
 async def op(uri: str, client: OnePassword) -> str: return await client.read(uri)
 """
@@ -116,8 +114,6 @@ async def test_the_value_is_what_the_client_finds(op):
     assert found.user == "op://v/a"  # plain text, which doesn't say that it follows
     assert plug.SEEN == ["signed in", "op://v/a"]
     assert "s3cret" not in repr(found)
-    await app.container.aclose()
-    assert plug.SEEN[-1] == "signed out"
 
 
 def test_from_a_file_a_flag_and_an_env_var_in_a_whole_run(op, tmp_path, capsys):

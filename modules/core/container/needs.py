@@ -42,7 +42,7 @@ class Needs(dict[str, Any]):
     async def fill(self) -> dict[str, Any]:
         """What to call the function with, beside what is ``left``. What lives for one
         call is closed with the one that is open: ``async with container.in_call()``.
-        With none open it stays until the container closes."""
+        With none open, what has to be closed is an error."""
         box, function, filled = self.container, self.function, {}
         while self._keys:
             name, asked = next(iter(self._keys.items()))

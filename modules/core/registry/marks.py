@@ -87,7 +87,7 @@ def marked(cls: type) -> list[tuple[str, Mark]]:
     each with its name."""
     if cls not in _MARKED:
         found: dict[Any, tuple[str, Mark]] = {}
-        for name in own_names(cls):
+        for name in own_names(cls) if _has_a_mark(cls) else ():
             for each in marks_of(cls, name):
                 found[each.kind, each.label or (name,)] = name, each
         for name, each in found.values():
@@ -95,6 +95,18 @@ def marked(cls: type) -> list[tuple[str, Mark]]:
                 _check_two_traits(cls, each, name)
         _MARKED[cls] = list(found.values())
     return _MARKED[cls]
+
+
+def _has_a_mark(cls: type) -> bool:
+    """Whether there is any, which there isn't on most classes that every app asks
+    about."""
+    for base in cls.__mro__:
+        for member in vars(base).values():
+            inner = member.__func__ if is_static(member) else member
+            own = getattr(inner, "__dict__", None)
+            if isinstance(own, dict) and MARKS in own:
+                return True
+    return any(map(_has_a_mark, getattr(cls, TRAITS, ())))
 
 
 def _check_two_traits(cls: type, mark: Mark, chosen: str) -> None:

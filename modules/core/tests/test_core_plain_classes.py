@@ -102,7 +102,7 @@ async def test_a_registered_factory_can_need_one():
     assert type(await c.resolve(Records)) is Hub
 
 
-async def test_what_it_opens_is_closed(written):
+async def test_one_that_can_be_entered_is_handed_out_as_it_is(written):
     module = written.load(
         "acme_app",
         """
@@ -117,8 +117,7 @@ async def test_what_it_opens_is_closed(written):
     )
     c = Container()
     await c.call(module.ask)
-    await c.aclose()
-    assert module.SEEN == ["opened", "closed"]
+    assert module.SEEN == []
 
 
 async def test_two_that_need_each_other_are_told_the_loop(written):

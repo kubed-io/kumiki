@@ -462,7 +462,7 @@ def other(): ...
     lines = [line[25:] for line in capsys.readouterr().err.splitlines()]
     assert lines[:3] == [
         "INFO kubed.core: acme 1.2 serves Lines",
-        "INFO kubed.core: nothing has started the worker poll, the worker other",
+        "INFO kubed.core: nothing has started the workers poll and other",
         "INFO kubed.core: stopping Lines: it was told to",
     ]
     assert re.fullmatch(

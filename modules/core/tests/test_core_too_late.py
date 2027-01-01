@@ -32,7 +32,7 @@ async def test_the_container_refuses_to_replace_what_it_built(how, ask):
     assert await c.resolve(Thing) is built
 
 
-async def test_what_is_not_built_can_be_replaced_and_so_can_it_after_a_close():
+async def test_what_is_not_built_can_be_replaced_and_what_is_built_can_not():
     class Thing: ...
 
     c = Container()
@@ -45,9 +45,8 @@ async def test_what_is_not_built_can_be_replaced_and_so_can_it_after_a_close():
         await c.resolve(Thing)
     c.register(Thing, Recipe(Thing, SINGLETON))
     await c.resolve(Thing)
-    await c.aclose()
-    c.provide(Thing, "another")
-    assert await c.resolve(Thing) == "another"
+    with pytest.raises(RuntimeError, match="Thing is built already"):
+        c.provide(Thing, "another")
 
 
 async def test_it_is_refused_while_it_is_built():

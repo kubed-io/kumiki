@@ -6,7 +6,6 @@ pydantic.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Annotated, Any
 
 from kubed.core import (
@@ -51,21 +50,19 @@ class HttpModule(KubedModule):
         quiet("kubed.http.requests", at_debug=True)
 
     @provide(symbol=Annotated[Server, Label("http")])
-    async def http(self) -> AsyncIterator[HttpServer | None]:
+    async def http(self) -> HttpServer | None:
         """None when there is nothing to serve over HTTP, so that an app with workers
         alone opens no port because this is installed. It is known only now: a hook
         before the command can still have loaded a module with endpoints."""
         for_probes = self._for_probes()
         if not (for_probes or self._wanted()):
-            yield None
-            return
-        from .serving.server import opened
+            return None
+        from .serving.server import made
 
         box = self.container
         settings: Any = await box.get(Property, "server")
         run = await box.get(Run)
-        async with opened(box, settings, run, for_probes=for_probes) as server:
-            yield server
+        return await made(box, settings, run, for_probes=for_probes)
 
     def _wanted(self) -> bool:
         """Whether there is an endpoint, or somebody who may put something in."""

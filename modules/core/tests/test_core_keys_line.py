@@ -418,7 +418,6 @@ async def test_a_reload_declares_it_again(make):
     assert await value(app, "description") == "nothing yet"
     importlib.reload(module)
     assert await value(app, "description") == "nothing yet"
-    await app.container.aclose()
     assert (await app.container.get(module.Page)).description == "nothing yet"
 
 

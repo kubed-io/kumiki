@@ -205,17 +205,21 @@ async def test_one_that_takes_no_note_is_still_the_error():
 async def test_what_fails_while_it_opens_was_being_built_and_while_it_closes_not():
     from contextlib import asynccontextmanager
 
+    from kubed.core import TRANSIENT
+
     @asynccontextmanager
-    async def opened(fails_at: str):
-        if fails_at == "open":
-            raise NotFound("open")
+    async def opened():
         yield Client()
         raise NotFound("close")
 
-    for when, building in (("open", "Client"), ("close", None)):
+    def fails() -> Client:
+        raise NotFound("open")
+
+    for when, made in (("open", fails), ("close", opened)):
         container = Container()
-        container.register(Client, Recipe(lambda when=when: opened(when), SINGLETON))
+        lifetime = TRANSIENT if when == "close" else SINGLETON
+        container.register(Client, Recipe(made, lifetime))
         with pytest.raises(NotFound, match=when) as raised:
-            await container.resolve(Client)
-            await container.aclose()
-        assert raised.value.building == building
+            async with container.in_call():
+                await container.resolve(Client)
+        assert raised.value.building == ("Client" if when == "open" else None)

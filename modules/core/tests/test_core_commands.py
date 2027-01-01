@@ -172,7 +172,6 @@ async def test_code_calls_it_without_knowing_what_it_is(make):
     assert (
         await (await box.get(Command, "deploy"))(name="a") == "main/service/a, main ok"
     )
-    await box.aclose()
 
 
 def test_a_command_gets_another_by_a_word_and_runs_it(make):
@@ -314,7 +313,6 @@ async def test_a_class_of_commands_is_there_for_everybody(written, make):
     box = app.container
     assert await (await box.get(Command, "mine go"))() == "Mine"
     assert await (await box.get(Command, "other go"))() == "Svc"
-    await box.aclose()
 
 
 @pytest.mark.parametrize(
@@ -388,7 +386,6 @@ async def test_what_takes_from_the_line_is_for_one_call(make):
         assert await box.get(module.Ecs) is not service.ecs
     assert await box.get(module.Client) is await box.get(module.Client)
     assert await one("a") == "main/a"
-    await box.aclose()
 
 
 def test_a_signal_breaks_into_a_command_that_is_not_async(tmp_path):

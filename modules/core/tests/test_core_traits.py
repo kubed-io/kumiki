@@ -19,7 +19,7 @@ import abc
 from dataclasses import dataclass
 from typing import Annotated, Protocol
 from kubed.config import Field
-from kubed.core import Host, Stopping, command, commands, hook, provide, trait_of, traits
+from kubed.core import Host, after, command, commands, provide, trait_of, traits
 NAME = Annotated[str, Field(arg="name")]
 SEEN = []
 
@@ -147,7 +147,6 @@ class Thing:
         "noon",
     )
     assert app.container.build_now(module.Thing).age() == "noon"
-    await app.container.aclose()
 
 
 def test_a_trait_belongs_to_one_object(make):
@@ -259,7 +258,7 @@ def test_a_hook_of_a_trait_is_one_of_the_class(make, capsys):
     app, _ = make("""
 class Flushed:
     def __init__(self, of: Host[object]): ...
-    @hook(Stopping)
+    @after("thing go")
     def flush(self): print("flushed")
 @commands
 @traits(Flushed)
@@ -268,7 +267,7 @@ class Thing:
     def go(self): return "gone"
 """)
     once(app, "thing", "go")
-    assert capsys.readouterr().out == "gone\nflushed\n"
+    assert capsys.readouterr().out == "flushed\ngone\n"
 
 
 LOGS = """
@@ -348,7 +347,6 @@ async def test_what_works_on_a_trait_gets_everything_that_has_it(written, make):
     assert lasagna.eat() == "eaten"
     assert trait_of(lasagna, module.Pasta).cooked  # it is the one that was worked on
     assert await box.having(module.Readable) == []
-    await box.aclose()
 
 
 async def test_each_of_several_and_what_stands_for_one(make):
@@ -367,7 +365,6 @@ def two() -> Annotated[Lasagna, Label("two")]: return Lasagna()
     assert [each.of.noodles for each in await box.having(module.Pasta)] == [
         "sheets"
     ] * 2
-    await box.aclose()
 
 
 def test_a_trait_and_its_class_share_what_the_interface_names(make):
@@ -452,7 +449,6 @@ def b() -> Annotated[Twice, Label("b")]: return Twice()
         "Twice",
     ]
     assert await names(app, module.Fresh) == ["Ravioli"]
-    await app.container.aclose()
 
 
 def test_the_class_decides_what_a_command_is(make, capsys):

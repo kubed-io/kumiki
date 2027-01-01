@@ -9,20 +9,12 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
-from typing import Any, ClassVar, NamedTuple
+from typing import Any, NamedTuple
 from weakref import WeakKeyDictionary
 
 from ..registry import hooks
 from ..registry.running import Command
 from .meanings import Meanings
-
-
-@dataclass(frozen=True)
-class Stopping:
-    """The container was told to close, and nothing is closed yet."""
-
-    last_first: ClassVar[bool] = True
 
 
 class Found(NamedTuple):

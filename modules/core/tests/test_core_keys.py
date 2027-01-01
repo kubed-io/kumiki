@@ -39,8 +39,8 @@ class RabbitConfig(Config):
 class Connection:
     def __init__(self, url): self.url = url
 @provide
-def connection(rabbitmq: Property[RabbitConfig]) -> Iterator[Connection]:
-    yield Connection(rabbitmq.url)
+def connection(rabbitmq: Property[RabbitConfig]) -> Connection:
+    return Connection(rabbitmq.url)
 """
 PAGE = """
 key("description", str, "nothing yet", doc="What it is.")

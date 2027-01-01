@@ -23,8 +23,8 @@ def service(cls: type[C]) -> type[C]:
             async def migrate(self): ...
 
     One is shared by all who ask. But one that takes something from the command line, or
-    needs a class that does, is built for each call. What has to be opened and closed,
-    or stands for another type, is for ``@provide``.
+    needs a class that does, is built for each call. What
+    stands for another type is for ``@provide``.
     """
     if not inspect.isclass(cls):
         raise TypeError(

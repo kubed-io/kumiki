@@ -41,13 +41,15 @@ class Worker(ABC):
     as their trace or what was built for their request, and it goes on without them.
     """
 
-    name: str = "Worker"  # what the log calls it: its class, unless that says another
+    name: str = "Worker"  # its class's, for one that has no label
 
     _task: asyncio.Task[Any] | None = None
+    _called = ""  # in the log
     _told = False  # to stop
     _error: BaseException | None = None  # what it ended with
     _shown = False  # and whether that came out somewhere
     _awaited = False  # by somebody who raises that
+    _waits_for: Worker | None = None  # that its own work has stopped
     _started_at: traceback.StackSummary | None = None
 
     def __init_subclass__(cls, **given: Any) -> None:
@@ -93,24 +95,37 @@ class Worker(ABC):
             return await held(self.work())
 
         context, app = Context(), APP.get()
+        self._called = self._name_in(app)
         context.run(_WORKS.set, self)
         context.run(APP.set, app)
-        name = f"the worker {self.name}"
+        name = f"the worker {self._called}"
         self._task = asyncio.create_task(works(), name=name, context=context)
         self._task.add_done_callback(self._has_ended, context=context)
-        log.info("the worker %s has started", self.name)
+        log.info("the worker %s has started", self._called)
 
     async def stop(self) -> None:
         """Has it finish what it has begun, and returns when it has. One that doesn't
-        run is left as it is. From within its own work this tells it, and can't wait.
-        Whoever gives up waiting doesn't keep it from ending."""
+        run is left as it is. Whoever gives up waiting doesn't keep it from ending.
+
+        From within its own work this tells it and doesn't wait, and so it is from
+        within another worker's whose end this one waits for."""
         if not self.running:
             return
         if not self._told:
             self._told = True
             self.end()
-        if _WORKS.get() is not self:
+        if (inside := _WORKS.get()) is None:
             await self._ended()
+            return
+        last: Worker = self
+        while last is not inside and last._waits_for is not None:
+            last = last._waits_for
+        if last is not inside:  # or both would wait forever
+            inside._waits_for = self
+            try:
+                await self._ended()
+            finally:
+                inside._waits_for = None
 
     def wrong(self) -> KubedError | None:
         """Why it isn't doing its work, or None when it is. ``Checks`` asks whether the
@@ -123,6 +138,15 @@ class Worker(ABC):
         """Why it is still starting, or None. ``Checks`` asks whether the app has
         started by it."""
         return None
+
+    def _name_in(self, app: Any) -> str:
+        """What ``Workers`` has it as, which is its label."""
+        if app is None:
+            return self.name
+        from ..serving.workers import made_in
+
+        there = made_in(app.container)
+        return next((name for name, each in there if each is self), self.name)
 
     def _begin(self) -> None:  # noqa: B027 - most have nothing for it
         """What goes before it starts. When this raises, it doesn't."""
@@ -140,10 +164,10 @@ class Worker(ABC):
         if not task.cancelled():
             error = task.exception() or task.result()[1]
         elif not self._told:
-            error = RuntimeError(f"the worker {self.name} was cancelled")
+            error = RuntimeError(f"the worker {self._called} was cancelled")
         if error is None:
             how = "has stopped" if self._told else "has ended by itself"
-            log.info("the worker %s %s", self.name, how)
+            log.info("the worker %s %s", self._called, how)
             return
         app = APP.get()
         if isinstance(error, SystemExit | KeyboardInterrupt) and app is not None:
@@ -153,7 +177,7 @@ class Worker(ABC):
         if not self._awaited:
             level = level_of(error, logging.ERROR)
             said = "the worker %s has ended with an error. It was started in %s"
-            log.log(level, said, self.name, self.started_in(), exc_info=error)
+            log.log(level, said, self._called, self.started_in(), exc_info=error)
 
     def started_in(self) -> str:
         """The function, the file and the line that started it."""

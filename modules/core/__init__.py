@@ -19,7 +19,7 @@ if TYPE_CHECKING:
         CommandStarting,
         Exit,
     )
-    from .container import Container, Health, Stopping, check_clients
+    from .container import Container, Health, check_clients
     from .errors import (
         Conflict,
         Denied,
@@ -132,7 +132,6 @@ __all__ = [
     "Setting",
     "SetupError",
     "Started",
-    "Stopping",
     "Unavailable",
     "Worker",
     "Workers",
@@ -188,7 +187,7 @@ _HOMES = {
     "Logging": "logs.section",
     **dict.fromkeys(("hold", "quiet"), "logs.loggers"),
     **dict.fromkeys(_ERRORS, "errors"),
-    **dict.fromkeys(("Container", "Health", "Stopping", "check_clients"), "container"),
+    **dict.fromkeys(("Container", "Health", "check_clients"), "container"),
     **dict.fromkeys(("Group", "Implementations"), "extensions"),
     **dict.fromkeys(("Connection", "ConnectionProvider", "Connections"), "resources"),
     **dict.fromkeys(("Config", "Field"), "kubed.config"),

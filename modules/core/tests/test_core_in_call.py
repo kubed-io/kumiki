@@ -41,20 +41,15 @@ def test_the_needs_are_what_the_container_fills_and_none_is_built():
 
 
 async def test_a_session_does_not_expire_while_a_call_uses_it(monkeypatch):
-    now, closed = [0.0], []
+    now = [0.0]
     monkeypatch.setattr(module, "monotonic", lambda: now[0])
-
-    @asynccontextmanager
-    async def opened():
-        yield object()
-        closed.append(now[0])
 
     class Browser: ...
 
     who = ContextVar("who")
     container = Container()
     container.register(str, Recipe(who.get, TRANSIENT))
-    container.register(Browser, Recipe(opened, SESSION, by=str, ttl=10))
+    container.register(Browser, Recipe(Browser, SESSION, by=str, ttl=10))
 
     async def another() -> None:
         who.set("other")
@@ -66,14 +61,14 @@ async def test_a_session_does_not_expire_while_a_call_uses_it(monkeypatch):
         mine = await container.resolve(Browser)
         now[0] = 100.0
         await asyncio.create_task(another())
-        assert closed == []
+        assert len(container.sessions) == 2
         assert await container.resolve(Browser) is mine
     now[0] = 109.0  # the time counts from when the call ended
     await asyncio.create_task(another())
-    assert closed == []
+    assert mine in container.sessions[str, "one"].built.values()
     now[0] = 120.0
     await asyncio.create_task(another())
-    assert closed == [120.0, 120.0]
+    assert [who for _, who in container.sessions] == ["other"]
 
 
 async def test_a_task_that_outlives_its_call_keeps_no_session():
@@ -129,4 +124,3 @@ async def test_a_task_that_outlives_its_call_gets_nothing_of_it():
     )
     assert isinstance(given, Work)
     assert seen == ["opened", "closed"] * 2
-    await c.aclose()

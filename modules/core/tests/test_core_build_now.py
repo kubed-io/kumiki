@@ -103,13 +103,13 @@ class _Entered:
 @pytest.mark.parametrize(
     "factory",
     [_spy, partial(_spy), _Entered],
-    ids=["async callable", "partial of one", "async context manager class"],
+    ids=["async callable", "partial of one", "one that is entered for a call"],
 )
 def test_an_async_dependency_is_refused_without_calling_it(factory):
     _Entered.built = 0
     _spy.reset_mock()
     c = Container()
-    c.register(Dep, Recipe(factory, SINGLETON))
+    c.register(Dep, Recipe(factory, TRANSIENT if factory is _Entered else SINGLETON))
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         with pytest.raises(LookupError, match="needs the event loop"):

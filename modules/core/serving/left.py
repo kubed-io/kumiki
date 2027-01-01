@@ -23,5 +23,6 @@ def left_running(container: Container, app: str) -> LeftRunning | None:
     )
     for name, each in left:
         at = "".join(each._started_at.format()) if each._started_at else ""
-        error.add_note(f"{named([name])} was started here:\n{at}".rstrip())
+        told = " and told to stop, and it goes on. It was started" if each._told else ""
+        error.add_note(f"{named([name])} was started{told} here:\n{at}".rstrip())
     return error

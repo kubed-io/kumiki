@@ -103,20 +103,25 @@ def test_importing_the_core_does_not_load_the_registry():
         "def make() -> Client: return Client()",
         "async def make() -> Client: return Client()",
         "def make() -> 'Client': return Client()",
-        "def make() -> Iterator[Client]: yield Client()",
-        "def make() -> Iterator['Client']: yield Client()",
-        "def make() -> Generator[Client, None, None]: yield Client()",
-        "async def make() -> AsyncIterator[Client]: yield Client()",
-        "async def make() -> AsyncGenerator[Client, None]: yield Client()",
-        "@contextmanager\ndef make() -> Iterator[Client]: yield Client()",
-        "@asynccontextmanager\nasync def make() -> AsyncIterator[Client]: yield Client()",
-        "def make() -> AbstractContextManager[Client]: return nullcontext(Client())",
-        "def make() -> AbstractAsyncContextManager[Client]: return nullcontext(Client())",
-        "def make() -> typing.ContextManager[Client]: return nullcontext(Client())",
-        "async def make() -> AbstractContextManager[Client]: return nullcontext(Client())",
+        *[
+            "once def make() -> Iterator[Client]: yield Client()",
+            "once def make() -> Iterator['Client']: yield Client()",
+            "once def make() -> Generator[Client, None, None]: yield Client()",
+            "once async def make() -> AsyncIterator[Client]: yield Client()",
+            "once async def make() -> AsyncGenerator[Client, None]: yield Client()",
+            "once @contextmanager\ndef make() -> Iterator[Client]: yield Client()",
+            "once @asynccontextmanager\nasync def make() -> AsyncIterator[Client]: yield Client()",
+            "once def make() -> AbstractContextManager[Client]: return nullcontext(Client())",
+            "once def make() -> AbstractAsyncContextManager[Client]: return nullcontext(Client())",
+            "once def make() -> typing.ContextManager[Client]: return nullcontext(Client())",
+            "once async def make() -> AbstractContextManager[Client]: return nullcontext(Client())",
+        ],
     ],
 )
 async def test_a_factory_stands_for_what_it_gives(written, factory, future):
+    """One for a single call can open it, and then close it."""
+    how = '(lifetime="transient")' if factory.startswith("once ") else ""
+    factory = factory.removeprefix("once ")
     plug = written.load(
         "acme_gives",
         f"""{future}
@@ -127,13 +132,13 @@ from kubed.core import provide
 
 class Client: ...
 
-@provide
+@provide{how}
 {factory}
 """,
     )
     c = Container()
-    assert isinstance(await c.resolve(plug.Client), plug.Client)
-    await c.aclose()
+    async with c.in_call():
+        assert isinstance(await c.resolve(plug.Client), plug.Client)
 
 
 @pytest.mark.parametrize("kind", ["def", "async def"])
@@ -152,7 +157,7 @@ async def test_a_generator_opens_and_closes(written, kind):
 
         class Client: ...
 
-        @provide
+        @provide(lifetime="transient")
         {kind} client(url: Url) -> {of}[Client]:
             SEEN.append(type(url).__name__)
             yield Client()
@@ -160,10 +165,50 @@ async def test_a_generator_opens_and_closes(written, kind):
         """,
     )
     c = Container()
-    await c.resolve(plug.Client)
-    assert plug.SEEN == ["Url"]
-    await c.aclose()
+    async with c.in_call():
+        await c.resolve(plug.Client)
+        assert plug.SEEN == ["Url"]
     assert plug.SEEN == ["Url", "closed"]
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        "@provide\ndef make() -> Iterator[Client]: yield Client()",
+        "@provide\nasync def make() -> AsyncIterator[Client]: yield Client()",
+        "@provide\n@contextmanager\ndef make() -> Iterator[Client]: yield Client()",
+        "@provide(lifetime='session', by=str)\ndef make() -> Client: yield Client()",
+        "@client\nasync def make() -> AsyncIterator[Client]: yield Client()",
+        "class Plug(KubedModule):\n    @provide\n"
+        "    def make(self) -> Iterator[Client]: yield Client()",
+    ],
+)
+def test_what_is_shared_does_not_yield(written, factory):
+    """Nobody knows when to go on after it, so it is refused where it is written."""
+    head = "from collections.abc import AsyncIterator, Iterator\n"
+    head += "from contextlib import contextmanager\n"
+    head += "from kubed.core import KubedModule, client, provide\nclass Client: ...\n"
+    with pytest.raises(TypeError) as refused:
+        written.load("acme_yields", head + factory)
+    said = str(refused.value)
+    assert "acme_yields" in said and "make (" in said
+    assert "Return it, and close it in a command or a hook of the app" in said
+
+
+async def test_what_is_shared_gives_no_context_manager(written):
+    plug = written.load(
+        "acme_gives",
+        """
+        from contextlib import AbstractAsyncContextManager, nullcontext
+        from kubed.core import provide
+        class Client: ...
+        @provide
+        def make() -> AbstractAsyncContextManager[Client]: return nullcontext(Client())
+        """,
+    )
+    with pytest.raises(LookupError, match="return what is inside it"):
+        await Container().resolve(type("Other", (), {"__init__": lambda s, a: None}))
+    assert plug
 
 
 async def test_the_symbol_can_be_given(written):
@@ -181,7 +226,7 @@ async def test_the_symbol_can_be_given(written):
 
         @provide(symbol=Client)
         def client():
-            yield Client()
+            return Client()
 
         @provide(symbol=Annotated[Store, Label("files")])
         class Files(Store): ...
@@ -295,7 +340,7 @@ UNREADABLE = """
     @provide
     def says_nothing(): ...
 
-    @provide
+    @provide(lifetime="transient")
     def not_an_iterator() -> Other:
         yield Other()
 

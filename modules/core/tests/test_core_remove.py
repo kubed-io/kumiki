@@ -455,9 +455,6 @@ async def test_what_is_built_stays_as_it_is(sdk, how, lifetime):
     c.move(sdk.Client, "b", "z")  # which nobody has
     c.remove(sdk.Client, "z")
     assert c.names(sdk.Client) == ["a"]
-    await c.aclose()
-    c.remove(sdk.Client, "a")
-    assert c.names(sdk.Client) == []
 
 
 @pytest.mark.parametrize("lifetime", [SINGLETON, SESSION])
@@ -481,7 +478,6 @@ async def test_what_is_being_built_stays_as_it_is(sdk, lifetime):
     assert (await asking).of == "slow"
     with pytest.raises(TooLate, match="is built already"):
         c.remove(sdk.Client, "a")
-    await c.aclose()
 
 
 async def test_one_that_changes_what_the_type_alone_stood_for(make, sdk):
@@ -504,8 +500,7 @@ async def test_a_file_of_the_app_that_comes_late(make, load, sdk, what, did):
     with pytest.raises(TooLate, match=said):
         await app.container.get(sdk.Client, "a")
     assert await of(app, sdk.Client, "b") == "b"
-    await app.container.aclose()  # and from here on it is as the file says
-    assert "a" not in app.container.names(sdk.Client)
+    assert "a" not in again(app).container.names(sdk.Client)
 
 
 @pytest.mark.parametrize("where", ["file", "on_load"])
@@ -598,22 +593,19 @@ async def test_a_module_that_is_loaded_while_something_is_built(
     assert "'b' goes on" in caplog.text
 
 
-async def test_by_two_labels_at_once_it_is_built_and_closed_once(make, sdk):
+async def test_by_two_labels_at_once_it_is_built_once(make, sdk):
     source = """
 import asyncio
-from collections.abc import AsyncIterator
 class Plug(KubedModule): ...
 @provide
-async def a() -> AsyncIterator[A]:
+async def a() -> A:
     await asyncio.sleep(0.01)
-    yield Client("a")
-    BUILT.append("closed")
+    return Client("a")
 """
     app = make("move(Client, 'a', 'x')", plug=source)
     asked = [app.container.get(sdk.Client, label) for label in "axax"]
     assert len({id(each) for each in await asyncio.gather(*asked)}) == 1
-    await app.container.aclose()
-    assert sdk.BUILT == ["a", "closed"]
+    assert sdk.BUILT == ["a"]
 
 
 def test_with_no_loop(sdk):

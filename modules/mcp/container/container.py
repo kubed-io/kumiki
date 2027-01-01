@@ -1,5 +1,6 @@
-"""The container, from ``kubed.core.container``, and what QuickMCP adds to it: its
-serving and worker lookups, and its hint for an unregistered ``Docket``."""
+"""The container, from ``kubed.core.container``, and what QuickMCP adds to it: it closes
+what it made, and has the serving and worker lookups and the hint for an unregistered
+``Docket``."""
 
 from __future__ import annotations
 
@@ -7,7 +8,9 @@ import weakref
 from contextvars import ContextVar
 from typing import Any
 
-from kubed.core import SESSION, SINGLETON, TRANSIENT, Container, Recipe, name_of
+from kubed.core import SESSION, SINGLETON, TRANSIENT, Recipe, name_of
+
+from .closing import Container
 
 __all__ = [
     "SERVING",

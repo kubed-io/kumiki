@@ -93,5 +93,6 @@ def check_called_once(function: Any, where: str) -> None:
     if inspect.isgeneratorfunction(inner) or inspect.isasyncgenfunction(inner):
         raise TypeError(
             f"{name_of(function)} yields, and {where} is for what is called and ends: "
-            "what opens and closes something is for @provide"
+            "what opens something for a call and closes it is for "
+            '@provide(lifetime="transient")'
         )

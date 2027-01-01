@@ -30,7 +30,6 @@ class Mail(Broker):
 """
 HEAD = """
 from __future__ import annotations
-from collections.abc import AsyncIterator
 from typing import Annotated
 from broker_sdk import SEEN, Broker, Mail
 from kubed.core import (
@@ -42,9 +41,8 @@ PLUG = """
 class Plug(KubedModule): ...
 key("url", str, "broker")
 @client(ping="ping")
-async def broker(url: Property[str]) -> AsyncIterator[Broker]:
-    yield Broker(url)
-    SEEN.append(f"close {url}")
+async def broker(url: Property[str]) -> Broker:
+    return Broker(url)
 @client
 def mail() -> Mail: return Mail("mail")
 """
@@ -94,9 +92,7 @@ async def test_it_is_the_same_thing_as_by_its_type(make, sdk):
     assert broker is await box.get(sdk.Broker)
     mail = await box.get(Client, "mail")
     assert mail is await box.get(sdk.Mail) is await box.get(Client, "mail")
-    assert sdk.SEEN == ["open broker", "open mail", "enter mail"]
-    await box.aclose()
-    assert sdk.SEEN[3:] == ["leave mail", "close broker"]
+    assert sdk.SEEN == ["open broker", "open mail"]
 
 
 async def test_a_modules_count_once_it_is_loaded(make, written, sdk):
@@ -121,7 +117,7 @@ async def test_a_method_of_a_module(make, sdk):
     plug = """
 class Plug(KubedModule):
     @client(ping="ping")
-    async def broker(self) -> AsyncIterator[Broker]: yield Broker("mine")
+    async def broker(self) -> Broker: return Broker("mine")
 """
     app = make(plug=plug)
     assert app.container.names(Client) == ["broker"]
@@ -216,9 +212,7 @@ def go(): SEEN.append("go")
 """
     assert await asyncio.to_thread(make(source).run, "go") == 0
     at = sdk.SEEN.index("go")
-    assert sorted(sdk.SEEN[:at]) == [
-        *("enter mail", "open broker", "open mail", "slow"),
-    ]
+    assert sorted(sdk.SEEN[:at]) == ["open broker", "open mail", "slow"]
 
 
 # -- with an @each -------------------------------------------------------------------------
@@ -355,7 +349,7 @@ async def test_a_fake_is_asked_too(make, sdk):
 
 
 async def test_a_client_that_is_down_fails_whoever_asks_and_not_the_check(make, sdk):
-    plug = PLUG.replace("yield Broker(url)", "raise Unavailable('down'); yield")
+    plug = PLUG.replace("return Broker(url)", "raise Unavailable('down')")
     box = make(plug="from kubed.core import Unavailable\n" + plug).container
     with pytest.raises(Unavailable):
         await box.get(Client, "broker")

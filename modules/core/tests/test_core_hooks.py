@@ -5,13 +5,12 @@ from __future__ import annotations
 import asyncio
 import importlib
 from collections.abc import Iterator
-from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from itertools import permutations
 
 import pytest
 
-from kubed.core import SESSION, TRANSIENT, Container, Recipe, Stopping, hook
+from kubed.core import SESSION, TRANSIENT, Container, Draining, Recipe, hook
 from kubed.core.errors import Miswired
 
 pytestmark = pytest.mark.unit
@@ -19,7 +18,7 @@ pytestmark = pytest.mark.unit
 HEAD = """
 from __future__ import annotations
 from acme_sdk import SEEN, Listening, Registry
-from kubed.core import Stopping, hook, provide
+from kubed.core import Draining, hook, provide
 """
 SDK = """
 from dataclasses import dataclass
@@ -218,18 +217,18 @@ async def test_a_moment_with_no_hook_is_told_to_nobody():
 @pytest.mark.parametrize(
     "order", list(permutations(["acme_app.a", "plug_a", "plug_b"]))
 )
-@pytest.mark.parametrize("moment", ["Listening", "Stopping"])
+@pytest.mark.parametrize("moment", ["Listening", "Draining"])
 async def test_the_layer_gives_the_order_and_not_the_loading(
     written, sdk, order, moment
 ):
     for module in order:
         written.load(module, HEAD + says(module, moment) + says("then", moment, "b"))
     container = Container(app="acme_app")
-    first = Stopping if moment == "Stopping" else sdk.Listening
+    first = Draining if moment == "Draining" else sdk.Listening
     container.hook(first, lambda: sdk.SEEN.append("run"))
-    await container.tell(Stopping() if moment == "Stopping" else sdk.Listening(1))
+    await container.tell(Draining() if moment == "Draining" else sdk.Listening(1))
     expected = ["run", "plug_a", "then", "plug_b", "then", "acme_app.a", "then"]
-    assert (expected[::-1] if moment == "Stopping" else expected) == sdk.SEEN
+    assert (expected[::-1] if moment == "Draining" else expected) == sdk.SEEN
 
 
 async def test_a_module_that_a_hook_loads_still_comes_before_the_app(written, sdk):
@@ -358,14 +357,14 @@ async def test_one_method_can_hook_two_moments():
 
     class Two:
         @hook(Told)
-        @hook(Stopping)
+        @hook(Draining)
         def both(self) -> None:
             seen.append("both")
 
     container = holding(Two)
     await container.resolve(Two)
     await container.tell(Told())
-    await container.aclose()
+    await container.tell(Draining())
     assert seen == ["both", "both"]
 
 
@@ -381,64 +380,6 @@ async def test_an_object_that_answers_for_any_name_has_no_hooks():
 
     container.provide(Holder, Holder())
     await container.tell(Told())
-
-
-# -- stopping (RULE-44) ----------------------------------------------------------------
-
-
-async def test_stopping_is_told_before_anything_closes():
-    seen = []
-
-    class Waits:
-        @hook(Stopping)
-        async def release(self) -> None:
-            seen.append(("release", container.closing))
-
-    async def waits():
-        yield Waits()
-        seen.append(("closed", container.closing))
-
-    container = Container()
-    container.register(Waits, Recipe(asynccontextmanager(waits), "singleton"))
-    await container.resolve(Waits)
-    await container.aclose()
-    assert seen == [("release", False), ("closed", True)]
-
-
-@pytest.mark.parametrize("how", ["fails", "cancelled"])
-async def test_everything_closes_when_stopping_goes_wrong(how):
-    seen, waits = [], asyncio.Event()
-
-    @asynccontextmanager
-    async def needed():
-        yield Needed()
-        seen.append("closed")
-
-    async def wrong() -> None:
-        waits.set()
-        if how == "fails":
-            raise ValueError
-        await asyncio.Event().wait()
-
-    container = Container()
-    container.register(Needed, Recipe(needed, "singleton"))
-    await container.resolve(Needed)
-    container.hook(Stopping, wrong)
-    closing = asyncio.create_task(container.aclose())
-    await waits.wait()
-    if how == "cancelled":
-        closing.cancel()
-    with pytest.raises((ExceptionGroup, asyncio.CancelledError)):
-        await closing
-    assert seen == ["closed"]
-    assert not container.stopping
-
-
-async def test_a_hook_that_closes_the_container_does_not_wait_for_itself():
-    container = Container()
-    container.hook(Stopping, container.aclose)
-    async with asyncio.timeout(5):
-        await container.aclose()
 
 
 # -- what is refused where it is written -----------------------------------------------

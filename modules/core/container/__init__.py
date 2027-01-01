@@ -5,7 +5,6 @@ from __future__ import annotations
 from ..registry.symbols import SESSION, SINGLETON, TRANSIENT, Recipe, name_of
 from .clients import Health, check_clients
 from .container import Container
-from .hooks import Stopping
 
 __all__ = [
     "SESSION",
@@ -14,7 +13,6 @@ __all__ = [
     "Container",
     "Health",
     "Recipe",
-    "Stopping",
     "check_clients",
     "name_of",
 ]

@@ -95,15 +95,19 @@ class Classifier(Recorded):
         made = self.made
         if inspect.isclass(made):
             return symbol_of(made if self.given is None else self.given), made
-        inner = inspect.unwrap(made)
-        yields = inspect.isgeneratorfunction(inner) or inspect.isasyncgenfunction(inner)
+        inner, waits = inspect.unwrap(made), yields(made)
         gives, origin = self.given, None
         if gives is None:
             gives = returned(made)
             origin = typing.get_origin(gives)
-            if origin in _OPENS or (yields and origin in _YIELDS):
+            if origin in _OPENS and self._how[0] != TRANSIENT and not self.wraps:
+                raise TypeError(
+                    "it gives a context manager, and what is shared isn't entered by "
+                    "anybody: return what is inside it"
+                )
+            if origin in _OPENS or (waits and origin in _YIELDS):
                 gives = typing.get_args(gives)[0]
-            elif yields:
+            elif waits:
                 raise TypeError("it yields, and its return type is no Iterator[...]")
             if gives is None:
                 raise TypeError("it has no return type")
@@ -188,10 +192,16 @@ def provide(
 ) -> Any:
     """Registers a class, or a function that makes something, with every container.
 
-    It stands for the class, or for what the function's return type names: for one that
-    yields, what is inside its ``Iterator``. What is before the ``yield`` opens it, and
-    what is after closes it. ``symbol`` says it when that can't. A ``session`` is kept
-    for each value of ``by``, until it goes unused for ``ttl`` seconds.
+    It stands for the class, or for what the function's return type names. ``symbol``
+    says it when that can't. What it makes is shared by all who ask for it, and the
+    container ends none of it: what has to be closed is closed by the app, in a command
+    or a hook that needs it. A ``session`` is kept for each value of ``by``, until it
+    goes unused for ``ttl`` seconds.
+
+    A ``transient`` is made for one call, such as a request. It can ``yield``, with an
+    ``Iterator`` as its return type: what is before that opens it, and what is after
+    closes it when the call ends. A class that is an async context manager is entered
+    for the call.
     """
     if lifetime not in (SINGLETON, SESSION, TRANSIENT):
         raise ValueError(f"no lifetime is called {lifetime!r}")
@@ -204,6 +214,8 @@ def provide(
         if _in_a_class_body(made):
             return _Method(made, (symbol, lifetime, by, ttl))
         _check(made, "@provide")
+        if lifetime != TRANSIENT and yields(made):
+            raise TypeError(shared_and_yields(made))
         CLASSIFIERS.append(Classifier(made, symbol, lifetime, by, ttl))
         return made
 
@@ -219,8 +231,8 @@ def wrap(made: Any = None, /, *, symbol: Any = None) -> Any:
 
     What it gives says the symbol, as with ``provide``, and a class says it by
     ``symbol``. Its parameter of that symbol gets the one below, whoever registered it,
-    and everyone else gets what this gives (RULE-36). It lives as long as the one below,
-    and is closed before it. A module's go inside the app's. Within a layer the files
+    and everyone else gets what this gives (RULE-36). It lives as long as the one below.
+    A module's go inside the app's. Within a layer the files
     go by name, and in a file each goes around those that are written before it.
     """
 
@@ -235,6 +247,22 @@ def wrap(made: Any = None, /, *, symbol: Any = None) -> Any:
         return made
 
     return record if made is None else record(made)
+
+
+def yields(factory: Any) -> bool:
+    """Whether ``factory`` waits at a ``yield`` for somebody to come back to it."""
+    inner = inspect.unwrap(factory)
+    return inspect.isgeneratorfunction(inner) or inspect.isasyncgenfunction(inner)
+
+
+def shared_and_yields(factory: Any) -> str:
+    """What is wrong with that, when what it makes is kept for all."""
+    return (
+        f"{place_of(factory)} yields, and what it makes is shared by all who ask for "
+        "it, so nobody knows when to go on after the yield. Return it, and close it "
+        "in a command or a hook of the app that needs it. What is made for one call, "
+        'with lifetime="transient", can yield'
+    )
 
 
 def _in_a_class_body(made: Any) -> bool:
@@ -264,6 +292,8 @@ class _Method:
     ) -> None:
         """``also`` gives one more thing to register, out of what makes this one."""
         self.function, self.how = function, (how, also)
+        if how[1] != TRANSIENT and yields(function):
+            raise TypeError(shared_and_yields(function))
 
     def __set_name__(self, owner: type, name: str) -> None:
         if not getattr(owner, "__kubed_module__", False):

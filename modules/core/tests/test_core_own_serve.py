@@ -18,8 +18,7 @@ pytestmark = pytest.mark.unit
 
 HEAD = """
 from __future__ import annotations
-import asyncio, sys, time
-from collections.abc import AsyncIterator
+import asyncio, collections.abc, sys, time
 from kubed.core import (
     App, Command, CommandEnded, Container, Exit, KubedError, Run, Server,
     Unavailable, Workers, after, before, command, commands, provide, worker,
@@ -29,10 +28,9 @@ SEEN = []
 class Db: ...
 
 @provide
-async def db() -> AsyncIterator[Db]:
+async def db() -> Db:
     SEEN.append("open")
-    yield Db()
-    SEEN.append("closed")
+    return Db()
 """
 # Serves until it is told to, and then has a round to finish.
 ROUND = """
@@ -74,7 +72,7 @@ def test_a_method_has_its_own_before_and_after(make, caplog):
     app, module = make(ROUND, FLOW)
     caplog.set_level("INFO", logger="kubed.core")
     assert once(app, "serve") == 0
-    assert module.SEEN == ["open", "before", "tick", "tock", "after", "closed"]
+    assert module.SEEN == ["open", "before", "tick", "tock", "after"]
     serves, started, stopping, ended, stopped = caplog.messages
     assert serves == "acme 1 serves the worker tick"
     assert started == "the worker tick has started"
@@ -96,8 +94,8 @@ def test_it_can_have_any_name_and_be_a_phase_among_others(make):
         """,
     )
     assert [once(app, each) for each in ("up", "up", "clean")] == [0, 0, 0]
-    one = ["open", "tick", "tock", "after", "closed"]
-    assert [*one, *one, "open", "clean", "closed"] == module.SEEN
+    one = ["tick", "tock", "after"]
+    assert ["open", *one, *one, "clean"] == module.SEEN
 
 
 def test_what_it_calls_afterwards_runs_too(make):
@@ -116,7 +114,7 @@ def test_what_it_calls_afterwards_runs_too(make):
         """,
     )
     assert once(app, "up") == 0
-    assert module.SEEN[-3:] == ["clean", 0, "closed"]
+    assert module.SEEN[-2:] == ["clean", 0]
 
 
 PIPE = """
@@ -147,7 +145,7 @@ def test_a_transient_lives_for_all_of_it(make):
         """
         class Lease: ...
         @provide(lifetime="transient")
-        async def lease() -> AsyncIterator[Lease]:
+        async def lease() -> collections.abc.AsyncIterator[Lease]:
             yield Lease()
             SEEN.append("lease closed")
         @command
@@ -157,7 +155,7 @@ def test_a_transient_lives_for_all_of_it(make):
         """,
     )
     assert once(app, "serve") == 0
-    assert module.SEEN == ["open", "tick", "tock", "after", "lease closed", "closed"]
+    assert module.SEEN == ["open", "tick", "tock", "after", "lease closed"]
 
 
 def test_a_server_that_ends_by_itself_has_an_after(make):
@@ -172,7 +170,7 @@ def test_a_server_that_ends_by_itself_has_an_after(make):
         """,
     )
     assert once(app, "serve") == 0
-    assert module.SEEN == ["open", "before", "end of input", "after", "closed"]
+    assert module.SEEN == ["open", "before", "end of input", "after"]
 
 
 # -- more than once, and beside something else -----------------------------------------
@@ -192,7 +190,7 @@ def test_serving_again_after_the_stop_returns_at_once(make):
         """,
     )
     assert once(app, "twice") == 0
-    assert module.SEEN == ["open", "tick", "tock", "after", "closed"]
+    assert module.SEEN == ["open", "tick", "tock", "after"]
 
 
 def test_a_server_does_not_serve_twice_at_once(make):
@@ -225,7 +223,7 @@ def test_what_runs_beside_it_ends_with_it(make):
         """,
     )
     assert once(app, "both") == 0
-    assert module.SEEN == ["open", "tick", "tock", "closed"]
+    assert module.SEEN == ["open", "tick", "tock"]
 
 
 def test_a_timeout_around_it_cuts_it_off_before_it_goes_on(make):
@@ -241,7 +239,7 @@ def test_a_timeout_around_it_cuts_it_off_before_it_goes_on(make):
             except TimeoutError: SEEN.append("on")
     """)
     assert once(app, "brief") == 0
-    assert module.SEEN == ["open", "cut", "on", "closed"]
+    assert module.SEEN == ["open", "cut", "on"]
 
 
 # -- errors ----------------------------------------------------------------------------
@@ -258,7 +256,7 @@ def test_an_error_before_serves_nothing(make):
     )
     with pytest.raises(KubedError, match="no answer"):
         once(app, "serve")
-    assert module.SEEN == ["open", "closed"]
+    assert module.SEEN == ["open"]
 
 
 def test_an_error_within_comes_out_of_it_and_finally_still_runs(make):
@@ -304,14 +302,14 @@ def test_an_error_after_is_the_one_that_comes_out(make):
     )
     with pytest.raises(KubedError, match="no answer"):
         once(app, "serve")
-    assert module.SEEN == ["open", "tick", "tock", "closed"]
+    assert module.SEEN == ["open", "tick", "tock"]
 
 
 def test_with_nothing_to_go_on_with_it_says_so(make):
     app, module = make(FLOW)
     with pytest.raises(LookupError, match="there is no worker to run"):
         once(app, "serve")
-    assert module.SEEN == ["open", "before", "closed"]
+    assert module.SEEN == ["open", "before"]
 
 
 @pytest.mark.parametrize("deaf", [False, True])
@@ -334,17 +332,14 @@ def test_what_comes_after_has_the_time_that_is_left(make, deaf):
         once(app, "serve")
     assert time.monotonic() - began < 0.8
     cut = [] if deaf else ["cut"]
-    assert module.SEEN[:5] == ["open", "tick", "tock", True, *cut, "closed"][:5]
-    assert "closed" in module.SEEN
+    assert ["open", "tick", "tock", True, *cut] == module.SEEN
 
 
 # -- a whole process, and its signals --------------------------------------------------
 
 PROCESS = """
 @command
-async def nomore(workers: Workers, box: Container):
-    await workers.stop_all()
-    await box.aclose()
+async def nomore(workers: Workers): await workers.stop_all()
 SEEN = type("Said", (), {"append": staticmethod(lambda what: print(what, flush=True))})
 def main():
     app = App("acme", version="1", stop_within=2)
@@ -394,7 +389,7 @@ def clean(): SEEN.append("clean")
 
 def test_a_signal_ends_the_serving_and_the_next_phase_runs(signalled):
     said, code = signalled(WAITS + FLOW, "serve", "clean", at=("up",))
-    assert said == ["open", "before", "up", "after", "clean", "closed"]
+    assert said == ["open", "before", "up", "after", "clean"]
     assert code == 0
 
 
@@ -448,5 +443,5 @@ def test_a_signal_to_another_thread_is_heard(signalled):
     """
     began = time.monotonic()
     said, code = signalled(textwrap.dedent(source) + FLOW, "serve", at=())
-    assert (said, code) == (["open", "before", "after", "closed"], 0)
+    assert (said, code) == (["open", "before", "after"], 0)
     assert time.monotonic() - began < 10

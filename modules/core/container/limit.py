@@ -1,4 +1,4 @@
-"""One time limit for all of stopping, whatever hangs (RULE-46).
+"""One time limit for what goes on after an app was told to stop (RULE-46).
 
 Each step may take half of the time that is left, so there is always some for the next.
 """
@@ -42,14 +42,14 @@ class Limit:
 
 async def held(awaitable: Awaitable[Any]) -> tuple[Any, BaseException | None]:
     """What ``awaitable`` gives, and how it left: when a ``SystemExit`` gets out of a
-    task, asyncio ends the loop there and then, with nothing closed."""
+    task, asyncio ends the loop there and then."""
     try:
         return await awaitable, None
     except (SystemExit, KeyboardInterrupt) as leaving:
         return None, leaving
 
 
-# Set while an app stops: closing by hand has no limit.
+# Set once an app was told to stop. What goes on without that has no limit.
 LIMIT: ContextVar[Limit | None] = ContextVar("kubed_core_limit", default=None)
 
 

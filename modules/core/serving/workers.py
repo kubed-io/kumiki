@@ -220,4 +220,5 @@ def unseen(container: Container) -> list[BaseException]:
 
 
 def named(names: Iterable[str]) -> str:
-    return ", ".join(f"the worker {each}" for each in names)
+    *some, last = names
+    return f"the workers {', '.join(some)} and {last}" if some else f"the worker {last}"

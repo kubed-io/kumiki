@@ -88,10 +88,7 @@ def make(written):
 async def server_of(app):
     server = FastMCP(app.name, mask_error_details=True)
     assert await assembled(app.container, server)
-    try:
-        yield server
-    finally:
-        await app.container.aclose()
+    yield server
 
 
 @asynccontextmanager
@@ -141,7 +138,6 @@ async def test_a_client_gets_what_quickmcp_gives_it(make, written, mode) -> None
     new = FastMCP("acme", version="1", mask_error_details=True)
     assert await assembled(app.container, new)
     assert await all_of(new) == await all_of(old.server)
-    await app.container.aclose()
 
 
 async def test_a_modules_folder_is_beside_the_apps_and_can_be_removed(

@@ -10,7 +10,6 @@ from kubed.core.errors import Missing
 pytestmark = pytest.mark.unit
 
 MAIN = """
-from collections.abc import AsyncIterator
 from typing import Annotated
 from kubed.config import Field
 from kubed.core import (
@@ -21,10 +20,9 @@ SEEN = []
 NAME = Annotated[str, Field(arg="name")]
 class Db: ...
 @provide
-async def db() -> AsyncIterator[Db]:
+async def db() -> Db:
     SEEN.append("opened")
-    yield Db()
-    SEEN.append("closed")
+    return Db()
 @command
 def start(db: Db): SEEN.append("start")
 @command
@@ -213,4 +211,3 @@ async def test_a_command_builds_its_class_when_it_is_called(make):
     assert module.SEEN == ["opened", "delete a", "delete b"]
     with pytest.raises(TypeError, match="takes 1 arguments"):
         await delete("a", "b")
-    await box.aclose()

@@ -106,12 +106,12 @@ class _Serving:
         except asyncio.CancelledError:
             if not run.heard():  # somebody else's, such as a timeout around it
                 await self._cut()
-                await self._let_go()
+                self._let_go()
                 raise
         try:
             await self._finish()
         finally:
-            await self._let_go()
+            self._let_go()
         if failed is not None:
             raise failed
 
@@ -187,7 +187,7 @@ class _Serving:
         if errors:
             raise BaseExceptionGroup("serving", errors) if errors[1:] else errors[0]
 
-    async def _let_go(self) -> None:
-        """It has served, and its port is free. Who serves again gets a new one."""
-        if not await self._app.container.let_go(self._server):  # it isn't the app's
+    def _let_go(self) -> None:
+        """It has served. Who asks for one the next time gets a new one."""
+        if not self._app.container.forget(self._server):  # somebody else made it
             self._app._served.remove(self._server)

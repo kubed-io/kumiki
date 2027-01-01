@@ -24,26 +24,24 @@ class Extra: ...
 # A package with its module in module.py, two files, and a sub-module that it doesn't list.
 BROKER = {
     "broker.module": """
-        from kubed.core import KubedModule, Stopping, before, hook
+        from kubed.core import KubedModule, after, before
         from test_core_modules import SEEN
         from . import client, orm, extra
         class Broker(KubedModule):
             def on_load(self): SEEN.append("on_load")
             @before()
             async def start(self): SEEN.append("starting")
-            @hook(Stopping)
-            def stop(self): SEEN.append("stopping")
+            @after("send")
+            def sent(self): SEEN.append("sent")
     """,
     "broker.client": """
-        from collections.abc import AsyncIterator
         from kubed.core import provide
         from sdk import Client
         from test_core_modules import SEEN
         @provide
-        async def client() -> AsyncIterator[Client]:
+        async def client() -> Client:
             SEEN.append("opened")
-            yield Client("broker")
-            SEEN.append("closed")
+            return Client("broker")
     """,
     "broker.orm": """
         from kubed.core import command, provide
@@ -94,7 +92,7 @@ def test_what_is_installed_is_loaded_and_not_built(make, capsys):
     assert SEEN == ["on_load", "starting"]
     SEEN.clear()
     assert app.run("send") == 0  # and it isn't loaded again
-    assert SEEN == ["starting", "opened"]
+    assert SEEN == ["starting", "opened", "sent"]
     assert app.run("purge") == 0  # a command of a module that is loaded
     assert capsys.readouterr().out == "idle\nbroker\npurged broker\n"
 
@@ -124,7 +122,6 @@ async def test_importing_is_not_loading(make):
 
     assert app.load(More).container is app.container
     assert isinstance(await app.container.get(module.Extra), module.Extra)
-    await app.container.aclose()
 
 
 async def test_two_apps_share_nothing_but_what_was_imported(make):
@@ -143,12 +140,10 @@ async def test_two_apps_share_nothing_but_what_was_imported(make):
         await one.container.get(second.Own)
     three = App("three", file="acme.main", autoload=False)
     SEEN.clear()
-    from kubed.core import Stopping
+    from kubed.core import CommandStarting
 
-    await three.container.tell(Stopping())  # and is told of nobody else's hooks
+    await three.container.tell(CommandStarting("x"))  # and nobody else's hooks
     assert SEEN == []
-    for app in (one, two):
-        await app.container.aclose()
 
 
 @pytest.mark.parametrize(
@@ -195,7 +190,6 @@ def client() -> C: return C("the app's")
     async def check():
         app.load("broker")
         assert (await app.container.get(module.Client)).url == "the app's"
-        await app.container.aclose()
 
     asyncio.run(check())
 
@@ -228,8 +222,6 @@ async def test_a_module_gives_things_by_its_methods_and_while_it_is_loaded(
     )
     ours.load(plug.Plug)
     assert await ours.container.get(module.Extra) == "the app's"
-    for each in (app, ours):
-        await each.container.aclose()
 
 
 def test_a_failed_load_takes_back_its_own_and_nothing_else(make, written):
@@ -305,7 +297,6 @@ async def test_what_was_missing_before_a_load_is_there_after_it(make, written):
         app.load(E)
         await app.container.get(Command, "ecs find")
         assert await app.container.get(module.Extra) == "ecs"
-        await app.container.aclose()
 
 
 def test_a_module_listed_by_another_name_of_it_is_not_left(make, written, tmp_path):
@@ -433,7 +424,6 @@ async def test_what_belongs_to_no_module_is_there_once_it_is_imported(make, writ
     )
     app, module = make("import helpers", autoload=False)
     assert await app.container.get(module.Extra) == "helped"
-    await app.container.aclose()
 
 
 def test_only_a_modules_methods_make_things(written):
@@ -457,7 +447,6 @@ provide(Token.spare)
 """)
     assert isinstance(await app.container.get(module.Token), module.Token)
     assert await app.container.get(module.Extra) == "spare"
-    await app.container.aclose()
 
 
 @pytest.mark.parametrize(

@@ -10,15 +10,12 @@ import pytest
 
 
 def end(app: Any) -> None:
-    """Stops the workers and closes what was made, in the app's own loop. It has the
-    time that there is after a signal."""
-    from kubed.core import Workers
-    from kubed.core.container.limit import LIMIT, Limit
+    """Stops the workers, in the app's own loop, and ends that."""
+    from kubed.core.serving.workers import running
 
     async def all_of_it() -> None:
-        LIMIT.set(Limit(app._run.within))
-        await (await app.container.get(Workers)).stop_all()
-        await app.container.aclose()
+        for _, each in running(app.container):
+            await each.stop()
 
     runner = app._the_runner()
     try:
@@ -30,7 +27,7 @@ def end(app: Any) -> None:
 
 
 def once(app: Any, *words: str, **given: Any) -> int:
-    """One command, and then that."""
+    """One command, and the end of the app."""
     try:
         return app.run(*words, **given)
     finally:
@@ -58,7 +55,7 @@ def stop(app: Any) -> None:
 
 @pytest.fixture(autouse=True)
 def every_app_ends(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """A process that leaves something open ends with an error, and so would pytest."""
+    """A process that leaves a worker running ends with an error, and so would pytest."""
     if (module := sys.modules.get("kubed.core.app")) is None:
         yield
         return

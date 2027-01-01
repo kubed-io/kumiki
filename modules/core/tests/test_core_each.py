@@ -38,10 +38,9 @@ class Plug(KubedModule): ...
 class RabbitConfig(Config):
     url: str = "amqp://localhost"
 @provide
-def connection(rabbitmq: Property[RabbitConfig]) -> Iterator[Connection]:
+def connection(rabbitmq: Property[RabbitConfig]) -> Connection:
     made = Connection(rabbitmq.url)
-    yield made
-    made.close()
+    return made
 """
 MANY = """
 from rabbit_plug import RabbitConfig
@@ -110,8 +109,6 @@ async def test_only_those_that_are_asked_for_are_opened_each_once(make, sdk):
     assert orders is again is not logs
     assert await box.call(needing(labelled(sdk, "orders"))) is orders
     assert sdk.SEEN == ["listed", "open amqp://orders", "open amqp://logs"]
-    await box.aclose()
-    assert sdk.SEEN[3:] == ["close amqp://logs", "close amqp://orders"]
 
 
 async def test_the_modules_own_is_there_beside_them(make, sdk):
@@ -366,6 +363,8 @@ def orders(connection: called("orders")) -> called("orders"):
 
 async def test_as_long_as_the_one_without_a_label(make, sdk):
     transient = RABBIT.replace("@provide", "@provide(lifetime=TRANSIENT)")
+    transient = transient.replace("-> Connection:", "-> Iterator[Connection]:")
+    transient = transient.replace("return made", "yield made\n    made.close()")
     box = make(rabbit=transient).container
     async with box.in_call():
         one = await box.get(sdk.Connection, "orders")
@@ -388,7 +387,8 @@ async def test_one_for_each_session_and_name(make, sdk):
     user[0] = "bob"
     assert await box.get(sdk.Connection, "orders") is not ann
     await box.end_session("ann")
-    assert sdk.SEEN[-2:] == ["close amqp://logs", "close amqp://orders"]
+    user[0] = "ann"
+    assert await box.get(sdk.Connection, "orders") is not ann
 
 
 async def test_a_list_that_needs_one_of_them_is_a_loop(make, sdk):
@@ -400,14 +400,6 @@ def many(orders: called("orders")): return {}
         await make(source).container.get(sdk.Connection, "orders")
     one = "Connection labelled 'orders'"
     assert str(failed.value) == f"{one} -> @each many -> {one} is a cycle"
-
-
-async def test_it_is_made_again_after_the_container_was_closed(make, sdk):
-    box = make().container
-    first = await box.get(sdk.Connection, "orders")
-    await box.aclose()
-    assert await box.get(sdk.Connection, "orders") is not first
-    assert sdk.SEEN.count("listed") == 2
 
 
 async def test_one_that_fails_is_tried_again(make, sdk):
@@ -619,12 +611,8 @@ async def test_an_apps_module_that_changes_it_too_late(make, written, sdk, chang
 
 
 async def test_a_module_that_loads_while_a_wrapped_one_is_built(make, written, sdk):
-    rabbit = (
-        RABBIT.replace("@provide\ndef", "@provide\nasync def")
-        .replace("Iterator[C", "AsyncIterator[C")
-        .replace(
-            "    made = C", "    await __import__('asyncio').sleep(0.05)\n    made = C"
-        )
+    rabbit = RABBIT.replace("@provide\ndef", "@provide\nasync def").replace(
+        "    made = C", "    await __import__('asyncio').sleep(0.05)\n    made = C"
     )
     wrapped = """
 @wrap

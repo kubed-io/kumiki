@@ -14,7 +14,7 @@ one.
 | Library | Import | Holds |
 | --- | --- | --- |
 | `modules/config` | `kubed.config` | the config loader, from quick-mcp |
-| `modules/core` | `kubed.core` | the container, hooks, the modules that an app loads, and `App`, which runs an app and stops it |
+| `modules/core` | `kubed.core` | the container, hooks, the modules that an app loads, workers and servers, and `App`, which runs the commands of an app |
 | `modules/devtools` | `kubed.devtools` | the dev tools, and the MCP server that serves [`plugin/`](plugin) |
 | `modules/http` | `kubed.http` | endpoints on FastAPI, the server for them and the answers to errors; and from quick-mcp routes' records, their OpenAPI document and the probes |
 | `modules/server` | `kubed.server` | the server section and the record of a stop, from quick-mcp |

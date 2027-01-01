@@ -230,7 +230,7 @@ def test_an_app_that_serves_says_which_nobody_started(make, said, written):
     app.load(sys.modules["plug"].Plug)
     assert app.run("serve") == 0
     never = [each for each in said() if "nothing has started" in each]
-    assert never == ["nothing has started the worker follow, the worker Plain"]
+    assert never == ["nothing has started the workers follow and Plain"]
 
 
 # -- its life --------------------------------------------------------------------------
@@ -283,6 +283,25 @@ async def test_one_that_stops_itself_does_not_wait_for_itself():
         await loop.start()
         await loop._ended()
     assert seen == ["the round is finished"]
+
+
+async def test_two_that_stop_each_other_both_end():
+    box, workers = Container(), {}
+
+    def one_that_stops(other: str):
+        async def round_of() -> None:
+            await asyncio.sleep(0.01)
+            await workers[other].stop()
+
+        return round_of
+
+    for name, other in (("a", "b"), ("b", "a")):
+        workers[name] = Loop(box, one_that_stops(other), name, 60)
+    for each in workers.values():
+        await each.start()
+    async with asyncio.timeout(1):
+        for each in workers.values():
+            await each._ended()
 
 
 async def test_stopped_while_it_starts_it_never_goes_round():
@@ -365,7 +384,7 @@ def test_what_it_ends_with_is_logged_at_once_and_comes_out_of_the_run(make, capl
         app.run("go")
     assert module.SEEN == [(False, {"worker bad": False}, {"worker bad": True})]
     (said,) = [each for each in caplog.messages if "ended with an error" in each]
-    assert said.startswith("the worker Bad has ended with an error. It was started in")
+    assert said.startswith("the worker bad has ended with an error. It was started in")
     assert "go (" in said and "main.py:" in said
     assert app.run("again") == 0  # it came out once
 

@@ -226,13 +226,13 @@ class App:
         wrong = isinstance(error, Invalid | SetupError)
         return Exit.INVALID if wrong else Exit.FAILED
 
-    def _check_no_loop(self, said: str) -> None:
+    def _check_no_loop(self) -> None:
         try:
             asyncio.get_running_loop()
         except RuntimeError:
             return
         raise RuntimeError(
-            f"{self.name} has an event loop of its own, so app.{said} can't be called "
+            f"{self.name} has an event loop of its own, so app.run can't be called "
             "where one runs already"
         )
 
@@ -287,7 +287,7 @@ class App:
         run = self._run
         if run.going:
             raise RuntimeError(f"{self.name} is running already")
-        self._check_no_loop("run")
+        self._check_no_loop()
         runner = self._the_runner()
         try:
             with run.one():
@@ -303,7 +303,7 @@ class App:
         errors: list[BaseException] = []
         APP.set(self)
         limit = Limit(run.within, since=run.signalled)
-        if run.late:  # what it closes has a share of the time that is left
+        if run.late:  # each of its hooks has a share of the time that is left
             LIMIT.set(limit)
         told = asyncio.create_task(run.told_to_stop())
         context = copy_context()
@@ -387,7 +387,7 @@ class App:
         except Exception as error:
             if failed is None or error is failed:
                 raise
-            also(error)  # from closing what the command had
+            also(error)  # from what the command had for its call
         else:
             return _exit_code(result)
         finally:

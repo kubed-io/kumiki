@@ -6,8 +6,7 @@ import asyncio
 import contextlib
 import logging
 import socket
-from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager
+from collections.abc import Iterator
 from time import monotonic
 from typing import TYPE_CHECKING, Any
 
@@ -40,31 +39,25 @@ _SHARE = 0.4
 _BACKLOG = 2048  # uvicorn's own
 
 
-@asynccontextmanager
-async def opened(
+async def made(
     container: Container, settings: HttpSettings, run: Run, *, for_probes: bool = False
-) -> AsyncIterator[HttpServer | None]:
+) -> HttpServer | None:
     """The server of an app, with its port taken, or None when nobody put anything in
     it. The probes alone are enough only ``for_probes``. It answers once it serves."""
     about: dict[str, Any] = {"title": run.name, "version": run.version() or "unknown"}
     if not settings.openapi:
         about["openapi_url"] = None
-    made = put_together(container, **about)
-    had = _served_by(made.app)
-    await container.tell(made)
-    if not (for_probes or others(container) or _served_by(made.app) != had):
-        yield None
-        return
-    give_way(made.app)
+    http = put_together(container, **about)
+    had = _served_by(http.app)
+    await container.tell(http)
+    if not (for_probes or others(container) or _served_by(http.app) != had):
+        return None
+    give_way(http.app)
     # Once more, around the middlewares that came: one that refuses somebody does it by
     # an error too. The first one is inside of them, so that they see its answers.
-    made.app.add_middleware(Problems, statuses=made.statuses)
+    http.app.add_middleware(Problems, statuses=http.statuses)
     sockets = await _listening(settings.host, settings.port)
-    try:
-        yield HttpServer(made.app, sockets, settings.graceful_timeout, run)
-    finally:
-        for each in sockets:
-            each.close()
+    return HttpServer(http.app, sockets, settings.graceful_timeout, run)
 
 
 def _served_by(app: FastAPI) -> int:
@@ -118,6 +111,8 @@ class HttpServer(Server):
         finally:  # what was cut ends before anything that it uses is closed
             if left := [*self.uvicorn.server_state.tasks]:
                 await asyncio.wait(left, timeout=1)
+            for each in self.sockets:
+                each.close()
         if self.edge.failed is not None:
             raise self.edge.failed
 

@@ -3,11 +3,10 @@
 A recipe is a factory and a lifetime. A factory's parameters annotated with a
 registered type are built first and passed in, one that may be ``None`` too; any other
 parameter must have a default. A class that nothing registers is built too, as a
-singleton, when that is safe: ``plain.py`` says when. A factory may be sync or async,
-and when what it returns is an async context manager, the container enters it and exits
-it at teardown. Three lifetimes, longest first:
+singleton, when that is safe: ``plain.py`` says when. A factory may be sync or async.
+Three lifetimes, longest first:
 
-- **singleton:** once per container, kept until the container is closed;
+- **singleton:** once per container, and kept;
 - **session:** once per value of its ``by`` key, kept until the value goes unused
   for ``ttl`` seconds or is ended;
 - **transient:** once per call, kept until the call ends.
@@ -15,11 +14,16 @@ it at teardown. Three lifetimes, longest first:
 A longer lifetime never depends on a shorter one, so a singleton that asks for a
 session or a transient is refused when it is built.
 
+The container makes things and holds them, and ends none of them: a client that has to
+be closed is closed by the app's own code, which has it injected as anybody has. What is
+for one call is another matter, since that has an end: a transient that is an async
+context manager is entered for the call and left with it.
+
 What ``@provide`` registers is in the one registry of the process, for every container.
 What is registered on a container is that container's own and comes before all of it.
 
-What is kept for more than one asker, a singleton or a session, is built, held and
-closed in a task of its own (RULE-38).
+What is kept for more than one asker, a singleton or a session, is built in a task of
+its own (RULE-38).
 
 ``tell`` calls the hooks of a moment: ``hooks.py`` says which, and in what order.
 """
@@ -53,6 +57,7 @@ from ..registry.hooks import Hook, check_called_once, check_moment
 from ..registry.inputs import Arguments, input_of, inputs_of
 from ..registry.keys import KeyFile
 from ..registry.module import BRINGING
+from ..registry.registry import shared_and_yields, yields
 from ..registry.symbols import (
     SESSION,
     SINGLETON,
@@ -71,7 +76,7 @@ from ..registry.symbols import (
 from ..registry.traits import has_trait, make, trait_of
 from .changes import being_built
 from .each import NoSuchName, One, all_names, settings_of
-from .hooks import Found, Hooks, Stopping
+from .hooks import Found, Hooks
 from .limit import limited
 from .meanings import Meaning, Meanings
 from .strict import Strict
@@ -88,35 +93,13 @@ _RANK = {TRANSIENT: 0, SESSION: 1, SINGLETON: 2}
 
 
 class _Keeper:
-    """What is kept together and closed together: a container's singletons, or the
-    sessions of one value."""
+    """What is kept together: a container's singletons, or the sessions of one value."""
 
     def __init__(self, name: str, meanings: Meanings) -> None:
         self.kind = name  # as messages call it
         self.meanings = meanings
         self.built: dict[Any, Any] = {}
         self.building: dict[Any, _Kept] = {}
-        self.kept: dict[Any, _Kept] = {}
-        self.stack = AsyncExitStack()  # closes in reverse, and goes on when one fails
-        self.closing = False
-
-    def _refusal(self, key: Any) -> RuntimeError:
-        return RuntimeError(
-            f"{name_of(key)} can't be built: the {self.kind} is closing"
-        )
-
-    async def _close(self) -> None:
-        """Ends the builds under way, then closes what was built, the last built first
-        (RULE-45)."""
-        self.closing = True
-        try:
-            if self.building:
-                for kept in self.building.values():
-                    kept.task.cancel()
-                ended = asyncio.wait([kept.ready for kept in self.building.values()])
-                await limited(ended, f"what the {self.kind} was building")
-        finally:
-            await self.stack.aclose()
 
 
 class _Session(_Keeper):
@@ -156,7 +139,7 @@ def _mark(error: Exception, name: str, *, shared: bool) -> None:
 
 
 class _Kept:
-    """One thing that is kept, and the task that builds, holds and closes it (RULE-38).
+    """One thing that is kept, and the task that builds it (RULE-38).
 
     The task is asyncio's own, as nothing runs a container on trio. Its context has
     ``_BUILD`` and none of the asker's variables, so a loop that is started in it
@@ -170,7 +153,6 @@ class _Kept:
         self.meaning = meaning
         self.key = meaning.symbol
         self.ready: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
-        self.stop = asyncio.Event()
         # What its factory waits for by itself, and the path it asked by.
         self.waits: tuple[_Kept, tuple[Any, ...]] | None = None
         keeper.building[self.key] = self
@@ -184,9 +166,6 @@ class _Kept:
         try:
             await self._lives(factory, kwargs)
         except (SystemExit, KeyboardInterrupt) as leaving:  # see ``held``
-            if self.ready.done():
-                name = name_of(self.key)
-                raise RuntimeError(f"{name} left while it was closed") from leaving
             del self.keeper.building[self.key]
             self.ready.set_exception(leaving)
             self.ready.exception()  # asyncio logs one that nobody reads
@@ -197,48 +176,22 @@ class _Kept:
             raise
 
     async def _lives(self, factory: Any, kwargs: dict[str, Any]) -> None:
-        made = await _made(factory, kwargs)
-        if isinstance(made, AbstractAsyncContextManager):
-            async with made as value:
-                self._keep(value)
-                try:
-                    await self.stop.wait()
-                except asyncio.CancelledError as cancelled:
-                    if not self.stop.is_set():
-                        raise
-                    # Whoever closes was cancelled before this went on. That is for the
-                    # closing to meet, and not a reason to skip it. Its text is how a
-                    # cancel scope of anyio's knows its own.
-                    self.task.cancel(*cancelled.args)
-        else:
-            self._keep(made)
+        self._keep(await _made(factory, kwargs))
 
     def _keep(self, value: Any) -> None:
-        if self.keeper.closing:  # it was told to end, and was built all the same
-            raise self.keeper._refusal(self.key)
         del self.keeper.building[self.key]
-        self.keeper.stack.push_async_callback(self.close)
-        self.keeper.kept[self.key] = self
         self.keeper.meanings.built[self.key] = self.meaning
         # A thread in build_now may have been first: everyone gets that one (RULE-5).
         self.ready.set_result(self.keeper.built.setdefault(self.key, value))
 
     def _ended(self, task: asyncio.Task[None]) -> None:
         if self.ready.done():
-            if task.cancelling() and not self.keeper.closing:
-                # Its loop ended with nothing closed. What it held is gone, and with it
-                # whatever was built on that: the next loop builds again.
-                self.keeper.built.clear()
-                self.keeper.kept.clear()
             return
         del self.keeper.building[self.key]
-        if not task.cancelled():
-            self.ready.set_exception(typing.cast(BaseException, task.exception()))
-        elif self.keeper.closing:
-            self.ready.set_exception(self.keeper._refusal(self.key))
-        else:  # its loop is ending, or its factory raised this
+        if task.cancelled():  # its loop is ending, or its factory raised this
             self.ready.cancel()
             return
+        self.ready.set_exception(typing.cast(BaseException, task.exception()))
         self.ready.exception()  # asyncio logs one that nobody reads
 
     async def result(self, path: tuple[Any, ...]) -> Any:
@@ -261,14 +214,6 @@ class _Kept:
             if asking is not None:
                 asking.waits = None
         return self.ready.result()
-
-    async def close(self) -> None:
-        if self.keeper.kept.get(self.key) is self:  # or it was let go, and made anew
-            del self.keeper.kept[self.key]
-            self.keeper.built.pop(self.key, None)
-        self.stop.set()
-        if not self.task.cancelled():  # it is when its loop ended before this
-            await limited(self.task, name_of(self.key))
 
 
 @dataclass
@@ -298,14 +243,15 @@ def _cycle(steps: Iterable[Any]) -> Miswired:
 _LOOP = "{} needs the event loop to build: it can't be built before serving"
 
 
-def _needs_the_loop(factory: Any) -> bool:
-    """Whether ``factory`` is async, or is an async context manager class. What has to
+def _needs_the_loop(factory: Any, lifetime: str) -> bool:
+    """Whether ``factory`` is async, or gives something to enter for a call. What has to
     look up its settings first is too."""
     if isinstance(factory, One):
         return True
     if inspect.iscoroutinefunction(factory) or inspect.isasyncgenfunction(factory):
         return True
-    return inspect.isclass(factory) and hasattr(factory, "__aenter__")
+    opens = inspect.isclass(factory) and hasattr(factory, "__aenter__")
+    return opens and lifetime == TRANSIENT
 
 
 def _may_be_none(factory: Any, name: str) -> bool:
@@ -352,13 +298,13 @@ class Container(_Keeper):
         self.overrides = self.meanings.overrides
         self.sessions: dict[tuple[Any, Any], _Session] = {}
         self.hooks = Hooks(self.meanings)
-        self.stopping = False
         self.locks: dict[Any, threading.RLock] = {}  # build_now's, one for each key
 
     def register(self, key: Any, recipe: Recipe) -> None:
         """This container's own, before what any file registers. An error once ``key``
         is built (RULE-35)."""
         symbol = symbol_of(key)
+        self._check_kept(recipe)
         if self.meanings.bring(symbol, recipe):
             return
         kept = self.building.get(symbol)
@@ -371,7 +317,7 @@ class Container(_Keeper):
         self.meanings.changed()
 
     def provide(self, key: Any, value: Any) -> None:
-        """``key`` resolves to ``value``, built by its caller and never torn down."""
+        """``key`` resolves to ``value``, which its caller has made."""
         if (module := BRINGING.get()) is not None:
             self.meanings.bring(
                 symbol_of(key), Recipe(_Giving(value, module), SINGLETON)
@@ -577,7 +523,7 @@ class Container(_Keeper):
             return await self._session(meaning, path)
         call = _CALL.get()
         if call is None or call.container is not self:  # no call: nothing to share
-            return await self._build(meaning, path, self.stack)
+            return await self._build(meaning, path, None)
         if call.ended:
             raise Miswired(
                 f"{name_of(key)} is for one call, and the one that this task was "
@@ -585,7 +531,7 @@ class Container(_Keeper):
                 "container.in_call()"
             )
         if key not in call.built:  # one call resolves its parameters one at a time
-            call.built[key] = await self._build(meaning, path, call.stack)
+            call.built[key] = await self._build(meaning, path, call)
         return call.built[key]
 
     async def _once(self, keeper: _Keeper, meaning: Meaning, path) -> Any:
@@ -599,13 +545,9 @@ class Container(_Keeper):
         if key in keeper.built:
             return keeper.built[key]
         if key not in keeper.building:
-            if keeper.closing:
-                raise keeper._refusal(key)
-            stack = keeper.stack
+            self._check_kept(meaning.recipe)
             kwargs = await self._needs(meaning, path)
             if key not in keeper.built and key not in keeper.building:
-                if keeper.closing or keeper.stack is not stack:  # kwargs has closed too
-                    raise keeper._refusal(key)
                 _Kept(keeper, meaning, kwargs)
         if key in keeper.built:
             return keeper.built[key]
@@ -615,7 +557,7 @@ class Container(_Keeper):
         return await kept.result(path)
 
     async def _session(self, meaning: Meaning, path: tuple[Any, ...]) -> Any:
-        key, recipe = meaning.symbol, meaning.recipe
+        recipe = meaning.recipe
         if not self.meanings.knows(symbol_of(recipe.by)):
             # Never a class that is built by itself: all would share the one session.
             raise self._missing(recipe.by)
@@ -628,32 +570,33 @@ class Container(_Keeper):
         ]
         if stale:
             await self._end(stale)
-        if self.closing:
-            raise self._refusal(key)
-        session = self.sessions.setdefault(slot, _Session(self.meanings))
+        session = self.sessions.setdefault(slot, self._new_session())
         session.used, session.ttl = now, min(session.ttl, recipe.ttl)
         call = _CALL.get()
         if call is not None and call.container is self:
             session.used_in(call)
         return await self._once(session, meaning, path)
 
-    async def _build(self, meaning: Meaning, path, stack: AsyncExitStack) -> Any:
+    def _new_session(self) -> _Session:
+        return _Session(self.meanings)
+
+    def _check_kept(self, recipe: Recipe) -> None:
+        """An error for a factory that waits for somebody to come back to it."""
+        if recipe.lifetime != TRANSIENT and yields(recipe.factory):
+            raise Miswired(shared_and_yields(recipe.factory))
+
+    async def _build(self, meaning: Meaning, path, call: _Call | None) -> Any:
         """A transient, in its caller's task and context."""
-        if self.closing:
-            raise self._refusal(meaning.symbol)
         kwargs = await self._needs(meaning, path)
         built = await _made(meaning.recipe.factory, kwargs)
         if not isinstance(built, AbstractAsyncContextManager):
             return built
-        if stack is not self.stack:
-            return await stack.enter_async_context(built)
-        value = await built.__aenter__()  # kept until the container closes
-
-        async def leave(*error: Any) -> Any:
-            return await limited(built.__aexit__(*error), name_of(meaning.symbol))
-
-        stack.push_async_exit(leave)
-        return value
+        if call is None:
+            raise Miswired(
+                f"{name_of(meaning.symbol)} is opened for one call and closed with it, "
+                "and there is none here: async with container.in_call()"
+            )
+        return await call.stack.enter_async_context(built)
 
     async def _needs(self, meaning: Meaning, path) -> dict[str, Any]:
         key, recipe = meaning.symbol, meaning.recipe
@@ -779,8 +722,8 @@ class Container(_Keeper):
         """``factory`` called with its registered-type parameters, with no event loop.
 
         For code that is not async, such as adding a module. What a parameter needs
-        must be a value, an override, a singleton already built, or a sync factory
-        whose result needs no entering; anything else is a ``LookupError`` that says so,
+        must be a value, an override, a singleton already built, or a sync factory;
+        anything else is a ``LookupError`` that says so,
         and an async factory is refused without being called. A singleton that a
         ``resolve`` is building is refused too, so it is never built twice.
         """
@@ -830,13 +773,14 @@ class Container(_Keeper):
             raise Missing(f"{name_of(key)} is a {SESSION}: it resolves only in a call")
         if key in self.building:
             raise Missing(f"{name_of(key)} is being built: it can't be built twice")
-        if self.closing:
-            raise self._refusal(key)
-        if _needs_the_loop(recipe.factory):
+        if _needs_the_loop(recipe.factory, recipe.lifetime):
             raise Missing(_LOOP.format(name_of(key)))
         kwargs = self._arguments_now(recipe.factory, (*path, key), meaning)
         if recipe.lifetime != SINGLETON:
-            return self._made_now(key, make(recipe.factory, kwargs))
+            made = self._made_now(key, make(recipe.factory, kwargs))
+            if isinstance(made, AbstractAsyncContextManager):
+                raise Missing(_LOOP.format(name_of(key)))
+            return made
         # Its needs are there by now, so two threads never wait for each other's.
         with self.locks.setdefault(key, threading.RLock()):
             if key in self.built:
@@ -847,20 +791,18 @@ class Container(_Keeper):
             except Exception as error:
                 _mark(error, name_of(key), shared=True)
                 raise
-            built = self.built.setdefault(key, self._made_now(key, made))
-            self.stack.callback(self.built.pop, key, None)
-            return built
+            return self.built.setdefault(key, self._made_now(key, made))
 
     def _made_now(self, key: Any, made: Any) -> Any:
-        """``made``, refused when it has to be awaited or entered."""
+        """``made``, refused when it has to be awaited."""
         if inspect.iscoroutine(made):
             made.close()  # never awaited: say so by closing it, not by a warning
-        if inspect.isawaitable(made) or isinstance(made, AbstractAsyncContextManager):
+        if inspect.isawaitable(made):
             raise Missing(_LOOP.format(name_of(key)))
         return made
 
     async def resolve_outside_call(self, key: Any) -> Any:
-        """``key`` for code outside any call: only what lives until shutdown."""
+        """``key`` for code outside any call: only what is kept for good."""
         lifetime = self.lifetime_of(key)
         if lifetime in (TRANSIENT, SESSION):
             raise Missing(
@@ -986,50 +928,17 @@ class Container(_Keeper):
             )
 
     async def end_session(self, value: Any) -> None:
+        """Forgets what was kept for ``value``. Who asks after this has it made anew."""
         await self._end([slot for slot in self.sessions if slot[1] == value])
 
     async def _end(self, slots: Iterable[Any]) -> None:
-        """The last created first, going on when one fails (RULE-45)."""
-        ending = AsyncExitStack()
         for slot in slots:
-            ending.push_async_callback(self.sessions.pop(slot)._close)
-        await ending.aclose()
+            del self.sessions[slot]
 
-    async def aclose(self) -> None:
-        """Tells ``Stopping`` (RULE-44), and then closes every open session and every
-        singleton, each in reverse creation order.
-
-        Whatever is asked for while it closes and isn't built is refused. The next use
-        after it builds again.
-        """
-        if self.stopping:  # whoever began it closes everything
-            return
-        self.stopping = True
-        try:
-            await self.tell(Stopping())
-        finally:
-            await self._close_all()
-
-    async def let_go(self, thing: Any) -> bool:
-        """Closes ``thing`` now, when it was made here, and says whether it was. Who
-        asks for it next has a new one."""
+    def forget(self, thing: Any) -> bool:
+        """Holds ``thing`` no longer, and says whether it was made here. Who asks for it
+        next has a new one."""
         symbols = [symbol for symbol, each in self.built.items() if each is thing]
-        for symbol in reversed(symbols):
-            if (kept := self.kept.get(symbol)) is not None:
-                await kept.close()
-            self.built.pop(symbol, None)
+        for symbol in symbols:
+            del self.built[symbol]
         return bool(symbols)
-
-    async def _close_all(self) -> None:
-        self.closing = True
-        try:
-            await self._end(list(self.sessions))
-        finally:
-            try:
-                await self._close()
-            finally:
-                self.built.clear()
-                self.kept.clear()
-                self.meanings.built.clear()
-                self.stack = AsyncExitStack()
-                self.closing = self.stopping = False
