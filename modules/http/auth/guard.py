@@ -33,7 +33,7 @@ from ..endpoints.probes import is_probe
 from ..problems.edge import asked, row_of
 from ..problems.problem import problem
 from ..serving.foreign import refuse
-from .sign_in import SignIn
+from .sign_in import CantTell, NotLetIn, SignIn
 
 log = logging.getLogger("kubed.http")
 
@@ -72,10 +72,11 @@ def asks_nobody(route: R) -> R:
     return route
 
 
-def refuses_itself(route: R) -> R:
+def refuses_itself(route: R, page: str | None = None) -> R:
     """Lets somebody who hasn't signed in go on to ``route``, which has to refuse that:
-    it has more to say than a 401, such as where to sign in."""
-    setattr(route, _REFUSES, True)
+    it has more to say than a 401, such as where to sign in. ``page`` is where that is
+    said, for a refusal that is given here all the same."""
+    setattr(route, _REFUSES, page)
     return route
 
 
@@ -100,7 +101,7 @@ class Guard:
             await self._let_in(scope, found)
         except Exception as error:  # noqa: BLE001 - it is answered, and logged there
             scope.update(_route(found))
-            await self._refuse(error, scope, receive, send)
+            await self._refuse(error, found, scope, receive, send)
             return
         with acting_as(scope[WHO]):
             await self.app(scope, receive, send)
@@ -113,13 +114,17 @@ class Guard:
         marks = [[*filter(None, map(access_of, way.things))] for way in found]
         needs = [each for its in marks for each in its if not each.public]
         public = bool(marks) and all(marks) and not needs
+        well_known = not needs and _all(found, _is_well_known)
         try:
             scope[WHO] = who = await self._who(scope)
         except Exception as error:
-            if not public:
+            if not (public or well_known):
+                if isinstance(error, NotLetIn):
+                    scope[WHO] = error.who  # for the log alone
                 raise
             said = "%s is answered as nobody's: the sign-in failed"
-            log.error(said, asked({**scope, **_route(found)}), exc_info=error)
+            what = asked({**scope, **_route(found)})
+            log.log(_level(error, logging.ERROR), said, what, exc_info=error)
             return
         if who is not NOBODY:
             for each in needs:
@@ -127,9 +132,7 @@ class Guard:
             return
         if not found and scope["path"].startswith(_WELL_KNOWN):
             raise NotFound  # a client takes that for no, and a 401 for a fault
-        if not (public or _all(found, _is_well_known) or _all(found, _refuses)) or (
-            needs and not _all(found, _refuses)
-        ):
+        if not (public or well_known or _all(found, _refuses)):
             raise NotSignedIn("sign in first")
 
     async def _who(self, scope: Scope) -> Principal:
@@ -142,7 +145,12 @@ class Guard:
         return NOBODY if who.kind == NOBODY.kind else who
 
     async def _refuse(
-        self, error: Exception, scope: Scope, receive: Receive, send: Send
+        self,
+        error: Exception,
+        found: list[Way],
+        scope: Scope,
+        receive: Receive,
+        send: Send,
     ) -> None:
         detail = code = None
         headers: dict[str, str] = {}
@@ -154,9 +162,14 @@ class Guard:
             status, detail, code = row
         else:
             status = 500
-        _say(error, status, scope)
+        least = logging.ERROR if status >= 500 else logging.DEBUG
+        said = "%s was answered with %d"
+        log.log(_level(error, least), said, asked(scope), status, exc_info=error)
         if status == 401 and "www-authenticate" not in map(str.lower, headers):
             headers["WWW-Authenticate"] = _challenge(scope)
+        if isinstance(error, NotLetIn) and error.scopes:
+            page = getattr(found[0].things[0], _REFUSES, None) if found else None
+            headers["WWW-Authenticate"] = _lacking(error.scopes, page)
         answer = problem(status, detail, code=code, headers=headers)
         await refuse(answer, scope, receive, send)
 
@@ -166,9 +179,10 @@ def _route(found: list[Way]) -> Scope:
     return {"route": found[0].route} if found else {}
 
 
-def _say(error: Exception, status: int, scope: Scope) -> None:
-    level = logging.ERROR if status >= 500 else logging.DEBUG
-    log.log(level, "%s was answered with %d", asked(scope), status, exc_info=error)
+def _level(error: Exception, least: int) -> int:
+    """That of a line for this request. Why somebody can't be checked, or doesn't get
+    in, has one already."""
+    return logging.DEBUG if isinstance(error, (CantTell, NotLetIn)) else least
 
 
 def _challenge(scope: Scope) -> str:
@@ -177,6 +191,12 @@ def _challenge(scope: Scope) -> str:
     given = HTTPConnection(scope).headers.getlist("authorization")
     sent = any(each[:7].lower() == "bearer " for each in given)
     return 'Bearer error="invalid_token"' if sent else "Bearer"
+
+
+def _lacking(scopes: Iterable[str], page: str | None) -> str:
+    """All that are needed, so that a client asks for them at once (RFC 6750)."""
+    said = f'Bearer error="insufficient_scope", scope="{" ".join(scopes)}"'
+    return f'{said}, resource_metadata="{page}"' if page else said
 
 
 def _is_open_by_itself(way: Way) -> bool:

@@ -43,6 +43,13 @@ dependencies = [
   "anyio>=4.9,<4.17",
 ]
 
+[project.optional-dependencies]
+# Signing in with an issuer: what checks a JWT. Since 2.15 nothing that is sent ends in
+# another error than PyJWT's own, and an algorithm is held to that of its key.
+oidc = [
+  "pyjwt[crypto]>=2.15,<3",
+]
+
 [project.entry-points."modules.kubed.io"]
 http = "kubed.http.module:HttpModule"
 

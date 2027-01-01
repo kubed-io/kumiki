@@ -25,8 +25,14 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["modules", "examples"]
 # What the modules' tests share: entrypoint_dists, vault_provider and written_files
-# from core's, store_fixtures from store's and telemetry_fixtures from telemetry's.
-pythonpath = ["modules/core/tests", "modules/store/tests", "modules/telemetry/tests"]
+# from core's, an_issuer from http's, store_fixtures from store's and
+# telemetry_fixtures from telemetry's.
+pythonpath = [
+  "modules/core/tests",
+  "modules/http/tests",
+  "modules/store/tests",
+  "modules/telemetry/tests",
+]
 markers = [
   "unit: mark a test as a unit test",
   "integration: mark a test as an integration test",

@@ -17,7 +17,7 @@ from kubed.config import Key
 from kubed.core import Container
 from kubed.core.errors import Misconfigured, Miswired
 from kubed.http.auth.section import AuthSettings, OidcSettings
-from kubed.http.auth.settings import AUTH, NOT_YET, OIDC
+from kubed.http.auth.settings import AUTH, OIDC
 
 pytestmark = pytest.mark.unit
 
@@ -78,10 +78,10 @@ def test_a_token_that_is_set_is_enough(app_of, served, said, monkeypatch):
         (["--auth-token", "a b" * 10], "with no space"),
         (["--auth-token", "\u00e9" * 20], "letters, digits and signs"),
         (["--auth-token", "file:///nowhere/token"], "auth.token"),
-        (["--oidc-issuer", "https://sso.example.com"], "oidc.issuer .*isn't there yet"),
+        (["--oidc-issuer", "https://sso.example.com"], "oidc.audience isn't"),
         (["--oidc-audience", "acme", "--auth-token", TOKEN], "oidc.audience"),
         (["--oidc-admin-roles", "boss"], "oidc.admin_roles"),
-        (["--oidc-header", "X-Jwt"], "oidc.header"),
+        (["--oidc-header", "X Jwt"], "oidc.header"),
         (["--public-url", "https://acme.example.com"], "AUTH_ENABLED=false"),
         (["--allowed-origins", "*"], "AUTH_ENABLED=false"),
     ],
@@ -96,13 +96,16 @@ def test_half_of_it_ends_the_start(app_of, starts, words, says):
     assert app.report(failed.value) == 2
 
 
-@pytest.mark.parametrize("name", [each.env for each in OIDC])
+ALONE = ("OIDC_AUDIENCE", "OIDC_SCOPES", "OIDC_ROLES", "OIDC_ADMIN_ROLES")
+
+
+@pytest.mark.parametrize("name", ALONE)
 def test_an_issuers_settings_are_heard_wherever_they_are_set(
     app_of, starts, monkeypatch, name
 ):
     monkeypatch.setenv(name, "x")
     app, _ = app_of(ME)
-    with pytest.raises(Misconfigured, match="isn't there yet"):
+    with pytest.raises(Misconfigured, match=r"oidc\.issuer isn't"):
         starts(app)
 
 
@@ -830,8 +833,6 @@ def test_the_settings_are_those_of_the_class(name, cls, settings):
     for mine, other in zip(settings, its, strict=True):
         if mine.path not in secret:
             assert mine.type == other.type
-    if name == "oidc":
-        assert all(NOT_YET in each.doc for each in settings)
 
 
 def test_a_key_of_the_apps_own_called_auth_is_an_error(app_of, starts):

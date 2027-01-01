@@ -6,12 +6,12 @@ import asyncio
 import inspect
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from kubed.core import Property
-from kubed.core.errors import Misconfigured, Miswired
+from kubed.core.errors import Denied, Misconfigured, Miswired, Unavailable
 from kubed.core.principal import Principal
 from kubed.core.registry.symbols import name_of, place_of
 
@@ -26,6 +26,22 @@ if TYPE_CHECKING:
 log = logging.getLogger("kubed.http")
 
 ADMIN = Principal("token", "admin", admin=True)
+
+
+class CantTell(Unavailable):
+    """Who asks can't be found out now. Whoever raises it has logged why, and not for
+    each request."""
+
+
+class NotLetIn(Denied):
+    """Somebody has signed in, and doesn't get in with that. It is logged where it is
+    raised. ``scopes`` are those that would be needed, when it is for lack of one."""
+
+    def __init__(
+        self, message: str, who: Principal, scopes: Sequence[str] = ()
+    ) -> None:
+        super().__init__(message)
+        self.who, self.scopes = who, tuple(scopes)
 
 
 class SignIn:
@@ -129,13 +145,19 @@ class ByTheApp(SignIn):
 def bearer(headers: Headers) -> tuple[str | None, str | None]:
     """The bearer token of a request, and why there is none when one was sent. Of two
     headers nobody knows which one somebody in front of the app has checked."""
-    given = headers.getlist("authorization")
-    if len(given) > 1:
-        return None, "there is more than one Authorization header"
-    scheme, _, token = given[0].partition(" ") if given else ("", "", "")
+    given, wrong = only_one(headers, "Authorization")
+    scheme, _, token = (given or "").partition(" ")
     if scheme.lower() != "bearer" or not (token := token.strip(" ")):
-        return None, None
+        return None, wrong
     return token, None
+
+
+def only_one(headers: Headers, name: str) -> tuple[str | None, str | None]:
+    """What the header ``name`` has, and why that doesn't count when it was sent."""
+    given = headers.getlist(name)
+    if len(given) > 1:
+        return None, f"there is more than one {name} header"
+    return (given[0].strip() or None if given else None), None
 
 
 async def sign_in_of(container: Container) -> SignIn | None:
@@ -148,34 +170,54 @@ async def sign_in_of(container: Container) -> SignIn | None:
         if auth.token is not None:
             log.warning("auth.token counts only if the app's own sign-in reads it")
         return ByTheApp(container, own[0].thing.function)
-    oidc: Any = await container.get(Property, "oidc")
-    if given := [name for name, each in oidc if each]:
-        raise Misconfigured(
-            f"oidc.{given[0]} is set, and signing in with an issuer isn't there yet: "
-            "nobody would be checked by it. Set auth.token in its place, or "
-            "auth.enabled to false for an app that is open to everybody"
-        )
-    if auth.token is not None:
-        return ByToken(auth)
-    if auth.enabled:
+    token = ByToken(auth) if auth.token is not None else None
+    oidc = await oidc_of(container)
+    if oidc.issuer is not None:
+        return _by_issuer(oidc, token)
+    if token is None and auth.enabled:
         raise Misconfigured(
             "auth.enabled is true, and nothing says who gets in: set auth.token, by "
-            f"AUTH_TOKEN{_blank()}"
+            f"AUTH_TOKEN{_blank()}, or oidc.issuer and oidc.audience"
         )
-    return None
+    return token
+
+
+def _by_issuer(oidc: Any, token: ByToken | None) -> SignIn:
+    try:
+        from jwt.algorithms import has_crypto
+    except ImportError:
+        has_crypto = False
+    if not has_crypto:
+        raise Misconfigured(
+            "oidc.issuer is set, and what checks a JWT isn't installed: "
+            "pip install 'kubed-http[oidc]'"
+        )
+    from .issuer import ByIssuer
+
+    return ByIssuer(oidc, token)
 
 
 async def auth_of(container: Container) -> Any:
     from .section import AuthSettings
 
-    auth: Any = await container.get(Property, "auth")
-    if not isinstance(auth, AuthSettings):
+    return await _ours(container, "auth", AuthSettings)
+
+
+async def oidc_of(container: Container) -> Any:
+    from .section import OidcSettings
+
+    return await _ours(container, "oidc", OidcSettings)
+
+
+async def _ours(container: Container, key: str, cls: type) -> Any:
+    its: Any = await container.get(Property, key)
+    if not isinstance(its, cls):
         raise Miswired(
-            f"the config key 'auth' is {name_of(type(auth))}, and it says who may ask "
-            "the server: have that extend kubed.http.auth.section.AuthSettings, or "
+            f"the config key {key!r} is {name_of(type(its))}, and it says who may ask "
+            f"the server: have that extend kubed.http.auth.section.{cls.__name__}, or "
             "give the key another name"
         )
-    return auth
+    return its
 
 
 def _blank() -> str:

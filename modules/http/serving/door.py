@@ -27,7 +27,8 @@ if TYPE_CHECKING:
 log = logging.getLogger("kubed.http")
 
 _HOW = (
-    "set AUTH_TOKEN to have it checked who asks, or AUTH_ENABLED=false when it is meant"
+    "set AUTH_TOKEN or OIDC_ISSUER to have it checked who asks, or AUTH_ENABLED=false "
+    "when it is meant"
 )
 
 
