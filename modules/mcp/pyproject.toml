@@ -109,11 +109,13 @@ packages = [
   "kubed.mcp.delivery",
   "kubed.mcp.docs",
   "kubed.mcp.plugins",
+  "kubed.mcp.problems",
   "kubed.mcp.resources",
   "kubed.mcp.serving",
   "kubed.mcp.settings",
   "kubed.mcp.tasks",
   "kubed.mcp.telemetry",
+  "kubed.mcp.tools",
 ]
 include-package-data = false
 

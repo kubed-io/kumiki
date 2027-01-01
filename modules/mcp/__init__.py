@@ -3,6 +3,8 @@
 ``QuickMCP`` builds the server, its container builds what the tools use, and
 ``Inject[T]`` hands it to them. The rest of this namespace is the FastMCP a tool author
 touches, re-exported as the same objects, so ``isinstance`` and pydantic keep working.
+``@tool``, ``@resource`` and ``@prompt`` register a function with the container of
+``kubed.core``, and ``put_in`` puts what counts there in any FastMCP server.
 Protocol plumbing is in ``kubed.mcp.protocol``, auth in ``kubed.mcp.auth`` and the
 request's headers and query in ``kubed.mcp.request``.
 
@@ -58,6 +60,13 @@ if TYPE_CHECKING:
     from .redis import RedisSettings
     from .settings.config import LoadedConfig, config_schema, load_config
     from .telemetry import TelemetrySettings
+    from .tools.records import McpPrompt as McpPrompt
+    from .tools.records import McpResource as McpResource
+    from .tools.records import McpTool as McpTool
+    from .tools.records import prompt as prompt
+    from .tools.records import resource as resource
+    from .tools.records import tool as tool
+    from .tools.server import put_in as put_in
 
 __version__ = version("kubed-mcp")
 
@@ -111,7 +120,8 @@ __all__ = [
     "lookup",
 ]
 
-# The module each name is imported from.
+# The module each name is imported from. What is for an app on ``kubed.core`` isn't in
+# ``__all__``, so that ``import *`` gives an app on ``QuickMCP`` what it always gave.
 _LAZY: dict[str, str] = {
     "Cli": ".cli",
     "Command": ".cli",
@@ -132,6 +142,9 @@ _LAZY: dict[str, str] = {
     "LoadedConfig": ".settings.config",
     "LoggingSettings": ".logs",
     "Logs": ".logs",
+    "McpPrompt": ".tools",
+    "McpResource": ".tools",
+    "McpTool": ".tools",
     "Middleware": "fastmcp.server.middleware",
     "NoDecode": "kubed.config",
     "NotFoundError": "fastmcp.exceptions",
@@ -160,6 +173,10 @@ _LAZY: dict[str, str] = {
     "config_schema": ".settings.config",
     "load_config": ".settings.config",
     "lookup": ".inject",
+    "prompt": ".tools",
+    "put_in": ".tools.server",
+    "resource": ".tools",
+    "tool": ".tools",
 }
 
 
@@ -189,4 +206,4 @@ if not TYPE_CHECKING:
 
 
 def __dir__() -> list[str]:
-    return sorted(set(globals()) | set(__all__))
+    return sorted(set(globals()) | set(_LAZY))

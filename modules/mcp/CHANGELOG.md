@@ -11,6 +11,13 @@ All notable changes to `kubed-mcp` are listed here, in the format of
 
 ## [Unreleased]
 
+### Added
+
+- Register a tool, a resource or a prompt with `@mcp.tool`, `@mcp.resource("forecast://{region}")` or `@mcp.prompt`, by `from kubed import mcp`, and put them in any FastMCP server with `mcp.put_in(container, server)`. The container of `kubed-core` fills in what one needs, which is no part of its schema, and one function can be an endpoint of `kubed-http` too.
+- Bring them with a plugin. They count in an app that loaded it, the app's own go before them, and `remove(McpTool, "forecast")` or `move` are as for anything else.
+- Use what lives for one request, such as a connection: it is closed when the request ends, also when its client cancels it.
+- Raise `NotFound`, `Denied`, `Conflict`, `Invalid` or `Unavailable`, and a client reads its message, and never its detail. Nothing is said of a bug, a wrong setup or what failed while something shared was built, and the log has each once, without what was sent.
+
 ### Changed
 
 - The container, the extension points and the config loader come from `kubed-core` and `kubed-config`, which `kubed-mcp` now depends on.
