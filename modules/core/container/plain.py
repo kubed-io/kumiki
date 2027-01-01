@@ -79,7 +79,9 @@ def why_not(
         or len(parameters) < len(_parameters(cls))
         or any(
             not optional
-            and (is_candidate(each) or not _says_nothing(each) and meanings.knows(each))
+            and (
+                is_candidate(each) or (not _says_nothing(each) and meanings.knows(each))
+            )
             for each, optional in needs
         )
     )
