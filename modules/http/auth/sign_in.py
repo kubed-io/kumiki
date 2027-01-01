@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
+import inspect
 import logging
 import os
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from kubed.core import Property
 from kubed.core.errors import Misconfigured, Miswired
 from kubed.core.principal import Principal
-from kubed.core.registry.symbols import name_of
+from kubed.core.registry.symbols import name_of, place_of
 
 from .settings import why_not  # which declares the keys, too
 
@@ -86,6 +90,40 @@ class ByToken(SignIn):
         return None
 
 
+@dataclass(frozen=True)
+class SignInFunction:
+    """What ``@api.sign_in`` is on."""
+
+    function: Callable[..., Any]
+
+
+class ByTheApp(SignIn):
+    """A function of the app's own, in the place of all else."""
+
+    kinds = ("the app's own",)
+
+    def __init__(self, container: Container, function: Callable[..., Any]) -> None:
+        self.container, self.function = container, function
+        self.needs = container.needs_of(function)
+        left = [each for each in self.needs.left if each.default is each.empty]
+        if len(left) != 1:
+            names = ", ".join(each.name for each in left) or "none"
+            raise Miswired(
+                f"{place_of(function)} is an @api.sign_in, so it takes the request and "
+                f"what the container provides. Nothing else fills a parameter: {names}"
+            )
+        self.asked = left[0].name
+        self.waits = inspect.iscoroutinefunction(function)
+
+    async def who(self, asked: HTTPConnection) -> Principal | None:
+        async with self.container.in_call():
+            given = {**await self.needs.fill(), self.asked: asked}
+            if self.waits:
+                return await self.function(**given)
+            found: Any = await asyncio.to_thread(self.function, **given)
+            return await found if inspect.isawaitable(found) else found
+
+
 def bearer(headers: Headers) -> tuple[str | None, str | None]:
     """The bearer token of a request, and why there is none when one was sent. Of two
     headers nobody knows which one somebody in front of the app has checked."""
@@ -104,6 +142,10 @@ async def sign_in_of(container: Container) -> SignIn | None:
     auth = await auth_of(container)
     if auth.enabled is False:
         return None
+    if own := container.records(SignInFunction, use=True):
+        if auth.token is not None:
+            log.warning("auth.token counts only if the app's own sign-in reads it")
+        return ByTheApp(container, own[0].thing.function)
     oidc: Any = await container.get(Property, "oidc")
     if given := [name for name, each in oidc if each]:
         raise Misconfigured(

@@ -11,9 +11,10 @@ from typing import Any, TypeVar
 
 from kubed.core import record
 
+from .auth.sign_in import SignInFunction
 from .endpoints import Endpoint
 
-__all__ = ["delete", "endpoint", "get", "patch", "post", "put"]
+__all__ = ["delete", "endpoint", "get", "patch", "post", "put", "sign_in"]
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -52,3 +53,20 @@ def patch(path: str, **options: Any) -> Callable[[F], F]:
 
 def delete(path: str, **options: Any) -> Callable[[F], F]:
     return endpoint("DELETE", path, **options)
+
+
+def sign_in(function: F) -> F:
+    """Registers the function that finds out who asks, in place of the token.
+
+        @api.sign_in
+        async def who(asked: HTTPConnection, keys: ApiKeys) -> Principal | None:
+            owner = await keys.owner_of(asked.headers.get("x-api-key", ""))
+            return Principal("key", owner) if owner else None
+
+    It is called for each request and each websocket, with Starlette's
+    ``HTTPConnection``, and the container fills in what else it needs. ``None`` is
+    nobody, who gets a 401 unless the endpoint is ``@public``. An error lets nobody in:
+    ``Unavailable`` is a 503. The app's own goes before a module's.
+    """
+    record(SignInFunction(function), "", function)
+    return function
