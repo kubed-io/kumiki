@@ -369,9 +369,10 @@ async def test_it_is_a_part_of_the_call_that_its_http_request_has_open(
 
     async def app(scope: Any, receive: Any, send: Any) -> None:
         async with container.in_call():
-            seen.append((await container.resolve(Work)).number)
+            number = (await container.resolve(Work)).number
+            seen.append(number)
             await server(scope, receive, send)
-            assert made[seen[-1]].end == "" or mode == "legacy"
+            assert made[number].end == "" or mode == "legacy"
 
     async with server.lifespan(server), over_http(app, mode=mode) as client:
         answers = await asyncio.gather(*[client.call_tool("work") for _ in range(5)])
