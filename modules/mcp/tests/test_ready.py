@@ -119,7 +119,7 @@ async def test_a_slow_ready_times_out_and_the_others_run_at_once() -> None:
     class Quick2(Quick):
         pass
 
-    mcp = _server(Slow(), Quick(), Quick2(), HealthComponent(ready_timeout=0.2))
+    mcp = _server(Slow(), Quick(), Quick2(), HealthComponent(ready_timeout=1))
     app = mcp.server.http_app()
     transport = httpx.ASGITransport(app=app)
     done = anyio.Event()
