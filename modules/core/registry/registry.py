@@ -251,8 +251,14 @@ _PROVIDES = "__kubed_provides__"  # on a method of a plugin: what @provide was g
 class _Method:
     """A method with ``@provide``, until its class is there to say whether it can be."""
 
-    def __init__(self, function: Any, how: tuple[Any, ...]) -> None:
-        self.function, self.how = function, how
+    def __init__(
+        self,
+        function: Any,
+        how: tuple[Any, ...],
+        also: Callable[[Any], tuple[Any, Recipe]] | None = None,
+    ) -> None:
+        """``also`` gives one more thing to register, out of what makes this one."""
+        self.function, self.how = function, (how, also)
 
     def __set_name__(self, owner: type, name: str) -> None:
         if not getattr(owner, "__kubed_plugin__", False):
@@ -271,6 +277,7 @@ def provided_by(plugin: Any) -> Iterator[tuple[Any, Recipe]]:
     for name in dict.fromkeys(name for base in cls.__mro__ for name in vars(base)):
         marks = (getattr(vars(b).get(name), _PROVIDES, None) for b in cls.__mro__)
         if how := next(filter(None, marks), None):
+            how, also = how
             made = Classifier(getattr(plugin, name), *how)
             try:
                 made.read()
@@ -278,6 +285,8 @@ def provided_by(plugin: Any) -> Iterator[tuple[Any, Recipe]]:
                 raise TypeError(f"{name} of {name_of(cls)}: {error}") from error
             assert made.recipe is not None
             yield made.symbol, made.recipe
+            if also is not None:
+                yield also(made.recipe.factory)
 
 
 class Brought(Classifier):

@@ -48,6 +48,7 @@ from ..errors import Missing, Miswired, known
 from ..registry import registry
 from ..registry.annotations import _parameters, is_kit, takes_the_rest
 from ..registry.changes import Change
+from ..registry.clients import Client
 from ..registry.hooks import Hook, check_called_once, check_moment
 from ..registry.inputs import Arguments, input_of, inputs_of
 from ..registry.keys import KeyFile
@@ -70,6 +71,7 @@ from ..registry.symbols import (
 )
 from ..registry.traits import has_trait, make, trait_of
 from .changes import being_built
+from .each import NoSuchName, One, all_names, settings_of
 from .hooks import Found, Hooks, Stopping
 from .limit import limited
 from .meanings import Meaning, Meanings
@@ -286,10 +288,18 @@ _LOOP = "{} needs the event loop to build: it can't be built before serving"
 
 
 def _needs_the_loop(factory: Any) -> bool:
-    """Whether ``factory`` is async, or is an async context manager class."""
+    """Whether ``factory`` is async, or is an async context manager class. What has to
+    look up its settings first is too."""
+    if isinstance(factory, One):
+        return True
     if inspect.iscoroutinefunction(factory) or inspect.isasyncgenfunction(factory):
         return True
     return inspect.isclass(factory) and hasattr(factory, "__aenter__")
+
+
+def _may_be_none(factory: Any, name: str) -> bool:
+    parameters = {each.name: each for each in _parameters(factory)}
+    return need_of(parameters[name].annotation)[1]
 
 
 class _Giving:
@@ -451,8 +461,16 @@ class Container(_Keeper):
             self.meanings.keys.warn(file)
 
     def names(self, kind: Any) -> list[str]:
-        """The labels that there are of ``kind``. Loads nothing."""
+        """The labels that there are of ``kind``. Loads and reads nothing, so those that
+        an ``@each`` lists aren't among them: ``all_names`` has those too."""
         return self.meanings.labels(kind)
+
+    async def all_names(self, kind: Any) -> list[str]:
+        """The labels that there are of ``kind``, with those of every ``@each``, whose
+        settings are read for it. None of what they are for is built."""
+        if kind is Client:
+            return await self.meanings.clients.names(self)
+        return await all_names(self, kind)
 
     async def having(self, trait: type[T]) -> list[T]:
         """The ``trait`` of each shared thing that has it, built if nobody has asked for
@@ -501,9 +519,14 @@ class Container(_Keeper):
             wanted, optional = need_of(key)
             if not optional:
                 raise self._missing(key, asker)
-            return (
-                await self.resolve(wanted, path) if self.meanings.has(wanted) else None
-            )
+            if not self.meanings.has(wanted):
+                return None
+            try:
+                return await self.resolve(wanted, path)
+            except NoSuchName as error:
+                if error.symbol != wanted:
+                    raise
+                return None
         symbol = meaning.symbol
         if symbol in self.overrides:
             return self.overrides[symbol]
@@ -513,7 +536,13 @@ class Container(_Keeper):
             return self.values[symbol]
         if symbol in path:
             raise _cycle((*path, symbol))
-        value = await self._resolved(meaning, (*path, symbol))
+        try:
+            value = await self._resolved(meaning, (*path, symbol))
+        except NoSuchName as error:
+            if error.symbol != symbol or error.instead is None:
+                raise
+            # It was moved, and nothing else has its name by now.
+            return await self.resolve(error.instead, path, asker)
         self.meanings.handed_out(key, meaning)
         return value
 
@@ -605,11 +634,16 @@ class Container(_Keeper):
 
     async def _needs(self, meaning: Meaning, path) -> dict[str, Any]:
         key, recipe = meaning.symbol, meaning.recipe
+        factory, given = recipe.factory, None
+        if isinstance(factory, One):
+            given = await settings_of(self, factory, path)
+            factory = factory.pattern.factory
         return await self._arguments(
-            recipe.factory,
+            factory,
             path,
             lambda wanted: self._check_order(key, recipe, wanted),
             meaning,
+            given=given,
         )
 
     async def _arguments(
@@ -640,7 +674,12 @@ class Container(_Keeper):
             else:
                 if check is not None:
                     check(wanted)
-                kwargs[name] = await self.resolve(wanted, path, factory)
+                try:
+                    kwargs[name] = await self.resolve(wanted, path, factory)
+                except NoSuchName as error:
+                    if error.symbol != wanted or not _may_be_none(factory, name):
+                        raise
+                    kwargs[name] = None
         # After the needs, so that the class of a command has taken its flags already.
         inputs = [each for each in inputs_of(factory) if each.name not in kwargs]
         if inputs:

@@ -22,6 +22,7 @@ from ..registry import changes as recorded
 from ..registry import plugin as plugins
 from ..registry import registry
 from ..registry.annotations import _parameters, module_of, takes_the_rest
+from ..registry.clients import Client, ClientOf
 from ..registry.inputs import Input, inputs_of
 from ..registry.named import Entry, Named, implied_by
 from ..registry.plugin import BRINGING, plugins_of
@@ -43,6 +44,8 @@ from ..registry.symbols import (
 )
 from ..registry.traits import has_trait, is_trait, with_traits
 from .changes import APP, CORE, PLUGIN, Changes, Traced, too_late
+from .clients import Clients
+from .each import Eaches, NoSuchLabel, one_of
 from .keys import Keys
 from .plain import is_candidate, package_of, why_not
 
@@ -81,10 +84,6 @@ class Below:
         return f"{name_of(self.symbol)} from {self.name}"
 
 
-class _NoSuchLabel(Missing):
-    """The type is there, and none of it has the label."""
-
-
 class Meanings:
     def __init__(self, app: str | None) -> None:
         self.app = app
@@ -102,6 +101,8 @@ class Meanings:
         self.file = ""
         self.changes = Changes(self)
         self.keys = Keys(self)
+        self.eaches = Eaches(self)
+        self.clients = Clients(self)
         self._brought: list[registry.Brought] = []
         self._theirs: list[tuple[type, Any, Any]] = []  # defaults that plugins set
         self._counted: tuple[Any, dict[str, bool]] = (None, {})
@@ -198,6 +199,7 @@ class Meanings:
         self._found = (None, {})
         self.changes.changed()
         self.keys.changed()
+        self.eaches.changed()
 
     def of(self, key: Any) -> Meaning | None:
         """What ``key`` stands for now, or None when nothing fills it."""
@@ -358,7 +360,19 @@ class Meanings:
     def anew(self, key: Any) -> Meaning | None:
         """What ``key`` stands for by what is registered, whatever was built."""
         meaning = self._choose(key)
-        return meaning and self._wrapped(meaning)
+        recipe = meaning.recipe if meaning else None
+        if recipe and isinstance(client := recipe.factory, ClientOf):
+            symbol, _ = self.clients.stands_for(client)
+            if (found := self.anew(symbol)) is None:
+                raise NoSuchLabel(
+                    f"{name_of(key)} is {name_of(symbol)}, and nothing provides that"
+                    + self.changes.why(symbol)
+                )
+            return found
+        if meaning is None:
+            return None
+        self.eaches.check_alone(key, meaning)
+        return self._wrapped(meaning)
 
     def _outlasts(self, key: Any, was: Meaning) -> bool:
         """Whether ``was`` goes on though a plugin removed or moved it since. An error
@@ -428,7 +442,7 @@ class Meanings:
 
     def _wrapped(self, meaning: Meaning) -> Meaning:
         """``meaning`` with every wrapper around it, each kept as long as it is."""
-        wrappers = self._wrappers(meaning.symbol)
+        wrappers = self._wrappers(meaning.symbol, one_of(meaning) is not None)
         if not wrappers:
             return meaning
         symbol, kept = meaning.symbol, meaning.recipe or Recipe(None, SINGLETON)
@@ -440,8 +454,9 @@ class Meanings:
             meaning = Meaning(own, replace(kept, factory=factory), meaning, each.symbol)
         return meaning
 
-    def _wrappers(self, symbol: Any) -> list[Classifier]:
-        """What wraps ``symbol``, the innermost first."""
+    def _wrappers(self, symbol: Any, as_type: bool = False) -> list[Classifier]:
+        """What wraps ``symbol``, the innermost first. ``as_type`` is for what is made
+        as the type alone is, and so is wrapped as that too."""
         bare, found = type_of(symbol), []
         for classifier in self._classifiers():
             if classifier.wraps and classifier.live:
@@ -451,7 +466,7 @@ class Meanings:
                     self._warn(f"what {place} wraps can't be read: {read}")
                 elif read == symbol or (
                     (read == bare or self.changes.now(read) == symbol)
-                    and self._means(read, symbol)
+                    and ((as_type and read == bare) or self._means(read, symbol))
                 ):
                     found.append(classifier)
         # A module registers in the order that it is written in, whenever it is loaded.
@@ -475,6 +490,8 @@ class Meanings:
         if key in self.values or key in self.recipes:
             return Meaning(key, self.recipes.get(key))
         bare, named = type_of(key), self.named.get(type_of(key))
+        if key == bare and (default := self.eaches.default_of(bare)) is not None:
+            return self._choose(default)
         own, found = self.there_are(bare)
         symbols = dict.fromkeys((*own, *found))
         implied = []
@@ -490,10 +507,14 @@ class Meanings:
             return Meaning(key, stands.recipe)
         if key in symbols:
             symbol = key
+        elif (one := self.eaches.one(key)) is not None:
+            return Meaning(*one)
+        elif (listed := self.clients.one(key)) is not None:
+            return self._choose(listed)
         elif not symbols:
             return None
         elif label_of(key) is not None:
-            raise _NoSuchLabel(
+            raise NoSuchLabel(
                 f"nothing provides {name_of(key)}: {_labels(symbols)}"
                 + self.changes.why(key)
                 + self.nothing_below(key)
@@ -504,7 +525,7 @@ class Meanings:
             symbol = now
         elif self.changes.lost(bare):
             # Another one that is left may be anything, and nobody said that it will do.
-            raise _NoSuchLabel(
+            raise NoSuchLabel(
                 f"nothing provides {name_of(bare)} alone: {_labels(symbols)}. Ask for "
                 "one by its label, or name the default with container.set_default(...)"
                 + self.changes.why(bare)
@@ -532,7 +553,7 @@ class Meanings:
                     if brought is None and named.implies:  # it stands before its own
                         brought = named.implied(label_of(symbol) or "")
                     if brought is None:
-                        raise _NoSuchLabel(
+                        raise NoSuchLabel(
                             f"nothing provides {name_of(key)}: {_labels(symbols)}"
                         )
                     brought.read()
@@ -592,6 +613,11 @@ class Meanings:
     def labels(self, bare: Any) -> list[str]:
         """The labels that there are of the type ``bare``: the core's, a plugin's and
         then the app's, each by module and as it is written. Loads nothing."""
+        labels = self.all_labels(bare)
+        return self.clients.there(labels) if bare is Client else labels
+
+    def all_labels(self, bare: Any) -> list[str]:
+        """Those that are registered, whether anything is behind them or not."""
         own, found = self.there_are(bare)
         named = self.named.get(bare)
 
@@ -762,7 +788,7 @@ class Meanings:
             return True
         try:
             return self.of(key) is not None
-        except _NoSuchLabel:
+        except NoSuchLabel:
             return False
 
     def knows(self, key: Any) -> bool:
@@ -775,9 +801,11 @@ class Meanings:
         bare = type_of(key)
         if bare is Property:  # so that a wrong name is an error that says so
             return True
-        return any(type_of(s) == bare for s in (*self.values, *self.recipes)) or any(
+        if any(type_of(s) == bare for s in (*self.values, *self.recipes)) or any(
             not self.changes.trace(e).gone for e in self.registered(bare)
-        )
+        ):
+            return True
+        return label_of(key) is not None and bool(self.eaches.of(bare))
 
     def set_default(self, bare: Any, label: str) -> None:
         symbol, was = Annotated[bare, Label(label)], self.built.get(bare)

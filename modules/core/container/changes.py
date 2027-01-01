@@ -227,6 +227,10 @@ class Changes:
 
     def since(self, was: Meaning) -> Step | None:
         """What removed or moved ``was`` after it was built."""
+        from .each import one_of  # which needs this file
+
+        if (one := one_of(was)) is not None:
+            return self.meanings.eaches.since(one)
         if (traced := self.trace_of(was)) is not None:
             return traced.gone or (
                 traced.moved if traced.symbol != was.symbol else None

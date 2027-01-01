@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from .changes import move, remove
+from .clients import Client, client
+from .each import each
 from .hooks import hook
 from .inputs import Arguments
 from .keys import config, key
@@ -28,6 +30,7 @@ __all__ = [
     "TRANSIENT",
     "Arguments",
     "Classifier",
+    "Client",
     "Command",
     "Host",
     "Label",
@@ -38,9 +41,11 @@ __all__ = [
     "Resources",
     "after",
     "before",
+    "client",
     "command",
     "commands",
     "config",
+    "each",
     "hook",
     "key",
     "move",
