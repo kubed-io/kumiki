@@ -15,7 +15,7 @@ pytestmark = pytest.mark.unit
 
 SOURCE = """
 import asyncio, sys
-from kubed.core import App, Server, Serving, command, commands
+from kubed.core import App, Server, command, commands
 from kubed.http import api
 
 @api.get("/slow")
@@ -26,16 +26,16 @@ async def slow():
 
 @commands("")
 class Flow:
-    def __init__(self, server: Server, serving: Serving):
-        self.server, self.serving = server, serving
+    def __init__(self, server: Server):
+        self.server = server
     @command
     async def alone(self):
         await self.server.serve()
         print("after", flush=True)
-    @command
-    async def serve(self):
-        await self.serving.until_stopped()
-        print("after", flush=True)
+@command
+async def needs_it(server: Server):
+    await server.serve()
+    print("after", flush=True)
 
 if __name__ == "__main__":
     sys.exit(App("acme", version="1", stop_within=10).run(sys.argv[1]))
@@ -74,15 +74,16 @@ def stopped(tmp_path):
     return run
 
 
-@pytest.mark.parametrize("name", ["serve", "alone"])
+@pytest.mark.parametrize("name", ["serve", "needs-it", "alone"])
 def test_what_is_being_answered_is_finished(stopped, name):
     status, said, code = stopped(name, "5")
     assert (status, code) == (200, 0)
-    assert "after\n" in said
-    assert ("acme has stopped" in said) == (name == "serve")
+    assert ("after\n" in said) == (name != "serve")
+    assert "stopping HttpServer: on SIGTERM" in said
+    assert "stopped HttpServer" in said
 
 
-@pytest.mark.parametrize("name", ["serve", "alone"])
+@pytest.mark.parametrize("name", ["needs-it", "alone"])
 def test_what_takes_longer_than_there_is_is_cut_off(stopped, name):
     status, said, code = stopped(name, "0.1")
     assert (status, code) == (503, 0)

@@ -6,7 +6,7 @@ import inspect
 
 import pytest
 
-from kubed.core import App, Command, KubedError
+from kubed.core import App, Command, KubedError, Worker
 
 pytestmark = pytest.mark.unit
 
@@ -64,6 +64,9 @@ async def use(app, tool, **given):
         return await made if inspect.isawaitable(made) else made
 
 
+RUN = "@command\nasync def up(workers: Workers): await workers.run()\n"
+
+
 # -- whatever put the class there ------------------------------------------------------
 
 FLOW = """
@@ -87,7 +90,7 @@ WAYS = {
 @pytest.mark.parametrize("source", WAYS.values(), ids=WAYS)
 async def test_it_is_a_command_whatever_put_its_class_there(make, source):
     app, _ = make(source)
-    assert app.container.names(Command) == ["schema", "serve", "go"]
+    assert app.container.names(Command) == ["schema", "go"]
     assert not app.container.built
     assert await call(app, "go", word="off") == "go off with Db"
 
@@ -112,9 +115,9 @@ async def test_a_module_counts_once_it_is_loaded(make, written):
         """,
     )
     app, _ = make("")
-    assert app.container.names(Command) == ["schema", "serve"]
+    assert app.container.names(Command) == ["schema"]
     app.load(plug.Plug)
-    assert app.container.names(Command) == ["schema", "serve", "sync"]
+    assert app.container.names(Command) == ["schema", "sync"]
     assert await call(app, "sync") == "Plug"
     assert await use(app, written.load("toolkit", LIBRARY), it="x") == ("x", "Plug")
 
@@ -232,29 +235,35 @@ async def test_what_the_object_lacks_is_an_error_and_no_argument(make):
 
 
 def test_a_worker_goes_round_on_its_object(make):
-    app, module = make("""
-        @service
-        class Poller:
-            def __init__(self, app: App): self.app, self.rounds = app, 0
-            @worker(every=0.001)
-            async def poll(self, db: Db):
-                self.rounds += 1
-                SEEN.append((self.rounds, type(db).__name__))
-                if self.rounds == 2: self.app.stop()
-    """)
-    assert app.run("serve") == 0
+    app, module = make(
+        RUN
+        + """
+@service
+class Poller:
+    def __init__(self, app: Run): self.app, self.rounds = app, 0
+    @worker(every=0.001)
+    async def poll(self, db: Db):
+        self.rounds += 1
+        SEEN.append((self.rounds, type(db).__name__))
+        if self.rounds == 2: self.app.stop()
+"""
+    )
+    assert app.container.names(Worker) == ["poll"]
+    assert app.run("up") == 0
     assert module.SEEN == [(1, "Db"), (2, "Db")]
 
 
-def test_a_modules_rounds_do_not_start(make, written):
+def test_a_modules_rounds_do_not_start(make, written, capsys):
     plug = written.load(
         "plug.module",
         "from kubed.core import KubedModule, worker\nclass Plug(KubedModule):\n"
         "    @worker\n    async def spin(self): ...",
     )
-    app, _ = make("", plug.Plug)
-    with pytest.raises(KubedError, match="nothing to serve"):
-        app.run("serve")
+    app, _ = make(
+        "@command\ndef go(workers: Workers): return workers.list()", plug.Plug
+    )
+    assert app.run("go") == 0
+    assert capsys.readouterr().out == '{\n  "spin": false\n}\n'
 
 
 # -- whose it is, and what it is called ------------------------------------------------
@@ -310,7 +319,7 @@ async def test_it_is_removed_and_moved_as_anything_is(make, written):
 def test_they_go_when_their_class_is_removed(make, written):
     plug = written.load("plug.module", MODULE).Plug
     app, module = make("from plug.module import Broker\nremove(Broker)", plug)
-    assert app.container.names(Command) == ["schema", "serve"]
+    assert app.container.names(Command) == ["schema"]
     assert app.container.records(module.Tool) == []
 
 
@@ -348,7 +357,7 @@ class Base:
     @command
     def go(self): return type(self).__name__
     @worker(every=60)
-    def tick(self, app: App):
+    def tick(self, app: Run):
         SEEN.append(type(self).__name__)
         if len(SEEN) == 2: app.stop()
 @service
@@ -362,11 +371,11 @@ async def test_a_base_gives_its_methods_to_each_that_extends_it(make):
 
 
 def test_two_that_extend_one_base_have_one_name_twice(make):
-    app, module = make(BASE + "@service\nclass Two(Base): ...")
+    app, _ = make(RUN + BASE + "@service\nclass Two(Base): ...")
     with pytest.raises(KubedError, match=r"twice: .*One.*Two"):
         app.run("go")
-    assert app.run("serve") == 0
-    assert sorted(module.SEEN) == ["One", "Two"]  # and each has its rounds
+    with pytest.raises(KubedError, match=r"Worker labelled 'tick' twice: .*One.*Two"):
+        app.run("up")
 
 
 TRAITS = """
@@ -402,7 +411,7 @@ def test_with_commands_a_method_has_one_name(make):
     app, _ = make(
         "@commands\n@service\nclass Flow:\n    @command\n    def go(self): ..."
     )
-    assert app.container.names(Command) == ["schema", "serve", "flow go", "flow"]
+    assert app.container.names(Command) == ["schema", "flow go", "flow"]
 
 
 def test_a_hook_can_mean_it_by_the_method(make):
@@ -435,17 +444,17 @@ NEEDS = r"Flow\.go .*is no Command yet, since nothing puts Flow in the container
 
 
 def test_a_class_that_nothing_puts_there_is_named(make, capsys, caplog):
-    source = "@worker\nasync def w(app: App): app.stop(); await asyncio.sleep(9)\n"
-    app, _ = make(source + FLOW)
+    source = "@worker\nasync def w(app: Run): app.stop(); await asyncio.sleep(9)\n"
+    app, _ = make(RUN + source + FLOW)
     with pytest.raises(
-        KubedError, match=rf"no command 'go': it has .*serve\. .*{NEEDS}"
+        KubedError, match=rf"no command 'go': it has schema, up\. .*{NEEDS}"
     ):
         app.run("go")
     assert app.run("--help") == 0
     said = capsys.readouterr()
     assert "write @service above the class" in said.err
     assert "Flow" not in said.out
-    assert app.run("serve") == 0
+    assert app.run("up") == 0
     assert "write @service above the class" in caplog.text
 
 

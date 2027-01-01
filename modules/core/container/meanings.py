@@ -290,9 +290,18 @@ class Meanings:
     def builds(self, cls: type, symbol: Any) -> bool:
         """Whether ``cls`` itself is called for ``symbol``, and so takes what it takes
         from the line: not when a function makes one, or it is there already."""
-        meaning = self.of(symbol)
+        try:
+            meaning = self.of(symbol)
+        except LookupError:  # for whoever builds it
+            return False
         made = meaning.steps[0] if meaning else None
         return meaning is None or (made is not None and made.factory is cls)
+
+    def gives_none(self, symbol: Any) -> str:
+        """Why there is no ``symbol``, though something is there that makes it."""
+        meaning = self.of(symbol)
+        where = f": {_place(meaning.recipe)} gives none here" if meaning else ""
+        return f"needs a {name_of(symbol)}, and there is none{where}"
 
     def flags_of(self, cls: Any, seen: set[Any] | None = None) -> list[Input]:
         """The flags that building ``cls`` takes from the line: its own, and those of

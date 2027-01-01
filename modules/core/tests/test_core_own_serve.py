@@ -1,4 +1,5 @@
-"""An app's own ``serve``: what it writes around ``Serving`` (RULE-46, RULE-54)."""
+"""A command that holds itself open: an app's own lines around ``Workers.run``, and
+around ``Server.serve``, which has the same around it (RULE-46, RULE-54)."""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ import textwrap
 import time
 
 import pytest
+from app_ends import once
 
 from kubed.core import App, KubedError
 
@@ -19,8 +21,8 @@ from __future__ import annotations
 import asyncio, sys, time
 from collections.abc import AsyncIterator
 from kubed.core import (
-    App, Command, CommandEnded, Container, Exit, KubedError, Run, Server, Serving,
-    Unavailable, after, command, commands, provide, worker,
+    App, Command, CommandEnded, Container, Exit, KubedError, Run, Server,
+    Unavailable, Workers, after, before, command, commands, provide, worker,
 )
 SEEN = []
 
@@ -35,7 +37,7 @@ async def db() -> AsyncIterator[Db]:
 # Serves until it is told to, and then has a round to finish.
 ROUND = """
 @worker(every=60)
-async def tick(app: App, db: Db):
+async def tick(app: Run, db: Db):
     SEEN.append("tick")
     app.stop()
     await asyncio.sleep(0.02)
@@ -44,12 +46,12 @@ async def tick(app: App, db: Db):
 FLOW = """
 @commands("")
 class Flow:
-    def __init__(self, serving: Serving, db: Db):
-        self.serving, self.db = serving, db
+    def __init__(self, workers: Workers, db: Db):
+        self.workers, self.db = workers, db
     @command
     async def serve(self):
         SEEN.append("before")
-        await self.serving.until_stopped()
+        await self.workers.run()
         await asyncio.sleep(0)
         SEEN.append("after")
 """
@@ -71,12 +73,14 @@ def make(written):
 def test_a_method_has_its_own_before_and_after(make, caplog):
     app, module = make(ROUND, FLOW)
     caplog.set_level("INFO", logger="kubed.core")
-    assert app.run("serve") == 0
+    assert once(app, "serve") == 0
     assert module.SEEN == ["open", "before", "tick", "tock", "after", "closed"]
-    started, stopping, stopped = caplog.messages
-    assert started == "acme 1 has started, and serves the worker tick"
-    assert stopping == "acme is stopping: it was told to"
-    assert stopped.startswith("acme has stopped")
+    serves, started, stopping, ended, stopped = caplog.messages
+    assert serves == "acme 1 serves the worker tick"
+    assert started == "the worker tick has started"
+    assert stopping == "stopping the worker tick: it was told to"
+    assert ended == "the worker tick has stopped"
+    assert stopped.startswith("stopped the worker tick, after 0.0 s. It had served")
 
 
 def test_it_can_have_any_name_and_be_a_phase_among_others(make):
@@ -84,14 +88,14 @@ def test_it_can_have_any_name_and_be_a_phase_among_others(make):
         ROUND,
         """
         @command
-        async def up(serving: Serving):
-            await serving.until_stopped()
+        async def up(workers: Workers):
+            await workers.run()
             SEEN.append("after")
         @command
         def clean(db: Db): SEEN.append("clean")
         """,
     )
-    assert [app.run(each) for each in ("up", "up", "clean")] == [0, 0, 0]
+    assert [once(app, each) for each in ("up", "up", "clean")] == [0, 0, 0]
     one = ["open", "tick", "tock", "after", "closed"]
     assert [*one, *one, "open", "clean", "closed"] == module.SEEN
 
@@ -103,21 +107,29 @@ def test_what_it_calls_afterwards_runs_too(make):
         @command
         def clean(): SEEN.append("clean")
         @command
-        async def up(serving: Serving, box: Container):
-            await serving.until_stopped()
+        async def up(workers: Workers, box: Container):
+            await workers.run()
             await (await box.get(Command, "clean"))()
             async with asyncio.TaskGroup() as group:
                 group.create_task(asyncio.sleep(0.01))
             SEEN.append(asyncio.current_task().cancelling())
         """,
     )
-    assert app.run("up") == 0
+    assert once(app, "up") == 0
     assert module.SEEN[-3:] == ["clean", 0, "closed"]
 
 
-def test_a_command_that_calls_the_cores_has_an_after_too(make):
+PIPE = """
+@provide(symbol=Server)
+class Pipe(Server):
+    async def serve(self): SEEN.append("end of input")
+    async def stop(self): ...
+"""
+
+
+def test_a_command_that_calls_the_servers_has_an_after_too(make):
     app, module = make(
-        ROUND,
+        PIPE,
         """
         @command
         async def up(box: Container):
@@ -125,8 +137,8 @@ def test_a_command_that_calls_the_cores_has_an_after_too(make):
             SEEN.append("after")
         """,
     )
-    assert app.run("up") == 0
-    assert module.SEEN == ["open", "tick", "tock", "after", "closed"]
+    assert once(app, "up") == 0
+    assert module.SEEN == ["end of input", "after"]
 
 
 def test_a_transient_lives_for_all_of_it(make):
@@ -139,26 +151,27 @@ def test_a_transient_lives_for_all_of_it(make):
             yield Lease()
             SEEN.append("lease closed")
         @command
-        async def serve(serving: Serving, lease: Lease):
-            await serving.until_stopped()
+        async def serve(workers: Workers, lease: Lease):
+            await workers.run()
             SEEN.append("after")
         """,
     )
-    assert app.run("serve") == 0
+    assert once(app, "serve") == 0
     assert module.SEEN == ["open", "tick", "tock", "after", "lease closed", "closed"]
 
 
 def test_a_server_that_ends_by_itself_has_an_after(make):
     app, module = make(
+        PIPE,
         """
-        @provide(symbol=Server)
-        class Pipe(Server):
-            async def serve(self): SEEN.append("end of input")
-            async def stop(self): ...
+        @command
+        async def serve(server: Server, db: Db):
+            SEEN.append("before")
+            await server.serve()
+            SEEN.append("after")
         """,
-        FLOW,
     )
-    assert app.run("serve") == 0
+    assert once(app, "serve") == 0
     assert module.SEEN == ["open", "before", "end of input", "after", "closed"]
 
 
@@ -168,33 +181,36 @@ def test_a_server_that_ends_by_itself_has_an_after(make):
 def test_serving_again_after_the_stop_returns_at_once(make):
     app, module = make(
         ROUND,
+        PIPE,
         """
         @command
-        async def twice(serving: Serving, box: Container):
-            await serving.until_stopped()
-            await serving.until_stopped()
-            await (await box.get(Command, "serve"))()
+        async def twice(workers: Workers, box: Container):
+            await workers.run()
+            await workers.run()
+            await (await box.get(Server)).serve()
             SEEN.append("after")
         """,
     )
-    assert app.run("twice") == 0
+    assert once(app, "twice") == 0
     assert module.SEEN == ["open", "tick", "tock", "after", "closed"]
 
 
-def test_it_is_not_served_twice_at_once(make):
+def test_a_server_does_not_serve_twice_at_once(make):
     app, _ = make("""
-        @worker
-        async def waits(): await asyncio.Event().wait()
+        @provide(symbol=Server)
+        class Waits(Server):
+            async def serve(self): await asyncio.Event().wait()
+            async def stop(self): ...
         @command
-        async def twice(serving: Serving):
+        async def twice(server: Server):
             async with asyncio.TaskGroup() as group:
-                group.create_task(serving.until_stopped())
-                group.create_task(serving.until_stopped())
+                group.create_task(server.serve())
+                group.create_task(server.serve())
     """)
     with pytest.raises(ExceptionGroup) as raised:
-        app.run("twice")
+        once(app, "twice")
     (error,) = raised.value.exceptions
-    assert "serves once in a run" in str(error)
+    assert "serves once" in str(error)
 
 
 def test_what_runs_beside_it_ends_with_it(make):
@@ -202,13 +218,13 @@ def test_what_runs_beside_it_ends_with_it(make):
         ROUND,
         """
         @command
-        async def both(serving: Serving):
+        async def both(workers: Workers):
             async with asyncio.TaskGroup() as group:
                 group.create_task(asyncio.sleep(60))
-                group.create_task(serving.until_stopped())
+                group.create_task(workers.run())
         """,
     )
-    assert app.run("both") == 0
+    assert once(app, "both") == 0
     assert module.SEEN == ["open", "tick", "tock", "closed"]
 
 
@@ -219,12 +235,12 @@ def test_a_timeout_around_it_cuts_it_off_before_it_goes_on(make):
             try: await asyncio.Event().wait()
             finally: SEEN.append("cut")
         @command
-        async def brief(serving: Serving):
+        async def brief(workers: Workers):
             try:
-                async with asyncio.timeout(0.05): await serving.until_stopped()
+                async with asyncio.timeout(0.05): await workers.run()
             except TimeoutError: SEEN.append("on")
     """)
-    assert app.run("brief") == 0
+    assert once(app, "brief") == 0
     assert module.SEEN == ["open", "cut", "on", "closed"]
 
 
@@ -236,12 +252,12 @@ def test_an_error_before_serves_nothing(make):
         ROUND,
         """
         @command
-        async def serve(serving: Serving, db: Db):
+        async def serve(workers: Workers, db: Db):
             raise Unavailable("no answer")
         """,
     )
     with pytest.raises(KubedError, match="no answer"):
-        app.run("serve")
+        once(app, "serve")
     assert module.SEEN == ["open", "closed"]
 
 
@@ -252,14 +268,14 @@ def test_an_error_within_comes_out_of_it_and_finally_still_runs(make):
         @after("serve")
         def ended(at: CommandEnded): SEEN.append(type(at.error).__name__)
         @command
-        async def serve(serving: Serving):
+        async def serve(workers: Workers):
             try:
-                await serving.until_stopped()
+                await workers.run()
                 SEEN.append("never")
             finally: SEEN.append("finally")
     """)
     with pytest.raises(TypeError, match="'port'"):
-        app.run("serve")
+        once(app, "serve")
     assert module.SEEN == ["finally", "Miswired"]
 
 
@@ -268,12 +284,12 @@ def test_an_error_within_is_the_apps_though_it_is_caught(make):
         @worker(every=60)
         def bad(port: int): ...
         @command
-        async def serve(serving: Serving):
-            try: await serving.until_stopped()
+        async def serve(workers: Workers):
+            try: await workers.run()
             except TypeError: return Exit.OK
     """)
     with pytest.raises(TypeError, match="'port'"):
-        app.run("serve")
+        once(app, "serve")
 
 
 def test_an_error_after_is_the_one_that_comes_out(make):
@@ -281,20 +297,20 @@ def test_an_error_after_is_the_one_that_comes_out(make):
         ROUND,
         """
         @command
-        async def serve(serving: Serving):
-            await serving.until_stopped()
+        async def serve(workers: Workers):
+            await workers.run()
             raise Unavailable("no answer")
         """,
     )
     with pytest.raises(KubedError, match="no answer"):
-        app.run("serve")
+        once(app, "serve")
     assert module.SEEN == ["open", "tick", "tock", "closed"]
 
 
-def test_with_nothing_to_serve_it_says_so(make):
+def test_with_nothing_to_go_on_with_it_says_so(make):
     app, module = make(FLOW)
-    with pytest.raises(LookupError, match="there is nothing to serve"):
-        app.run("serve")
+    with pytest.raises(LookupError, match="there is no worker to run"):
+        once(app, "serve")
     assert module.SEEN == ["open", "before", "closed"]
 
 
@@ -305,8 +321,8 @@ def test_what_comes_after_has_the_time_that_is_left(make, deaf):
         ROUND,
         f"""
         @command
-        async def serve(serving: Serving, run: Run):
-            await serving.until_stopped()
+        async def serve(workers: Workers, run: Run):
+            await workers.run()
             SEEN.append(0 < run.left() < 0.6)
             try: await asyncio.sleep(60)
             {again or "finally: SEEN.append('cut')"}
@@ -315,7 +331,7 @@ def test_what_comes_after_has_the_time_that_is_left(make, deaf):
     )
     began = time.monotonic()
     with pytest.raises(TimeoutError, match="acme took too long to stop"):
-        app.run("serve")
+        once(app, "serve")
     assert time.monotonic() - began < 0.8
     cut = [] if deaf else ["cut"]
     assert module.SEEN[:5] == ["open", "tick", "tock", True, *cut, "closed"][:5]
@@ -325,10 +341,14 @@ def test_what_comes_after_has_the_time_that_is_left(make, deaf):
 # -- a whole process, and its signals --------------------------------------------------
 
 PROCESS = """
+@command
+async def nomore(workers: Workers, box: Container):
+    await workers.stop_all()
+    await box.aclose()
 SEEN = type("Said", (), {"append": staticmethod(lambda what: print(what, flush=True))})
 def main():
     app = App("acme", version="1", stop_within=2)
-    for phase in sys.argv[1:]:
+    for phase in [*sys.argv[1:], "nomore"]:
         if code := app.run(phase): return code
     return 0
 if __name__ == "__main__":
@@ -374,15 +394,15 @@ def clean(): SEEN.append("clean")
 
 def test_a_signal_ends_the_serving_and_the_next_phase_runs(signalled):
     said, code = signalled(WAITS + FLOW, "serve", "clean", at=("up",))
-    assert said == ["open", "before", "up", "after", "closed", "clean"]
+    assert said == ["open", "before", "up", "after", "clean", "closed"]
     assert code == 0
 
 
 def test_a_second_signal_ends_it_at_once_in_what_comes_after(signalled):
     source = """
     @command
-    async def serve(serving: Serving):
-        await serving.until_stopped()
+    async def serve(workers: Workers):
+        await workers.run()
         SEEN.append("after")
         await asyncio.sleep(60)
     """
@@ -404,10 +424,10 @@ def test_a_second_signal_ends_it_at_once_in_what_comes_after(signalled):
 def test_a_signal_before_the_serving_began(signalled, waits, said, code):
     source = f"""
     @command
-    async def serve(serving: Serving):
+    async def serve(workers: Workers):
         SEEN.append("before")
         {waits}
-        await serving.until_stopped()
+        await workers.run()
         await asyncio.sleep(0)
         SEEN.append("after")
     """

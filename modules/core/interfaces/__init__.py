@@ -3,5 +3,6 @@
 from __future__ import annotations
 
 from .server import Server
+from .worker import Worker
 
-__all__ = ["Server"]
+__all__ = ["Server", "Worker"]

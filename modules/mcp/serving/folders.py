@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from typing import TYPE_CHECKING, Any
 
-from kubed.core import Container, Property, Stopping, hook, provide
+from kubed.core import Container, Draining, Property, hook, provide
 from kubed.core.errors import Missing, Miswired
 
 from .records import McpLibrary, McpPlugin
@@ -28,7 +28,8 @@ if TYPE_CHECKING:
 else:
 
     class Plugins:
-        """The plugins of the server, for what changes them while it serves:
+        """The plugins of the server, for what changes them while it serves. They are
+        there once the server is, so what starts such a worker needs that first:
 
             @worker(every=60)
             async def refresh(plugins: mcp.Plugins, shelf: Shelf):
@@ -36,6 +37,12 @@ else:
                 for folder in await shelf.folders():
                     fresh.add(folder)
                 plugins.serve(fresh)
+
+            @command
+            async def serve(server: Server, workers: Workers):
+                await workers.start("refresh")
+                await server.serve()
+                await workers.stop("refresh")
 
         Requests read one set or the other, and the clients are told that there is
         something new. A type checker sees the class of that name in
@@ -57,7 +64,10 @@ class Folders:
         self._ready = False
 
     def begin(self, server: FastMCP) -> None:
-        """For ``server``, which has no middleware of the app's yet."""
+        """For ``server``, which has no middleware of the app's yet. An app can serve
+        again, and has a new one then."""
+        self._content = self._stop = self._told = None
+        self._ready = False
         self._server, self._last = server, server.middleware[-1]
 
     @property
@@ -67,7 +77,8 @@ class Folders:
         if self._server is None:
             raise Missing(
                 "no MCP server is put together yet, so there is nothing to put a "
-                "plugin in: ask for this in a hook on mcp.Assembling, or later"
+                "plugin in: ask for this in a hook on mcp.Assembling, or after that, "
+                "as a command does that needs the Server first"
             )
         self._refuse_late()
         from kubed.server.stop import Stop
@@ -135,7 +146,7 @@ class Folders:
                 content.plugins.on_serve = self._told.changed
         self._ready = True
 
-    @hook(Stopping)
+    @hook(Draining)
     def end_waits(self) -> None:
         if self._stop is not None:
             self._stop.record()

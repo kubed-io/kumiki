@@ -6,6 +6,7 @@ import copy
 import pickle
 
 import pytest
+from app_ends import once
 
 from kubed.core import App, Command, KubedError, trait_of
 from kubed.core.errors import Miswired
@@ -266,7 +267,7 @@ class Thing:
     @command
     def go(self): return "gone"
 """)
-    app.run("thing", "go")
+    once(app, "thing", "go")
     assert capsys.readouterr().out == "gone\nflushed\n"
 
 

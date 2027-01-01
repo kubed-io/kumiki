@@ -1,7 +1,6 @@
-"""``@command`` and ``@worker``: what an app runs, beside its server.
+"""``@command``: what an app runs (SYS-9).
 
-The app's own count, and the commands of each module that is loaded (SYS-9, SYS-20).
-Nothing that a module brings starts by itself.
+The app's own count, and the commands of each module that is loaded.
 """
 
 from __future__ import annotations
@@ -18,7 +17,7 @@ from . import records, registry
 from .annotations import _parameters, kit_of
 from .hooks import check_called_once, hooked
 from .inputs import Arguments, Input, input_of
-from .marks import MARKS, Mark, is_method, is_static, mark, marked, own_names
+from .marks import MARKS, Mark, is_static, mark, marked, own_names
 from .symbols import TRANSIENT, Label, label_of, name_of, need_of, place_of, symbol_of
 from .traits import TRAIT, check_trait, is_trait, lent, trait_of
 
@@ -152,15 +151,6 @@ class Command:
             with run.breakable():
                 found = function(**kwargs)
         return await found if inspect.isawaitable(found) else found
-
-
-@dataclass(frozen=True)
-class Worker:
-    """A function that is called round after round."""
-
-    function: Any
-    name: str
-    every: Any = None
 
 
 def _commands(made: Any, names: tuple[str, ...]) -> list[registry.Classifier]:
@@ -301,6 +291,9 @@ class _Made(registry.Classifier):
 
             async def bind() -> Any:
                 thing = await container.resolve(of, (), owner)
+                if thing is None:
+                    why = container.meanings.gives_none(of)
+                    raise Missing(f"there is nothing to {attribute}: {name} {why}")
                 function = getattr(thing, attribute)
                 if (origin := getattr(function, TRAIT, None)) is not None:
                     function = getattr(trait_of(thing, origin), attribute)
@@ -342,7 +335,12 @@ class _Made(registry.Classifier):
             own = _doc_of(self.made)
             if own or not inspect.isclass(self.made):
                 return own
-        return _doc_of(getattr(self.owner or self.made, self.attribute or "__call__"))
+        # What overrides one that is described says no more than that when it is silent.
+        bases = (self.owner or self.made).__mro__
+        attribute = self.attribute or "__call__"
+        members = (vars(base).get(attribute) for base in bases)
+        docs = (_doc_of(getattr(each, "__func__", each)) for each in members if each)
+        return next(filter(None, docs), "")
 
     def is_made_of(self, made: Any) -> bool:
         if self.owner is None or self.attribute == "__call__":
@@ -470,46 +468,3 @@ def _names_of(commands: tuple[Any, ...], said: str) -> frozenset[str] | None:
             )
         found |= names
     return frozenset(found) or None
-
-
-@overload
-def worker(function: T, /) -> T: ...
-@overload
-def worker(*, every: float | Callable[..., Any] | None = ...) -> Callable[[T], T]: ...
-def worker(function: Any = None, /, *, every: Any = None) -> Any:
-    """Has a function called round after round for as long as the app serves, with its
-    needs filled for each.
-
-    ``every`` is the seconds from the start of one round to the next. When a setting
-    says it, ``every`` is a function that needs the setting and returns it. Without it
-    the function waits by itself for what it works on, and is cancelled when the app
-    stops. With it, the round that has begun is finished first.
-    """
-    if every is not None and not callable(every) and not every > 0:
-        raise ValueError(f"every is a number of seconds above 0, not {every!r}")
-
-    def record(function: T) -> T:
-        if is_method(function):
-            check_called_once(getattr(function, "__func__", function), "@worker")
-
-            def one(cls: type, name: str) -> tuple[Worker, str]:
-                called = f"{cls.__qualname__}.{name}"
-                return Worker(function, called, every), f"{cls.__module__}.{called}"
-
-            records.record_method(Worker, None, one, function)
-            return function
-        _check(function, "@worker")
-        thing = Worker(function, name_of(function), every)
-        records.record(thing, f"{function.__module__}.{thing.name}", function)
-        return function
-
-    return record if function is None else record(function)
-
-
-def _check(function: Any, decorator: str) -> None:
-    check_called_once(function, decorator)
-    if "." in getattr(function, "__qualname__", "."):
-        raise TypeError(
-            f"{place_of(function)} is defined inside a function, and {decorator} is "
-            "for what a file or a class defines"
-        )

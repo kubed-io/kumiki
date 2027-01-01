@@ -54,7 +54,7 @@ def one(): SEEN.append("before")
 def two(): SEEN.append("after")
 """)
     app.run("start")
-    assert module.SEEN == ["before", "opened", "start", "after", "closed"]
+    assert module.SEEN == ["before", "opened", "start", "after"]
     module.SEEN.clear()
     app.run("tidy")  # which nobody named
     assert module.SEEN == ["tidy"]
@@ -135,7 +135,7 @@ def early(): SEEN.append("before init")
     assert app.run("init") == 0
     assert app.run("start") == 0
     assert module.Extra in app.modules.loaded  # what is loaded stays from run to run
-    assert module.SEEN == ["before init", "loaded", "opened", "start", "closed"]
+    assert module.SEEN == ["before init", "loaded", "opened", "start"]
 
 
 def test_one_before_can_bring_what_the_command_needs(make, written):
@@ -182,7 +182,7 @@ class Watch(KubedModule):
     app.run("start")
     app.run("tidy")
     assert [
-        *("before", "opened", "start", "start", "closed"),
+        *("before", "start", "start"),
         *("tidy", "tidy"),
     ] == module.SEEN
 
@@ -196,12 +196,11 @@ def test_what_is_no_command_is_said_at_once(make):
 
 def test_the_cores_own_command_has_them_too(make):
     app, module = make("""
-@before("serve")
-def warm(db: Db, app: App): SEEN.append("warm"); app.stop()
+@before("schema")
+def warm(db: Db): SEEN.append("warm")
 """)
-    app.run("serve")
-    assert module.SEEN[:2] == ["opened", "warm"]
-    assert module.SEEN[-1] == "closed"
+    app.run("schema")
+    assert module.SEEN == ["opened", "warm"]
 
 
 async def test_a_command_builds_its_class_when_it_is_called(make):

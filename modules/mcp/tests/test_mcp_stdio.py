@@ -16,16 +16,14 @@ pytestmark = pytest.mark.unit
 
 HEAD = """
 import asyncio, os, subprocess, sys
-from collections.abc import AsyncIterator
 from kubed import mcp
 from kubed.core import *
 from kubed.core import App, KubedError
 class Db: ...
 @provide
-async def db() -> AsyncIterator[Db]:
+async def db() -> Db:
     print("opened", flush=True)
-    yield Db()
-    print("closed", flush=True)
+    return Db()
 @mcp.tool
 async def slow(seconds: float, db: Db) -> str:
     await asyncio.sleep(seconds)
@@ -121,7 +119,7 @@ def test_a_call_under_way_is_answered_when_it_stops(start, number):
 
 
 def test_what_takes_too_long_is_cut_off_before_anything_is_closed(start):
-    client = start()
+    client = start("@after()\ndef close(db: Db): print('closed')")
     client.greet()
     client.call(2, seconds=60)
     client.send("ping", 3)
@@ -139,11 +137,14 @@ ALONE_IN_IT = """
 @command
 async def alone(server: Server):
     await server.serve()
-    print("after", flush=True)
-@command("serve")
-async def own(serving: Serving):
-    await serving.until_stopped()
-    print("after", flush=True)
+    print("after", file=sys.stderr, flush=True)
+@commands("")
+class Own:
+    def __init__(self, server: Server): self.server = server
+    @command
+    async def serve(self):
+        await self.server.serve()
+        print("after", file=sys.stderr, flush=True)
 """
 
 
@@ -174,7 +175,7 @@ def test_a_call_in_a_thread_that_cant_be_ended_is_left_behind(start):
     code, _, err, took = client.end(signal.SIGTERM)
     assert (code, 2.5 < took < 4) == (1, True)
     assert "the tool stuck was cut off: the app had to stop" in err
-    assert "acme has stopped" in err
+    assert "stopped StdioServer" in err
     assert "Traceback" not in err
 
 
@@ -249,8 +250,6 @@ def talk() -> str:
     os.write(1, b"by a library\\n")
     subprocess.run(["echo", "by a process"])
     return input() if sys.stdin.read() else "no input"
-@after("serve")
-def after_it(): print("after", flush=True)
 """
 
 
@@ -260,20 +259,28 @@ def test_nothing_that_is_printed_is_in_the_protocol(start):
     client.call(2, "talk")
     code, answers, err, _ = (client.read(), client.end(signal.SIGTERM))[1]
     assert (code, answers) == (0, {})
-    for each in ("before", "opened", "by Python", "a library", "a process", "after"):
+    for each in ("before", "opened", "by Python", "a library", "a process"):
         assert each in err
 
 
-def test_the_standard_streams_are_back_for_what_runs_next(start):
+def test_what_an_app_prints_after_it_isnt_in_the_protocol_either(start):
     main = """
+@command
+def nomore(db: Db): print("cleaned up")
 app = App("acme", version="1")
 app.run("serve", "--transport", "stdio")
-print(sys.stdin.read(), "and then", flush=True)
+app.run("nomore")
+try: app.run("serve", "--transport", "stdio")
+except KubedError as error: sys.exit(app.report(error))
 """
     client = start(main=main)
     client.greet()
     client.process.stdin.close()
-    assert client.process.stdout.read() == " and then\n"
+    client.process.stdin = None
+    code, answers, err, _ = client.end()
+    assert (code, answers) == (2, {})
+    assert "cleaned up\n" in err
+    assert "the only one that it can have" in err
 
 
 @pytest.mark.parametrize("closed", ["<&-", ">&- </dev/null"])
@@ -332,7 +339,7 @@ def test_what_fastmcp_logs_is_in_our_form_and_at_our_level(start, words, lines):
 # --- Which server ---------------------------------------------------------------------
 
 SAYS = """
-@hook(Stopping)
+@after()
 def say():
     heavy = {"fastapi", "fastmcp", "uvicorn", "pydantic"} & set(sys.modules)
     print("loaded", *sorted(heavy), file=sys.stderr)
@@ -368,10 +375,12 @@ def test_without_kubed_http_it_is_standard_input(start):
 
 WORKER = """
 import sys
-from kubed.core import App, KubedError, Stopping, hook, worker
+from kubed.core import App, KubedError, Run, Workers, after, command, hook, worker
 from kubed import mcp
 @worker(every=0.01)
-async def go(app: App): app.stop()
+async def go(run: Run): run.stop()
+@command
+async def work(workers: Workers): await workers.run()
 @mcp.middleware
 class Counts: ...
 """
@@ -381,7 +390,7 @@ def test_an_app_with_nothing_of_mcp_does_not_serve_it(start):
     """Nor does it read a setting of it, or load what serves it."""
     os.environ["TRANSPORT"] = "nonsense"
     try:
-        code, _, err, _ = start(SAYS, "serve", head=WORKER).end()
+        code, _, err, _ = start(SAYS, "work", head=WORKER).end()
     finally:
         del os.environ["TRANSPORT"]
     assert code == 0, err

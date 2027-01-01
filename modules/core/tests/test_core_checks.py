@@ -22,7 +22,6 @@ from kubed.core import (
     check_clients,
 )
 from kubed.core.registry import hooks
-from kubed.core.registry.running import Worker
 from kubed.core.serving import rounds as rounds_file
 from kubed.core.serving.rounds import Late, NotYet, RoundFailed, Rounds
 
@@ -60,7 +59,7 @@ def clock(monkeypatch: pytest.MonkeyPatch):
 
 
 def _rounds(every: float | None) -> Rounds:
-    rounds = Rounds(Worker(print, "poll", every))
+    rounds = Rounds(by_itself=every is None)
     rounds.every = every or 0.0
     return rounds
 
@@ -132,7 +131,7 @@ def test_one_that_waits_by_itself_is_believed_later_after_a_failure(clock):
 
 @pytest.fixture
 def run(written):
-    """Runs an app whose command ``serve`` is the core's, and gives its module."""
+    """Runs the workers of an app, or its server with them, and gives its module."""
 
     def made(source: str):
         head = (
@@ -141,10 +140,16 @@ def run(written):
             "from kubed.core import *\n"
             "from kubed.core import App\n"
             "SEEN = []\n"
+            "@command\n"
+            "async def work(workers: Workers): await workers.run()\n"
+            "@before('serve')\n"
+            "async def begin(workers: Workers): await workers.start_all()\n"
+            "@after('serve')\n"
+            "async def ends(workers: Workers): await workers.stop_all()\n"
         )
         module = written.load("acme_checks.main", head + source)
         app = module.App("acme", file="acme_checks.main", version="1")
-        assert app.run("serve") == 0
+        assert app.run("serve" if "Server" in source else "work") == 0
         return module.SEEN
 
     return made
@@ -158,7 +163,7 @@ async def poll():
     if len(SEEN) < 3: raise Unavailable("down")
 
 @worker
-async def watch(checks: Checks, app: App):
+async def watch(checks: Checks, app: Run):
     was = None
     while was != {"worker poll": True, "worker watch": True}:
         was = await checks.ready()
@@ -167,7 +172,7 @@ async def watch(checks: Checks, app: App):
     app.stop()
     await asyncio.sleep(10)
 
-@hook(Stopping)
+@hook(Draining)
 async def drain(checks: Checks):
     SEEN[:] = [await checks.ready(), await checks.live(), await checks.started()]
 """)
@@ -181,7 +186,7 @@ def test_a_server_that_is_asked_before_the_workers_went_round(run):
     seen = run("""
 @provide(symbol=Server)
 class Mine(Server):
-    def __init__(self, checks: Checks, app: App): self.checks, self.app = checks, app
+    def __init__(self, checks: Checks, app: Run): self.checks, self.app = checks, app
     async def serve(self):
         SEEN.append(await self.checks.ready())
         self.app.stop()
@@ -443,7 +448,7 @@ def test_a_round_that_failed_has_started_and_one_under_way_has_not(run):
 async def poll(): raise Unavailable("the router is away")
 
 @worker(every=5)
-async def slow(checks: Checks, app: App):
+async def slow(checks: Checks, app: Run):
     while "worker poll" not in SEEN[-1:]:
         found = await checks.started()
         if found.get("worker poll"): SEEN.extend([found, "worker poll"])

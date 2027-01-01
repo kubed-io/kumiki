@@ -12,6 +12,7 @@ from contextlib import contextmanager
 
 import httpx2
 import pytest
+from app_ends import again, stop
 from fastmcp import Client
 
 from kubed.core import App, KubedError, KubedModule
@@ -77,7 +78,7 @@ def serving(caplog):
             assert said, ended
             yield said[0].split()[-1]
         finally:
-            app.stop()
+            stop(app)
             thread.join(20)
         assert ended == [0]
 
@@ -164,13 +165,13 @@ def test_a_host_name_is_answered_when_it_is_the_apps(make, serving):
     page = {**public, "origin": "https://weather.example.com"}
     with serving(app) as url:
         assert (_status(url), _status(url, **public)) == (200, 421)
-    with serving(app, "--public-url", "https://weather.example.com/") as url:
+    with serving(again(app), "--public-url", "https://weather.example.com/") as url:
         assert (_status(url), _status(url, **public), _status(url, **page)) == (
             *(200, 200, 200),
         )
         assert _status(url, **{**page, "origin": "https://evil.example.com"}) == 403
         assert _status(url, host="other.example.com") == 421
-    with serving(app) as url:  # nothing of it is left in the process
+    with serving(again(app)) as url:  # nothing of it is left in the process
         assert _status(url, **public) == 421
 
 
@@ -180,7 +181,7 @@ def test_the_names_that_others_in_a_cluster_ask_by(make, serving):
     both = *words, "--public-url", "https://weather.example.com"
     asked = ("flows:8000", "flows.tools.svc", "weather.example.com", "other")
     for given, said in ((words, (200, 200, 421, 421)), (both, (200, 200, 200, 421))):
-        with serving(app, *given) as url:
+        with serving(again(app), *given) as url:
             assert tuple(_status(url, host=each) for each in asked) == said
 
 
@@ -192,7 +193,7 @@ def test_a_stream_that_is_listened_on_ends_when_it_stops(make, serving, caplog):
             parts = got.iter_text()
             first = next(parts)
             at = time.monotonic()
-            app.stop()
+            stop(app)
             assert "acknowledged" in first + "".join(parts)
             assert time.monotonic() - at < 2
         assert not [each for each in caplog.records if each.levelname == "ERROR"]

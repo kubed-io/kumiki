@@ -14,6 +14,7 @@ from contextlib import contextmanager
 
 import httpx2
 import pytest
+from app_ends import stop
 
 from kubed.core import App, KubedError, KubedModule
 from kubed.http.module import HttpModule
@@ -29,7 +30,14 @@ from kubed.http import Assembling, Endpoint, api
 SEEN = []
 """
 API = "@api.get('/hi')\nasync def hi(): return 'hi'\n"
-WORKER = "@worker(every=0.01)\nasync def poll(): SEEN.append(1)\n"
+WORKER = """
+@worker(every=0.01)
+async def poll(): SEEN.append(1)
+@before("serve")
+async def begin(workers: Workers): await workers.start_all()
+@after("serve")
+async def ends(workers: Workers): await workers.stop_all()
+"""
 
 
 @pytest.fixture
@@ -71,7 +79,7 @@ def serving(caplog):
             with httpx2.Client(base_url=said[0].split()[-1]) as http:
                 yield http
         finally:
-            app.stop()
+            stop(app)
             thread.join(20)
         assert ended == [0]
 
@@ -137,14 +145,14 @@ def test_while_it_stops_it_is_alive_and_not_ready(make, serving):
     app, module = make(
         API,
         """
-        @hook(Stopping)
+        @hook(Draining)
         async def drain():
             while len(SEEN) < 1: await asyncio.sleep(0.01)
         """,
     )
     with serving(app) as http:
         assert http.get("/ready").status_code == 200
-        app.stop()
+        stop(app)
         answer = _until(http, "/ready", 503)
         assert answer.json()["checks"] == {"stopping": "failed"}
         assert http.get("/health").status_code == 200
@@ -225,8 +233,10 @@ def test_an_app_with_workers_that_loads_it_answers(make, serving, module):
 
 
 NO_PORT = """
+@command
+async def work(workers: Workers): await workers.run()
 @worker(every=0.01)
-async def go(app: App):
+async def go(app: Run):
     SEEN.append(1)
     app.stop()
 """
@@ -242,7 +252,7 @@ def test_it_opens_no_port_when_a_module_brought_it(make, written, caplog, monkey
         "    def on_load(self): self.container.values[Modules].load(HttpModule)\n",
     )
     app, module = make(NO_PORT, load=bringer.Bringer)
-    assert app.run("serve") == 0
+    assert app.run("work") == 0
     assert module.SEEN
     assert not _said(caplog, "listening")
 
@@ -252,7 +262,7 @@ def test_it_opens_no_port_without_the_probes(make, caplog, monkeypatch):
     paths = ("health", "started", "ready")
     gone = "".join(f"remove(Endpoint, 'GET /{each}')\n" for each in paths)
     app, _ = make(gone + NO_PORT, load="http")
-    assert app.run("serve") == 0
+    assert app.run("work") == 0
     assert not _said(caplog, "listening")
 
 

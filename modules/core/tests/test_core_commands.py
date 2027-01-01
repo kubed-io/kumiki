@@ -125,7 +125,7 @@ def test_a_line_runs_whatever_the_command_is_made_of(said, line, printed):
     ("line", "why"),
     [
         ("", "there is no command ''"),
-        ("nope", "there is no command 'nope': it has schema, serve, service, status"),
+        ("nope", "there is no command 'nope': it has schema, service, status"),
         ("service", "there is no command 'service': it has find, scale, resize"),
         ("service fnd bob", "there is no command 'service fnd'"),
         ("service find", "service find needs NAME"),
@@ -205,7 +205,7 @@ def test_only_who_asks_for_the_arguments_leaves_the_line_open(make, extra):
         def rm(args: Arguments): SEEN.append("removed")
     """,
     )
-    for name in ("idle", "rm", "serve"):
+    for name in ("idle", "rm", "schema"):
         with pytest.raises(Invalid, match=f"{name} doesn't take"):
             app.run(name, *extra)
     assert module.SEEN == []

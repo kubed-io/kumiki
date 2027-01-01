@@ -41,6 +41,7 @@ class Keys:
     def __init__(self, meanings: Meanings) -> None:
         self.meanings = meanings
         self._there: tuple[Any, There] = (None, There({}, {}, {}, {}))
+        self.read_with: dict[str, Any] = {}  # the text of each flag, when it was read
 
     def changed(self) -> None:
         self._there = (None, self._there[1])
@@ -146,7 +147,7 @@ class Keys:
     def take(self, line: Arguments) -> None:
         """Takes the flags of every key from ``line``, wherever they stand, for who is
         to read them. It is done again when there are more, as after a module was
-        loaded."""
+        loaded. A key is read once, and another value for it is an error then."""
         there = self.there()
         for flag in self.lift(line):
             names = there.flags.get(flag, {})
@@ -156,10 +157,15 @@ class Keys:
                 symbol = Annotated[Property, Label(name)]
                 if len(there.keys[name]) > 1:
                     self.meanings.of(symbol)  # which says whose they are
-                if symbol in self.meanings.built:
+                if symbol in self.meanings.built and self._differs(flag, line):
                     raise _was_read(f"the config key {name!r}", flag)
-            if flag == CONFIG_FLAG and KeyFile in self.meanings.built:
+            was_read = flag == CONFIG_FLAG and KeyFile in self.meanings.built
+            if was_read and self._differs(flag, line):
                 raise _was_read("the config file", flag)
+
+    def _differs(self, flag: str, line: Arguments) -> bool:
+        """A main function can give each of its commands the same line."""
+        return self.read_with.get(flag, _NONE) != line.settings.get(flag)
 
     def check(self, annotation: Any, asker: Any) -> None:
         """An error when no key has the name that ``asker`` has for it, or when what it
@@ -188,6 +194,9 @@ class Keys:
     def warn(self, file: KeyFile) -> None:
         names = self.meanings.labels(Property)
         file.warn(names, lambda name: self.meanings.followed(Property, name))
+
+
+_NONE: Any = object()
 
 
 def _input(one: Setting) -> Input:

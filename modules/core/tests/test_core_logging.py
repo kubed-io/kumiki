@@ -22,7 +22,7 @@ HEAD = """
 import logging
 from typing import Annotated
 from kubed.core import (
-    App, Config, Field, Label, Logging, KubedModule, Property, Server, Unavailable, before,
+    App, Config, Field, Label, Logging, KubedModule, Property, Run, Server, Unavailable, before,
     command, config, hold, key, provide, quiet, remove, worker,
 )
 log = logging.getLogger("acme.poll")
@@ -450,22 +450,24 @@ def test_what_serves_says_when_it_begins_and_ends(make, capsys):
     app = make("""
 @provide(symbol=Server)
 class Lines(Server):
-    def __init__(self, app: App): self.app = app
+    def __init__(self, app: Run): self.app = app
     async def serve(self): self.app.stop()
     async def stop(self): ...
 @worker(every=60)
 def poll(): ...
+@worker
+def other(): ...
 """)
     assert app.run("serve") == 0
     lines = [line[25:] for line in capsys.readouterr().err.splitlines()]
-    assert (
-        lines[0]
-        == "INFO kubed.core: acme 1.2 has started, and serves Lines, the worker poll"
-    )
-    assert lines[1] == "INFO kubed.core: acme is stopping: it was told to"
+    assert lines[:3] == [
+        "INFO kubed.core: acme 1.2 serves Lines",
+        "INFO kubed.core: nothing has started the worker poll, the worker other",
+        "INFO kubed.core: stopping Lines: it was told to",
+    ]
     assert re.fullmatch(
-        r"INFO kubed.core: acme has stopped, after \d\.\d s. It had run for 0:00:0\d",
-        lines[2],
+        r"INFO kubed.core: stopped Lines, after \d\.\d s. It had served for 0:00:0\d",
+        lines[3],
     )
 
 
@@ -501,7 +503,7 @@ class Lines(Server):
         )
     else:
         err = capsys.readouterr().err
-    assert f"acme is stopping: {why}\n" in err
+    assert f"stopping Lines: {why}\n" in err
 
 
 # --- What it costs, and who has none ----------------------------------------------------

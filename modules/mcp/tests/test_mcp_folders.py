@@ -571,6 +571,11 @@ class Jobs(Library):
     async def settled(self, caller, name):
         print("waiting", file=sys.stderr, flush=True)
         return asyncio.Event().wait()
+@command
+async def serve(server: Server, workers: Workers):
+    await workers.start_all()
+    await server.serve()
+    await workers.stop_all()
 sys.exit(App("acme", file=__name__, version="1").run("serve", *sys.argv[2:]))
 """
 )

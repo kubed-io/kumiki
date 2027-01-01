@@ -96,6 +96,7 @@ class _Keeper:
         self.meanings = meanings
         self.built: dict[Any, Any] = {}
         self.building: dict[Any, _Kept] = {}
+        self.kept: dict[Any, _Kept] = {}
         self.stack = AsyncExitStack()  # closes in reverse, and goes on when one fails
         self.closing = False
 
@@ -217,6 +218,7 @@ class _Kept:
             raise self.keeper._refusal(self.key)
         del self.keeper.building[self.key]
         self.keeper.stack.push_async_callback(self.close)
+        self.keeper.kept[self.key] = self
         self.keeper.meanings.built[self.key] = self.meaning
         # A thread in build_now may have been first: everyone gets that one (RULE-5).
         self.ready.set_result(self.keeper.built.setdefault(self.key, value))
@@ -227,6 +229,7 @@ class _Kept:
                 # Its loop ended with nothing closed. What it held is gone, and with it
                 # whatever was built on that: the next loop builds again.
                 self.keeper.built.clear()
+                self.keeper.kept.clear()
             return
         del self.keeper.building[self.key]
         if not task.cancelled():
@@ -260,7 +263,9 @@ class _Kept:
         return self.ready.result()
 
     async def close(self) -> None:
-        self.keeper.built.pop(self.key, None)
+        if self.keeper.kept.get(self.key) is self:  # or it was let go, and made anew
+            del self.keeper.kept[self.key]
+            self.keeper.built.pop(self.key, None)
         self.stop.set()
         if not self.task.cancelled():  # it is when its loop ended before this
             await limited(self.task, name_of(self.key))
@@ -698,12 +703,20 @@ class Container(_Keeper):
                     if error.symbol != wanted or not _may_be_none(factory, name):
                         raise
                     kwargs[name] = None
+                if kwargs[name] is None and not _may_be_none(factory, name):
+                    self._check_there(factory, wanted)
         # After the needs, so that the class of a command has taken its flags already.
         inputs = [each for each in inputs_of(factory) if each.name not in kwargs]
         if inputs:
             line = self.values.get(Arguments) or Arguments()
             kwargs |= line.take(who or name_of(factory), inputs)
         return kwargs
+
+    def _check_there(self, factory: Any, wanted: Any) -> None:
+        """An error when what fills an interface has nothing to give, as what makes a
+        server has when there is nothing to serve."""
+        if inspect.isabstract(type_of(wanted)):
+            raise Missing(f"{name_of(factory)} {self.meanings.gives_none(wanted)}")
 
     async def _below(self, below: Meaning, path: tuple[Any, ...]) -> Any:
         """What a wrapper is handed, which nobody else is (RULE-36)."""
@@ -997,6 +1010,16 @@ class Container(_Keeper):
         finally:
             await self._close_all()
 
+    async def let_go(self, thing: Any) -> bool:
+        """Closes ``thing`` now, when it was made here, and says whether it was. Who
+        asks for it next has a new one."""
+        symbols = [symbol for symbol, each in self.built.items() if each is thing]
+        for symbol in reversed(symbols):
+            if (kept := self.kept.get(symbol)) is not None:
+                await kept.close()
+            self.built.pop(symbol, None)
+        return bool(symbols)
+
     async def _close_all(self) -> None:
         self.closing = True
         try:
@@ -1006,6 +1029,7 @@ class Container(_Keeper):
                 await self._close()
             finally:
                 self.built.clear()
+                self.kept.clear()
                 self.meanings.built.clear()
                 self.stack = AsyncExitStack()
                 self.closing = self.stopping = False

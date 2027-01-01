@@ -91,10 +91,10 @@ def test_what_is_installed_is_loaded_and_not_built(make, capsys):
     app, _ = make()
     assert SEEN == []
     assert app.run("idle") == 0
-    assert SEEN == ["on_load", "starting", "stopping"]
+    assert SEEN == ["on_load", "starting"]
     SEEN.clear()
     assert app.run("send") == 0  # and it isn't loaded again
-    assert SEEN == ["starting", "opened", "stopping", "closed"]
+    assert SEEN == ["starting", "opened"]
     assert app.run("purge") == 0  # a command of a module that is loaded
     assert capsys.readouterr().out == "idle\nbroker\npurged broker\n"
 

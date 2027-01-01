@@ -13,6 +13,7 @@ from contextlib import contextmanager
 
 import httpx2
 import pytest
+from app_ends import again, stop
 
 from kubed.config import Key
 from kubed.core import App, KubedError, KubedModule, Server, Unavailable
@@ -73,7 +74,7 @@ def serving(caplog):
             with httpx2.Client(base_url=said[0].split()[-1]) as http:
                 yield http
         finally:
-            app.stop()
+            stop(app)
             thread.join(20)
         assert ended == [code]
 
@@ -95,7 +96,9 @@ def test_one_endpoint_is_enough(make, serving, caplog):
         assert http.get("/hi/bob").json() == "hi bob"
         about = http.get("/openapi.json").json()["info"]
     assert about == {"title": "acme", "version": "1.2.3"}
-    with serving(app, "--no-openapi") as http:  # and again, in the same process
+    with serving(app) as http:  # and again, with a new server
+        assert http.get("/hi/eve").json() == "hi eve"
+    with serving(again(app), "--no-openapi") as http:
         assert http.get("/hi/eve").json() == "hi eve"
         assert http.get("/openapi.json").status_code == 404
 
@@ -105,12 +108,14 @@ def test_workers_alone_open_no_port(make, caplog, monkeypatch):
     app, module = make(
         """
         @worker(every=0.01)
-        async def go(run: App):
+        async def go(run: Run):
             SEEN.append(1)
             run.stop()
+        @command
+        async def work(workers: Workers): await workers.run()
         """
     )
-    assert app.run("serve") == 0
+    assert app.run("work") == 0
     assert module.SEEN
     assert not _said(caplog, "listening")
 
@@ -348,9 +353,13 @@ def test_a_lifespan_that_fails_ends_the_app_with_its_error(make, where, caplog):
         def put_in(http: Assembling):
             http.app.router.lifespan_context = life
         @worker(every=0.3)
-        async def stops(run: App, seen=[]):
+        async def stops(run: Run, seen=[]):
             seen.append(1)
             if len(seen) > 1: run.stop()
+        @before("serve")
+        async def begin(workers: Workers): await workers.start_all()
+        @after("serve")
+        async def ends(workers: Workers): await workers.stop_all()
         @api.get("/x")
         async def x(): ...
         """
@@ -461,9 +470,9 @@ def test_what_is_mounted_does_not_say_how_a_bug_of_the_app_is_answered(make, ser
 
 STREAMS = """
 @provide
-async def feed() -> AsyncIterator[Feed]:
-    yield Feed()
-    print("closed", flush=True)
+async def feed() -> Feed: return Feed()
+@command
+def nomore(feed: Feed): print("closed", flush=True)
 @api.get("/stream/{n}")
 async def stream(n: int, feed: Feed):
     async def parts():
@@ -478,14 +487,16 @@ async def stream(n: int, feed: Feed):
 async def slow(): await asyncio.sleep(60)
 if __name__ == "__main__":
     app = App("acme", version="1", stop_within=3)
-    sys.exit(app.run(*sys.argv[1:]))
+    code = app.run(*sys.argv[1:])
+    app.run("nomore")
+    sys.exit(code)
 """
 
 
 @pytest.fixture
 def script(tmp_path):
     file = tmp_path / "main.py"
-    before = "from collections.abc import AsyncIterator\nclass Feed: ...\n"
+    before = "class Feed: ...\n"
     file.write_text(HEAD + before + STREAMS)
     running = subprocess.Popen(
         [sys.executable, str(file), "serve", "--port", "0"],

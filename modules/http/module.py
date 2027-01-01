@@ -16,12 +16,12 @@ from kubed.core import (
     Property,
     Run,
     Server,
+    Worker,
     hold,
     later,
     provide,
     quiet,
 )
-from kubed.core.registry.running import Worker
 
 from .endpoints.endpoints import Endpoint
 from .endpoints.probes import others

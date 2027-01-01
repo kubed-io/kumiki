@@ -3,38 +3,44 @@
     def main() -> int:
         app = App("asus-otel")
         try:
-            return app.run("serve")
+            return app.run(*sys.argv[1:])
         except KubedError as error:
             return app.report(error)
 
 It has a container, which is a tool that it uses, and isn't one. What runs is a command
-that it gets out of there, and it knows none by name. A command ends by itself, by a
-signal or by ``stop()``. Then ``Stopping`` is told, the command is cancelled and can
-finish what it had begun, and everything that was built is closed, all of it within one
-time limit. An error goes out to the main function, which is the app author's own.
+that it gets out of there, and it knows none by name. A command ends by itself, or is
+told to by a signal or by ``Run.stop``, which cancel it and let it finish what it had
+begun. An error goes out to the main function, which is the app author's own.
+
+A run is like a line in a shell. It closes nothing, and what the command has built or
+started is there for the next one: the same client, the same worker. They share one
+event loop, which stands still between two runs. An app that has something to end has a
+command of its own for that, by any name, and its main function runs it.
 """
 
 from __future__ import annotations
 
 import asyncio
+import atexit
 import logging
+import os
 import sys
+import threading
+import weakref
 from collections.abc import Callable
 from contextlib import suppress
-from datetime import timedelta
+from contextvars import copy_context
 from enum import IntEnum
 from importlib import import_module, metadata
-from time import monotonic
 from typing import Any, TypeVar
 
 from . import serving  # noqa: F401 - what the core brings is registered there
 from .container.container import Container
-from .container.hooks import Stopping
 from .container.limit import LIMIT, Limit, held
-from .container.moments import also, collected
+from .container.moments import also
 from .container.plain import package_of
 from .errors import Invalid, KubedError, Missing, SetupError, known, level_of, more_of
-from .interfaces import Server
+from .interfaces import Server, Worker
 from .logs import key  # noqa: F401 - the core's own key
 from .modules import Modules
 from .registry import registry
@@ -44,10 +50,9 @@ from .registry.running import (
     Command,
     CommandEnded,
     CommandStarting,
-    Worker,
     implied,
 )
-from .run import Run
+from .run import APP, Run
 from .usage import usage
 
 M = TypeVar("M", bound=KubedModule)
@@ -60,6 +65,11 @@ __all__ = [
 ]
 
 log = logging.getLogger("kubed.core")
+
+# Of what is left when it is told to stop, for the command and the hooks after it. The
+# rest is for what the main function runs then.
+_SHARE = 3 / 4
+_AT_THE_END = 5.0  # seconds, for what others have registered with atexit
 
 
 class Exit(IntEnum):
@@ -77,8 +87,9 @@ class App:
     before anything is built (RULE-34). It is the one that makes the app, unless it is
     named here. What is registered in its package replaces a module's.
 
-    ``stop_within`` is the seconds from being told to stop until the process ends,
-    whatever hangs (RULE-46). It is less than the 30 that Kubernetes gives.
+    ``stop_within`` is the seconds from being told to stop until the command has ended,
+    whatever hangs (RULE-46). After a signal it is until the process has, with all that
+    the main function still runs. It is less than the 30 that Kubernetes gives.
 
     Before the first command it loads every module that is installed. With ``autoload``
     off it loads none, and whatever decides calls ``load`` (RULE-91).
@@ -107,11 +118,14 @@ class App:
         self.autoload = autoload
         self._version = version
         self.container.restrict(Command, implies=implied)
-        self.container.restrict(Worker, modules=False)  # a module's start nothing
+        self.container.restrict(Worker)
         self.container.restrict(Server)
-        self.stop_within = stop_within
-        self._run: Run | None = None
-        self._serves = False
+        self._run = Run(name, stop_within, self._known_version, _line)
+        self.container.provide(Run, self._run)
+        self._served: list[Server] = []
+        self._runner: asyncio.Runner | None = None
+        self._drop: Any = None
+        self._watched = False
         for each in type(self).__mro__:
             if issubclass(each, App):
                 self.container.provide(each, self)
@@ -133,9 +147,8 @@ class App:
 
         ``words`` are the command's name and its arguments, as a person types them:
         ``app.run(*sys.argv[1:])``. What the container has of type ``Command`` with that
-        name is called: the app's, one of a module that is loaded, or the core's, as
-        ``serve`` is. What is ``given`` goes before the command line, an env var and a
-        default.
+        name is called: the app's, one of a module that is loaded, or the core's. What
+        is ``given`` goes before the command line, an env var and a default.
 
         With ``--help`` anywhere in it, nothing is run, and what the words lead to is
         explained. ``--version`` in place of a command prints the app's version alone.
@@ -196,11 +209,12 @@ class App:
 
     def report(self, error: Exception) -> int:
         """Says what was foreseen to whoever runs the app, and gives its exit code: a
-        line in the log of what serves, and plain text for whoever typed a command. A
-        bug isn't for this, and goes on with its traceback."""
+        line in the log when the command was there to go on, as one that serves is, and
+        plain text for whoever typed another. A bug isn't for this, and goes on with its
+        traceback."""
         if not isinstance(error, KubedError):
             raise error
-        if self._serves:
+        if self._run.holds:
             level = level_of(error, logging.ERROR)
             log.log(level, "%s ended", self.name, exc_info=error)
         else:
@@ -212,87 +226,134 @@ class App:
         wrong = isinstance(error, Invalid | SetupError)
         return Exit.INVALID if wrong else Exit.FAILED
 
-    def stop(self) -> None:
-        """Tells what runs to stop, from any thread. When nothing runs, it closes what
-        was built, so a main function can always end with it. What runs later isn't
-        stopped by it."""
-        if (run := self._run) is not None:
-            run.stop()
-        elif self.container.built or self.container.sessions:
-            self._until_stopped(None)
-
-    def _until_stopped(self, what: Callable[[], Any] | None) -> int:
-        if self._run is not None:
-            raise RuntimeError(f"{self.name} is running already")
-        self._run = run = Run(self.name, self.stop_within, self._known_version, _line)
-        self.container.provide(Run, run)
+    def _check_no_loop(self, said: str) -> None:
         try:
-            with run.guarded():
-                return asyncio.run(self._life(run, what))
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        raise RuntimeError(
+            f"{self.name} has an event loop of its own, so app.{said} can't be called "
+            "where one runs already"
+        )
+
+    def _the_runner(self) -> asyncio.Runner:
+        """One for the whole life of the app. So what a command has built or started is
+        there for the next one, and stands still in between."""
+        if self._runner is None:
+            self._runner = asyncio.Runner()
+            # When nothing can use it any more.
+            self._drop = weakref.finalize(self, _dropped, self._runner)
+        return self._runner
+
+    def _look_after(self) -> None:
+        """A worker runs by now. Stopping it is for the app's own code, and a process
+        that ends without that has to say so."""
+        from .serving.workers import running
+
+        if not self._watched and running(self.container):
+            self._watched = True
+            # As atexit, and before Python waits for threads, which one that is stuck in
+            # a worker's round would keep it from. A name of Python's own, from 3.9 on.
+            at_the_end = getattr(threading, "_register_atexit", atexit.register)
+            thread = threading.current_thread()
+            try:
+                at_the_end(self._ends, thread)
+            except RuntimeError:  # the main thread has ended, and Python waits for this
+                threading.Thread(target=self._ends, args=(thread,)).start()
+
+    def _ends(self, thread: threading.Thread) -> None:
+        """The main thread has ended, and when the one that ran the app has too, this is
+        the last moment that the exit code can be changed at. It says what was left, and
+        doesn't stop it: how is for the app to know."""
+        if thread is not threading.current_thread():
+            thread.join()
+        from .serving.left import left_running
+
+        error = left_running(self.container, self.name)
+        if error is None or self._run.going:
+            return
+        log.critical("%s left a worker running", self.name, exc_info=error)
+        over = threading.Timer(_AT_THE_END, os._exit, (Exit.FAILED,))
+        over.daemon = True
+        over.start()
+        if self._drop is not None:
+            self._drop.detach()
+        atexit._run_exitfuncs()  # since nothing calls them after this
+        with suppress(Exception):
+            sys.stdout.flush()
+        os._exit(Exit.FAILED)
+
+    def _until_stopped(self, what: Callable[[], Any]) -> int:
+        run = self._run
+        if run.going:
+            raise RuntimeError(f"{self.name} is running already")
+        self._check_no_loop("run")
+        runner = self._the_runner()
+        try:
+            with run.one():
+                return runner.run(self._life(run, what), context=copy_context())
         finally:
-            self._run, self._serves = None, run.serves
-            run.told = True  # for what was left behind
-            self.container.values.pop(Arguments, None)  # the line was for this run
-            self.container.closing = False
+            self.container.values.pop(Arguments, None)  # the line was for this command
+            self._look_after()
 
     async def _life(self, run: Run, what: Any) -> int:
-        """Runs ``what`` until it ends or is told to, and stops everything."""
+        """Runs ``what`` until it ends or is told to, and closes nothing."""
+        from .serving.workers import unseen
+
         errors: list[BaseException] = []
+        APP.set(self)
+        limit = Limit(run.within, since=run.signalled)
+        if run.late:  # what it closes has a share of the time that is left
+            LIMIT.set(limit)
         told = asyncio.create_task(run.told_to_stop())
-        running = asyncio.create_task(held(what())) if what and not run.told else None
+        context = copy_context()
+        running = asyncio.create_task(held(what()), context=context)
         try:
-            if running:
-                await asyncio.wait({told, running}, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait(
+                {told, running},
+                # After a signal some of the time is for what comes after this.
+                timeout=limit.left() * _SHARE if run.late else None,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
         except asyncio.CancelledError as cancelled:  # the loop itself is ending
             errors.append(cancelled)
         told.cancel()
-        LIMIT.set(limit := Limit(self.stop_within, since=run.stopping()))
-        self.container.stopping = True
-        ended = running is not None and running.done()  # by itself
-        if run.serves and not ended:
-            log.info("%s is stopping: %s", self.name, run.reason)
+        ended, cut = running.done(), False  # by itself
+        code = Exit.OK if run.signal is None else 128 + run.signal
+        if not ended:
+            if not run.told:
+                said = f"{self.name} took too long after it was told to stop"
+                run.stop(TimeoutError(said), "its time is over")
+            limit = Limit(run.within, since=run.stopping())
+            context.run(LIMIT.set, limit)
+            run.cancelled = True
+            # To finish what it had begun, and then to give up.
+            for share in (_SHARE, 1 / 4):
+                if not running.done():
+                    cut = share != _SHARE
+                    running.cancel()
+                    await asyncio.wait([running], timeout=limit.left() * share)
         if run.error is not None:
             errors.append(run.error)
-        await collected(self.container.tell(Stopping()), errors)
-        code = Exit.OK if run.signal is None else 128 + run.signal
-        if running:
-            run.cancelled, cut = True, False
-            for part in (2, 4):  # to finish what it had begun, and then to give up
-                if not running.done():
-                    cut = part == 4
-                    running.cancel()
-                    await asyncio.wait([running], timeout=limit.left() / part)
-            if running.done() and not running.cancelled():
-                error = running.exception()
-                if error is None:
-                    code, error = running.result()
-                if error is not None:
-                    errors.insert(0 if ended else len(errors), error)
-            elif ended and not run.told:
-                said = f"{self.name} was cancelled by something that it ran"
-                errors.insert(0, RuntimeError(said))
-            elif run.serves and cut:
-                errors.append(TimeoutError(f"{self.name} took too long to stop"))
-            elif run.serves:  # and something around the serving was cancelled with it
-                code = Exit.OK
-            elif run.signal is None:
-                code = Exit.FAILED
-        await collected(self.container._close_all(), errors)
-        if run.started is not None:
-            log.info(
-                "%s has stopped, after %.1f s. It had run for %s",
-                *(self.name, monotonic() - run.stopping()),
-                timedelta(seconds=round(run.stopping() - run.started)),
-            )
-        # For a task that was left behind, until the loop has ended.
-        self.container.closing = True
+        if running.done() and not running.cancelled():
+            error = running.exception()
+            if error is None:
+                code, error = running.result()
+            if error is not None:
+                errors.insert(0 if ended else len(errors), error)
+        elif ended and not run.told:
+            said = f"{self.name} was cancelled by something that it ran"
+            errors.insert(0, RuntimeError(said))
+        elif run.holds and cut:
+            errors.append(TimeoutError(f"{self.name} took too long to stop"))
+        elif run.holds:  # and something around it was cancelled with it
+            code = Exit.OK
+        elif run.signal is None:
+            code = Exit.FAILED
+        errors += unseen(self.container)
         if not errors:
             return code
-        # What was foreseen comes out of its group, so that ``except`` finds its kind.
-        apart = [each for error in errors for each in known(error) or [error]]
-        first, *others = {id(error): error for error in apart}.values()
-        for error in others:
-            also(error)
+        first = _first_of(errors)
         if isinstance(first, SystemExit):
             return _left(first.code)
         raise first
@@ -332,6 +393,29 @@ class App:
         finally:
             box.warn_of_the_file()
         raise failed
+
+
+def _first_of(errors: list[BaseException]) -> BaseException:
+    """The one that comes out. The others are logged. What was foreseen comes out of its
+    group, so that ``except`` finds its kind."""
+    apart = [each for error in errors for each in known(error) or [error]]
+    first, *others = {id(error): error for error in apart}.values()
+    for error in others:
+        also(error)
+    return first
+
+
+def _dropped(runner: asyncio.Runner) -> None:
+    """For an app that is gone, or a process that ends: no task is left for Python to
+    wonder about. It waits for none that doesn't listen."""
+    loop = runner.get_loop()
+    with suppress(RuntimeError):  # another loop runs here
+        if left := asyncio.all_tasks(loop):
+            for each in left:
+                each.cancel()
+            loop.run_until_complete(asyncio.wait(left, timeout=0.5))
+        loop.run_until_complete(loop.shutdown_asyncgens())
+    loop.close()
 
 
 def _package_of(file: str) -> str:

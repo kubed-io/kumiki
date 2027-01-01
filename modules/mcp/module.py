@@ -6,17 +6,16 @@ pydantic.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any, Literal
 
 from kubed.core import (
+    Draining,
     KubedModule,
     Property,
     Run,
     Server,
     Setting,
-    Stopping,
     hook,
     later,
     provide,
@@ -27,7 +26,6 @@ from .serving.assembling import Assembling
 from .serving.folders import Folders, Plugins  # noqa: F401 - they are registered there
 from .serving.records import McpLibrary, McpPlugin
 from .serving.settings import DELIVERY
-from .serving.wire import Wire, taken
 from .tools.records import McpPrompt, McpResource, McpTool
 
 if TYPE_CHECKING:
@@ -104,16 +102,10 @@ class McpModule(KubedModule):
             hosts = getattr(settings, "allowed_hosts", ())
             self.stop = await put_inside(self.container, http.app, url, hosts)
 
-    @hook(Stopping)
+    @hook(Draining)
     def end_listening(self) -> None:
         if self.stop is not None:
             self.stop.record()
-
-    @provide
-    def wire(self) -> Iterator[Wire]:
-        """Before the server, so that it is closed after all that is built for that."""
-        with taken() as wire:
-            yield wire
 
     @provide(symbol=Server)
     async def server(self) -> Server | None:
@@ -123,8 +115,7 @@ class McpModule(KubedModule):
         if self._wanted() and await self._transport() == "stdio":
             from .serving.stdio import made
 
-            wire = await box.get(Wire)
-            if (server := await made(box, wire, await box.get(Run))) is not None:
+            if (server := await made(box, await box.get(Run))) is not None:
                 return server
         if (default := box.meanings._default_of(Server)) is not None:
             return await box.resolve(default)

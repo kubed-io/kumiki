@@ -9,6 +9,7 @@ import sys
 from typing import Annotated
 
 import pytest
+from app_ends import again
 
 from kubed.core import (
     SESSION,
@@ -673,22 +674,30 @@ BAD = THEIRS + "@command\ndef bad(): raise RuntimeError('it ran')\n"
 LINE = "@command\ndef hi(): return 'hi'\n"
 
 
-def test_an_app_without_serve(make, capsys):
-    app = make("remove(Command, 'serve')\n" + LINE)
+def test_an_app_without_the_cores_command(make, capsys):
+    app = make("remove(Command, 'schema')\n" + LINE)
     assert app.run("hi") == 0
-    with pytest.raises(Missing, match=r"no command 'serve': it has schema, hi$"):
-        app.run("serve")
-    assert "serve" in make(LINE, name="other").container.names(Command)
-    with pytest.raises(Missing, match=r"it has schema$"):
-        make("remove(Command, 'serve')", name="bare").run("serve")
+    with pytest.raises(Missing, match=r"no command 'schema': it has hi$"):
+        app.run("schema")
+    assert "schema" in make(LINE, name="other").container.names(Command)
+    with pytest.raises(Missing, match=r"it has none$"):
+        make("remove(Command, 'schema')", name="bare").run("schema")
 
 
-def test_serve_by_another_name(make):
-    app = make("move(Command, 'serve', 'run')\n" + LINE)
+PIPE = (
+    "@provide(symbol=Server)\nclass Pipe(Server):\n"
+    "    async def serve(self): print('served')\n    async def stop(self): ...\n"
+)
+
+
+def test_serve_by_another_name(make, capsys):
+    source = "from kubed.core import Server\nmove(Command, 'serve', 'run')\n"
+    app = make(source + PIPE + LINE)
     assert sorted(app.container.names(Command)) == ["hi", "run", "schema"]
     for word in ("run", "serve"):  # and whoever starts it as before still can
-        with pytest.raises(Missing, match="there is nothing to serve"):
-            app.run(word)
+        assert app.run(word) == 0
+    assert capsys.readouterr().out == "served\nserved\n"
+    app = again(app)
     with pytest.raises(Miswired, match="moved to no label"):
         app.container.move(Command, "run", None)
     assert sorted(app.container.names(Command)) == ["hi", "run", "schema"]
@@ -696,7 +705,9 @@ def test_serve_by_another_name(make):
 
 def test_an_own_one_around_the_one_that_was_moved(make, capsys):
     app = make(
-        "move(Command, 'serve', 'plain serve')\n"
+        "from kubed.core import Server\n"
+        + PIPE
+        + "move(Command, 'serve', 'plain serve')\n"
         "@command\nasync def serve(container: Container):\n"
         "    print('before')\n"
         "    return type(await container.get(Command, 'plain serve')).__name__\n"
@@ -708,7 +719,7 @@ def test_an_own_one_around_the_one_that_was_moved(make, capsys):
 def test_the_commands_of_modules(make, capsys):
     changes = "remove(Command, 'bad')\nmove(Command, 'ecs', 'aws')\n"
     app = make(changes + LINE, ecs_plug=THEIRS + ECS, bad_plug=BAD)
-    app.container.remove(Command, "serve")
+    app.container.remove(Command, "nobody knows this one")
     assert app.run("hi") == 0
     with pytest.raises(Missing, match="no command 'bad'"):
         app.run("bad")
@@ -732,7 +743,7 @@ def test_what_a_word_leads_to_goes_with_it(make, capsys):
         app.run("ecs", "scale")
     app.container.meanings.built.clear()
     app.container.remove(Command, "ecs")
-    assert sorted(app.container.names(Command)) == ["hi", "schema", "serve"]
+    assert sorted(app.container.names(Command)) == ["hi", "schema"]
 
 
 def test_the_commands_of_a_class(make, capsys):
@@ -745,7 +756,6 @@ def test_the_commands_of_a_class(make, capsys):
         "aws scale",
         "look",
         "schema",
-        "serve",
     ]
     assert app.run("aws", "scale") == 0
     assert app.run("look") == 0
@@ -834,6 +844,7 @@ def test_a_command_whose_class_was_removed(make, capsys):
     for word in ("ecs find", "ecs scale"):
         with pytest.raises(Missing, match=r"the app removed it, in acme\.main \("):
             app.run(*word.split())
+    app = again(app)
     app.container.remove(Command, "ecs find")
     assert "ecs find" not in app.container.names(Command)
 
@@ -846,7 +857,7 @@ def test_what_lies_beside_a_script_is_the_apps(tmp_path):
     )
     (tmp_path / "changes.py").write_text(
         "from kubed.core import Command, command, remove\n"
-        "remove(Command, 'hi')\nremove(Command, 'bye')\nremove(Command, 'serve')\n"
+        "remove(Command, 'hi')\nremove(Command, 'bye')\n"
         "@command\ndef hi(): return 'the app'\n"
     )
     script = tmp_path / "script.py"

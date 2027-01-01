@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import suppress
+from typing import ClassVar
 
 from kubed.core import SetupError
 
@@ -16,10 +16,18 @@ class Wire:
     starts, and nobody else reads the input.
 
     The SDK does it too, for as long as it serves. Whatever is printed while the server
-    is built and closed would still be in the middle of the protocol.
+    is built, or by what an app does after that, would still be in the protocol. So it
+    stays like this until the process ends, and the client reads nothing but answers.
     """
 
+    _taken: ClassVar[bool] = False  # by any in this process
+
     def __init__(self) -> None:
+        if Wire._taken:
+            raise SetupError(
+                "MCP was served on standard input and output already, and the client "
+                "that started this process is the only one that it can have"
+            )
         # Python has none of its own when the process was started without one, and its
         # number can be a file of the event loop's by now.
         if sys.__stdin__ is None or sys.__stdout__ is None:
@@ -27,7 +35,7 @@ class Wire:
                 "MCP is served on standard input and output, and this process has none"
             )
         self.input, self.output = os.dup(0), os.dup(1)
-        self.taken = True
+        Wire._taken = True
         null = os.open(os.devnull, os.O_RDONLY)
         os.dup2(null, 0)
         os.close(null)
@@ -35,23 +43,13 @@ class Wire:
         _flush()  # what was printed before this, and hasn't left yet
 
     def give_back(self) -> None:
-        if not self.taken:
-            return
-        self.taken = False
+        """For who found that there is nothing to serve."""
+        Wire._taken = False
         _flush()
         os.dup2(self.input, 0)
         os.dup2(self.output, 1)
         # Ours stay open: a thread that was left behind can still have them, and would
         # get whatever has their numbers next.
-
-
-@contextmanager
-def taken() -> Iterator[Wire]:
-    wire = Wire()
-    try:
-        yield wire
-    finally:
-        wire.give_back()
 
 
 def _flush() -> None:

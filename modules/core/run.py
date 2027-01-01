@@ -11,15 +11,23 @@ import socket
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from time import monotonic
 from typing import Any
 
 SIGNALS = (signal.SIGTERM, signal.SIGINT)
 
+# The app that something runs in, for what has no container to ask: a server that is
+# called, and a worker that is started.
+APP: ContextVar[Any] = ContextVar("kubed_core_app", default=None)
+
 
 class Run:
-    """One use of an app: whether it was told to stop, and the end that it must have.
-    What runs can ask for it.
+    """The command of an app that runs now: whether it was told to stop, and the end
+    that it must have. Whoever needs this can tell it, from any thread: ``run.stop()``.
+
+    There is one for an app, whatever it runs. So something that is kept for longer than
+    one command, such as a service, has the one that is about the command that runs.
 
     A signal can come before there is a loop, and while the loop is held up. So what
     ends the process is a thread, which is told through a queue, as that is safe in a
@@ -37,20 +45,39 @@ class Run:
         self.within = within
         self.version = version
         self.line = line  # how the log writes what the thread has to say
-        self.started: float | None = None  # when it had all that it serves
+        self.going = False
+        self.signalled: float | None = None  # when one came, and the process is to end
+        self._begin()
+
+    def _begin(self) -> None:
         self.told = False
         self.cancelled = False  # and what runs was, so that it knows
-        self.serves = False  # its reader is a log, and not whoever typed a command
+        self.holds = False  # it is there to go on until it is told to stop
         self.error: BaseException | None = None  # what it stops for
         self.signal: int | None = None
         self.reason = "it was told to"
+        self.late = self.signalled is not None  # a signal came to an earlier one
         self._loop: asyncio.AbstractEventLoop | None = None
         self._event = asyncio.Event()
         self._news: queue.SimpleQueue[float | None] = queue.SimpleQueue()
-        self._since: float | None = None
+        self._since = self.signalled
         self._breaks = False
         self._guard: threading.Thread | None = None  # whose handlers the signals have
         self._wakes: tuple[socket.socket, socket.socket] | None = None
+
+    @contextmanager
+    def one(self) -> Iterator[None]:
+        """One command, from nothing."""
+        self._begin()
+        self.going = True
+        try:
+            with self._guarded():
+                yield
+        finally:
+            self.going = False
+            self.told = True  # for what was left behind
+            if self.signal is not None and self.signalled is None:
+                self.signalled = self._since
 
     async def told_to_stop(self) -> None:
         self._loop = asyncio.get_running_loop()
@@ -114,14 +141,16 @@ class Run:
             self._breaks = False
 
     @contextmanager
-    def guarded(self) -> Iterator[None]:
-        """Handles the signals until everything is closed (RULE-47), and ends the
-        process when that takes too long. In any thread but the main one the process is
-        somebody else's, and it does neither."""
+    def _guarded(self) -> Iterator[None]:
+        """Handles the signals until the command has ended (RULE-47), and ends the
+        process when that takes too long. After a signal the time goes on, for what the
+        main function runs then. In any thread but the main one the process is somebody
+        else's, and it does neither."""
         if threading.current_thread() is not threading.main_thread():
             yield
             return
-        threading.Thread(target=self._watch, daemon=True, name="stop-limit").start()
+        waits = {"args": (self._news,), "name": "stop-limit"}
+        threading.Thread(target=self._watch, daemon=True, **waits).start()
         before = {each: signal.signal(each, self._signalled) for each in SIGNALS}
         woke = signal.set_wakeup_fd(-1)  # as it was
         signal.set_wakeup_fd(woke)
@@ -132,6 +161,9 @@ class Run:
             yield
         finally:
             signal.set_wakeup_fd(woke)
+            if self._loop is not None and not self._loop.is_closed():  # it goes on
+                with suppress(NotImplementedError):
+                    self._loop.remove_reader(self._wakes[0])
             for each in self._wakes:
                 each.close()
             for each, handler in before.items():
@@ -142,7 +174,7 @@ class Run:
                 atexit.register(self._news.put, None)
 
     def _signalled(self, number: int, _frame: Any) -> None:
-        if self.signal is not None:
+        if self.signal is not None or self.late:
             os._exit(128 + number)
         self.signal = number
         self.reason = f"on {signal.Signals(number).name}"
@@ -150,13 +182,13 @@ class Run:
         if self._breaks:
             raise KeyboardInterrupt
 
-    def _watch(self) -> None:
+    def _watch(self, news: queue.SimpleQueue[float | None]) -> None:
         """Ends the process at the deadline, unless ``None`` comes first: it is over."""
-        if (since := self._news.get()) is None:
+        if (since := news.get()) is None:
             return
         while (left := since + self.within - monotonic()) > 0:
             try:
-                if self._news.get(timeout=left) is None:
+                if news.get(timeout=left) is None:
                     return
             except queue.Empty:
                 break

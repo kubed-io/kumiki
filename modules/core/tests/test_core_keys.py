@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from typing import Annotated, Any, Literal, NewType, Protocol
 
 import pytest
+from app_ends import again
 
 from kubed.core import App, Config, Container, Label, Property, config, key
 from kubed.core.errors import Misconfigured, Missing, Miswired, TooLate
@@ -25,7 +26,7 @@ from typing import Annotated
 from kubed.core import (
     App, Command, CommandStarting, Config, Container, Field, Host, Label, KubedModule, Modules,
     Property, after, before, command, commands, config, hook, key, move, provide,
-    remove, traits, worker, wrap,
+    remove, traits, worker, wrap, Run, Workers,
 )
 SEEN = []
 """
@@ -468,7 +469,8 @@ class Plug(KubedModule):
 """,
     )
     assert app.run("show") == 0
-    assert app.run("site", "title", "--description", "x") == 0
+    other = again(app)
+    assert other.run("site", "title", "--description", "x") == 0
     assert capsys.readouterr().out == "NOTHING YET nothing yet\nxx\n"
     assert module.SEEN == [
         ("hook", "nothing yet"),
@@ -485,12 +487,14 @@ def test_in_a_worker_and_in_how_often(make):
 key("pause", float, 0.01)
 def often(pause: Property[float]): return pause
 @worker(every=often)
-def work(app: App, pause: Property[float]):
+def work(app: Run, pause: Property[float]):
     SEEN.append(pause)
     app.stop()
+@command
+async def go(workers: Workers): await workers.run()
 """
     )
-    assert app.run("serve", "--pause", "0.02") == 0
+    assert app.run("go", "--pause", "0.02") == 0
     assert module.SEEN == [0.02]
 
 

@@ -12,6 +12,7 @@ import threading
 from typing import Annotated
 
 import pytest
+from app_ends import again
 from entrypoint_dists import dist
 from test_core_keys import HEAD, PAGE, RABBIT, make, nothing_set, value
 
@@ -55,7 +56,7 @@ def said(make, capsys):
     app, _ = make(APP)
 
     def run(*words: str) -> str:
-        assert app.run(*words) == 0
+        assert again(app).run(*words) == 0
         return capsys.readouterr().out.strip()
 
     return run
@@ -182,7 +183,7 @@ def test_a_key_named_like_a_command(make, capsys):
         APP + "key('show', str, '')\n@command\ndef it(show: Property[str]): return show"
     )
     assert app.run("it", "--show", "show") == 0
-    assert app.run("--show", "it", "show") == 0
+    assert again(app).run("--show", "it", "show") == 0
     assert capsys.readouterr().out == "show\nnothing yet\n"
 
 
@@ -222,8 +223,8 @@ def test_a_wrong_value_ends_the_app_with_2(make, file, capsys, monkeypatch):
     ]
     assert "s3cret" not in said
     with pytest.raises(ValueError, match="does not exist"):
-        app.run("broken", "--config-file", "nowhere.yaml")
-    assert app.run("idle", "--config-file", "nowhere.yaml") == 0
+        again(app).run("broken", "--config-file", "nowhere.yaml")
+    assert again(app).run("idle", "--config-file", "nowhere.yaml") == 0
 
 
 def test_the_file_is_read_once_and_an_unknown_name_is_one_warning(
@@ -245,8 +246,8 @@ def test_the_file_is_read_once_and_an_unknown_name_is_one_warning(
     assert reads == [] and caplog.messages == []
     assert app.run("every") == 0
     assert app.run("show") == 0
-    assert len(reads) == 2
-    assert len(caplog.messages) == 2
+    assert len(reads) == 1
+    assert len(caplog.messages) == 1
     said = caplog.messages[0]
     assert said.startswith(
         f"{file} has 'descripton', 'rabbitmq' (it is 'broker' by now), and there is no"
@@ -288,22 +289,26 @@ class Deep:
     assert caplog.messages == []
     file.write_text("module: [plug]\n")  # it loads nothing, and the command fails
     with pytest.raises(LookupError):
-        app.run("fails")
+        again(app).run("fails")
     assert len(caplog.messages) == 1 and "'module'" in caplog.messages[0]
 
 
 # --- Runs, and no run ----------------------------------------------------------------------
 
 
-def test_each_run_has_its_own_line_and_values(make, capsys):
+def test_each_app_has_its_own_values_and_keeps_them(make, capsys):
     app, _ = make(
         APP
         + "@command\ndef add(tags: Property[list[str]]):\n    tags.append('x')\n    return str(tags)"
     )
     assert app.run("show", "--description", "one") == 0
     assert app.run("show") == 0
-    assert app.run("add") == app.run("add") == 0
-    assert capsys.readouterr().out == "one\nnothing yet\n['x']\n['x']\n"
+    with pytest.raises(TooLate, match="--description can't set it now"):
+        app.run("show", "--description", "two")
+    other = again(app)
+    assert other.run("show") == 0
+    assert other.run("add") == again(app).run("add") == 0
+    assert capsys.readouterr().out == "one\none\nnothing yet\n['x']\n['x']\n"
 
 
 def test_two_apps_in_one_process(make, capsys):
@@ -324,11 +329,9 @@ def test_a_key_that_was_read_before_the_run(make, capsys, file):
     assert asyncio.run(value(app, "description")) == "nothing yet"
     with pytest.raises(TooLate, match="'description' was read before the line"):
         app.run("show", "--description", "x")
-    asyncio.run(value(app, "description"))
     with pytest.raises(TooLate, match="the config file was read before"):
         app.run("show", "--config-file", str(file))
-    app.stop()
-    assert app.run("show", "--description", "x") == 0
+    assert again(app).run("show", "--description", "x") == 0
     assert capsys.readouterr().out == "x\n"
 
 

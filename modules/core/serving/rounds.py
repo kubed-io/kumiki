@@ -1,5 +1,5 @@
-"""How a worker goes: what ``Serving`` writes down of its rounds, and what that means
-for whoever asks whether the app can do its work."""
+"""How a loop goes: what it writes down of its rounds, and what that means for whoever
+asks whether the app can do its work."""
 
 from __future__ import annotations
 
@@ -7,8 +7,7 @@ import logging
 from time import monotonic
 from typing import ClassVar
 
-from ..errors import Unavailable
-from ..registry.running import Worker
+from ..interfaces.worker import OfWorker
 
 # A round that takes this many times what is usual hangs.
 _TIMES = 3
@@ -18,12 +17,8 @@ _AT_LEAST = 10.0  # seconds, so that one of a moment isn't late by a hiccup
 _BELIEVED_AFTER = 10.0
 
 
-class OfWorker(Unavailable):
-    """Why a worker isn't doing its work."""
-
-
 class NotYet(OfWorker):
-    """It hasn't finished a round without an error since the app started."""
+    """It hasn't finished a round without an error since it was started."""
 
 
 class RoundFailed(OfWorker):
@@ -37,11 +32,10 @@ class Late(OfWorker):
 
 
 class Rounds:
-    """The rounds of one worker."""
+    """The rounds of one worker, since it was started."""
 
-    def __init__(self, worker: Worker) -> None:
-        self.name = worker.name
-        self.by_itself = worker.every is None  # it waits, and a round may never end
+    def __init__(self, *, by_itself: bool = False) -> None:
+        self.by_itself = by_itself  # it waits, and a round may never end
         self.every = 0.0
         self.failed = 0  # those since the last one that worked
         self._worked = False

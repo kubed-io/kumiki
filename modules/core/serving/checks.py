@@ -1,8 +1,8 @@
 """``Checks``: whether the app is alive, has started and can do its work.
 
 What asks is an edge: ``kubed.http`` has an endpoint for each. What is asked is the same
-whatever the edge is, so it is here: the workers, the clients that are connected, and
-the app's own checks, which are hooks on a moment.
+whatever the edge is, so it is here: the workers that were started, the clients that are
+connected, and the app's own checks, which are hooks on a moment.
 """
 
 from __future__ import annotations
@@ -18,11 +18,11 @@ from typing import Any
 from ..container.clients import Health, all_answer, check_clients
 from ..container.container import Container
 from ..errors import KubedError, Unavailable, known, level_of
+from ..interfaces.worker import OfWorker
 from ..registry.registry import provide
 from ..registry.symbols import name_of
 from ..run import Run
-from .rounds import OfWorker
-from .serve import Serving
+from .workers import started
 
 log = logging.getLogger("kubed.core")
 
@@ -55,8 +55,8 @@ class Ready:
             if disk.free() < 1_000_000:
                 raise Unavailable("the disk is full")
 
-    What it needs is built for it, a client too. The workers, and the clients that are
-    connected, are asked anyway.
+    What it needs is built for it, a client too. The workers that were started, and the
+    clients that are connected, are asked anyway.
     """
 
 
@@ -77,9 +77,8 @@ class Checks:
     well. Whoever asks while the same is being asked gets the same answer.
     """
 
-    def __init__(self, container: Container, run: Run | None = None) -> None:
+    def __init__(self, container: Container) -> None:
         self._container = container
-        self._run = run
         self._asking: dict[type, asyncio.Task[dict[str, bool]]] = {}
         self._left: dict[type, dict[asyncio.Task[Health], str]] = {
             moment: {} for moment in _SAID
@@ -92,14 +91,16 @@ class Checks:
         return await self._shared(Live, within)
 
     async def started(self, *, within: float = WITHIN) -> dict[str, bool]:
-        """Whether each worker has been round once, well or not, and the hooks on
-        ``Started``, until all of it was so. After that it is empty. Nothing outside the
-        app has a say: whoever asks may kill what doesn't start, and that mends none."""
+        """Whether each worker that was started has been round once, well or not, and
+        the hooks on ``Started``, until all of it was so. After that it is empty.
+        Nothing outside the app has a say: whoever asks may kill what doesn't start, and
+        that mends none."""
         return {} if self._started else await self._shared(Started, within)
 
     async def ready(self, *, within: float = WITHIN) -> dict[str, bool]:
-        """Each worker, each client that is connected and each hook on ``Ready``. An app
-        that is told to stop isn't ready, whatever they say."""
+        """Each worker that was started and not stopped, each client that is connected
+        and each hook on ``Ready``. An app that is told to stop isn't ready, whatever
+        they say."""
         if not self._stopping:
             found = await self._shared(Ready, within)
             if not self._stopping:
@@ -108,7 +109,8 @@ class Checks:
 
     @property
     def _stopping(self) -> bool:
-        return self._run is not None and self._run.told
+        run = self._container.values.get(Run)  # the one under way: this is for all
+        return run is not None and run.told
 
     async def _shared(self, moment: type, within: float) -> dict[str, bool]:
         """One that gives up doesn't end it for the others. It has nothing of whoever
@@ -125,10 +127,9 @@ class Checks:
         wrong: dict[str, BaseException | None] = {}
         asks = [all_answer(self._hooks(moment), within, self._left[moment])]
         if moment is not Live:
-            serving = self._container.built.get(Serving)  # or no worker runs
-            for rounds in serving.rounds if serving is not None else ():
-                is_wrong = rounds.wrong if moment is Ready else rounds.not_yet
-                wrong[_free(f"worker {rounds.name}", wrong)] = is_wrong()
+            for name, worker in started(self._container):
+                is_wrong = worker.wrong if moment is Ready else worker.not_yet
+                wrong[_free(f"worker {name}", wrong)] = is_wrong()
         if moment is Ready:
             asks.append(self._clients(within))
         for answers in await asyncio.gather(*asks):

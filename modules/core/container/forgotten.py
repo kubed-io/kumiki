@@ -43,22 +43,32 @@ def forgotten(meanings: Meanings) -> str:
                 continue
             if inspect.isabstract(each) or getattr(each, "_is_protocol", False):
                 continue
+            if _named(*_at(each)) is not each:  # it is gone, or nobody can get at it
+                continue
+            fills = next((b for b in each.__mro__ if inspect.isabstract(b)), None)
+            above = f"@provide(symbol={name_of(fills)})" if fills else "@service"
             for name, mark in marked(each)[:1]:
                 found[_at(each)] = (
                     f"{place_of(getattr(each, name))} is no {name_of(mark.kind)} yet, "
                     f"since nothing puts {each.__qualname__} in the container: write "
-                    "@service above the class"
+                    f"{above} above the class"
                 )
     return ". ".join(found.values())
 
 
 def _with_methods() -> Iterator[type]:
     for method in registry.MARKED:
-        cls: Any = sys.modules.get(method.file) if method.live else None
-        for part in method.function.__qualname__.split(".")[:-1]:
-            cls = getattr(cls, part, None)
+        outer = method.function.__qualname__.rpartition(".")[0]
+        cls = _named(method.file, outer) if method.live else None
         if inspect.isclass(cls):
             yield cls
+
+
+def _named(file: str, name: str) -> Any:
+    found: Any = sys.modules.get(file)
+    for part in name.split("."):
+        found = getattr(found, part, None)
+    return found
 
 
 def _family(cls: type) -> Iterator[type]:

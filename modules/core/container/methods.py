@@ -45,17 +45,47 @@ class Methods:
         return [each for kind, each in self._there if kind is bare]
 
     def _all(self) -> Iterator[tuple[type, Classifier]]:
-        places, by_commands = self._classes()
+        places, by_commands, interfaces = self._classes()
         for cls, symbols in places.items():
             for symbol in self._meant(cls, symbols):
+                theirs = interfaces.get(type_of(symbol), ())
                 for name, each in marked(cls):
                     if each.kind is Command and cls in by_commands:
                         continue  # which are there with the class's name before theirs
+                    if each.kind is Command and each.label in theirs:
+                        continue  # once, whatever fills the interface
                     yield each.kind, self._one(cls, name, symbol, symbols[symbol], each)
 
-    def _classes(self) -> tuple[dict[type, dict[Any, str]], set[type]]:
+        for bare in interfaces:
+            yield from self._of_interface(bare)
+
+    def _of_interface(self, bare: type) -> Iterator[tuple[type, Classifier]]:
+        """The commands that an interface says everything of it has, as ``serve`` of a
+        ``Server``. Each is there once and is called on what the type alone stands for,
+        which is an error for whoever calls it when nothing says which that is. It is
+        in the layer of the interface, so an app's own of that name goes before it."""
+        try:
+            meaning = self.meanings.of(bare)
+        except KubedError:
+            meaning = None
+        cls: Any = bare
+        if meaning is not None:
+            first = meaning.steps[0]
+            values = self.meanings.values
+            made = first.factory if first else type(values[meaning.symbol])
+            if inspect.isclass(made) and issubclass(made, bare):
+                cls = made
+        has = {each.label for _, each in marked(cls) if each.kind is Command}
+        for name, each in marked(bare):
+            if each.kind is Command and each.label in has:
+                yield each.kind, self._one(cls, name, bare, bare.__module__, each)
+
+    def _classes(
+        self,
+    ) -> tuple[dict[type, dict[Any, str]], set[type], dict[type, set[str | None]]]:
         """The classes that have such a method: for each the symbols that stand for it,
-        with the file that says so, and which of them have ``@commands``."""
+        with the file that says so, and which of them have ``@commands``. Then the
+        interfaces that are filled, with the names of the commands that each has."""
         meanings = self.meanings
         places: dict[type, dict[Any, str]] = {}
         by_commands: set[type] = set()
@@ -76,13 +106,18 @@ class Methods:
         for symbol, made in self._own():
             if _has_any(made):
                 types[type_of(symbol)] = None
+        interfaces: dict[type, set[str | None]] = {}
         for bare in types:
+            is_one = inspect.isabstract(bare)
             for cls, symbol, file in self._standing(bare):
+                if is_one:
+                    marks = [each for _, each in marked(bare) if each.kind is Command]
+                    interfaces[bare] = {each.label for each in marks}
                 if _has_any(cls):
                     places.setdefault(cls, {})[symbol] = file
         for cls, file in alone.items():
             places.setdefault(cls, {cls: file})
-        return places, by_commands
+        return places, by_commands, interfaces
 
     def _own(self) -> Iterator[tuple[Any, Any]]:
         """What was put in this container alone, and the class of each."""

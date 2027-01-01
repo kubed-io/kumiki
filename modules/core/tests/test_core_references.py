@@ -9,6 +9,7 @@ import logging
 from typing import Annotated, Any
 
 import pytest
+from app_ends import again
 from pydantic import SecretBytes, SecretStr
 from test_core_keys import HEAD, make, nothing_set, value
 
@@ -132,7 +133,8 @@ def test_from_a_file_a_flag_and_an_env_var_in_a_whole_run(op, tmp_path, capsys):
     line = "show", "--config-file", str(file), "--db-password", "op://v/b"
     assert app.run(*line) == 0
     assert capsys.readouterr().out == "s3cret-b w 5432\n"
-    assert plug.SEEN == ["signed in", "op://v/b", "op://v/port", "signed out"]
+    assert app.run(*line) == 0  # the same line is no other value
+    assert plug.SEEN == ["signed in", "op://v/b", "op://v/port"]
 
 
 async def test_each_reference_is_asked_for_once_and_the_client_is_shared(op):
@@ -179,7 +181,7 @@ async def test_plain_text_follows_when_it_says_so(op):
     assert await app.container.call(main.ask) == "s3cret-a"
 
 
-def test_the_next_run_asks_anew(op, capsys):
+def test_a_value_stays_for_as_long_as_the_app_is_there(op, capsys):
     app, plug = op(
         "@command\ndef show(db: Property[Db]): return db.password.get_secret_value()",
         DB_PASSWORD="op://v/a",
@@ -187,7 +189,8 @@ def test_the_next_run_asks_anew(op, capsys):
     app.run("show")
     plug.VAULT["op://v/a"] = "changed"
     app.run("show")
-    assert capsys.readouterr().out == "s3cret-a\nchanged\n"
+    again(app).run("show")
+    assert capsys.readouterr().out == "s3cret-a\ns3cret-a\nchanged\n"
 
 
 async def test_who_answers_is_a_thing_in_the_container(op):
@@ -399,8 +402,10 @@ async def test_build_now_says_that_it_cannot(op):
 def test_a_worker_waits_for_one_that_is_down(op, caplog):
     """RULE-61: what is out of reach at the start may come."""
     app, _ = op(
-        "@worker(every=0.01)\ndef work(app: App, db: Property[Db]):\n"
-        "    SEEN.append(db.password.get_secret_value())\n    app.stop()",
+        "from kubed.core import Run, Workers, worker\n"
+        "@worker(every=0.01)\ndef work(app: Run, db: Property[Db]):\n"
+        "    SEEN.append(db.password.get_secret_value())\n    app.stop()\n"
+        "@command\nasync def go(workers: Workers): await workers.run()",
         plug=OP.replace(
             "        SEEN.append(uri)\n",
             "        SEEN.append(uri)\n"
@@ -410,7 +415,7 @@ def test_a_worker_waits_for_one_that_is_down(op, caplog):
     )
     import acme.main as main
 
-    assert app.run("serve") == 0
+    assert app.run("go") == 0
     assert main.SEEN == ["s3cret-a"]
     assert "s3cret" not in caplog.text
 

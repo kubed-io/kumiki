@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 import pytest
+from app_ends import again
 
 from kubed.core import App, KubedError
 
@@ -32,12 +33,13 @@ def test_it_is_a_key_like_any_other(written, capsys, monkeypatch):
     app = App("acme", file="acme.main", version="1")
     assert app.run("show") == 0
     monkeypatch.setenv("A_WAY", "in")
-    assert app.run("show") == app.run("show", "--a-way", "out") == 0
+    assert again(app).run("show") == 0
+    assert again(app).run("show", "--a-way", "out") == 0
     assert capsys.readouterr().out == "None\nin\nout\n"
     with pytest.raises(KubedError, match=r"--a-way.*'in' or 'out'"):
-        app.run("show", "--a-way", "up")
+        again(app).run("show", "--a-way", "up")
     with pytest.raises(KubedError, match="must"):
-        app.run("need")
+        again(app).run("need")
     assert app.run("show", "--help") == app.run("schema") == 0
     said = capsys.readouterr().out
     assert "--a-way" in said and '"way"' in said

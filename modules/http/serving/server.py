@@ -34,7 +34,8 @@ if TYPE_CHECKING:
 log = logging.getLogger("kubed.http")
 requests = logging.getLogger("kubed.http.requests")
 
-# Of what is left when it is told to stop. The core gives ``serve`` half of that.
+# Of what is left when it is told to stop. The core gives ``serve`` three quarters of
+# that, and what an app does before it takes nothing new counts too.
 _SHARE = 0.4
 _BACKLOG = 2048  # uvicorn's own
 
@@ -140,16 +141,6 @@ class _Uvicorn(uvicorn.Server):
     def capture_signals(self) -> Iterator[None]:
         """They are the core's (RULE-47)."""
         yield
-
-    async def main_loop(self) -> None:
-        """Until it is stopped. A command that serves this by itself is cancelled for
-        that, and then it goes the same way."""
-        try:
-            await super().main_loop()
-        except asyncio.CancelledError:
-            if self.should_exit or not self.http.run.heard():
-                raise
-            await self.http.stop()
 
     async def startup(self, sockets: list[socket.socket] | None = None) -> None:
         await super().startup(sockets)

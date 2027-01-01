@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 import pytest
+from app_ends import again
 
 from kubed.core import SESSION, SINGLETON, App, Container, KubedError, Recipe
 
@@ -34,9 +35,9 @@ def test_it_is_a_key_like_any_other(written, capsys, monkeypatch):
     written.load("acme.main", MAIN)
     app = App("acme", file="acme.main", version="1")
     assert app.run("show") == 0
-    assert app.run("show", "--broker-url", "line") == 0
+    assert again(app).run("show", "--broker-url", "line") == 0
     monkeypatch.setenv("BROKER_URL", "env")
-    assert app.run("show") == 0
+    assert again(app).run("show") == 0
     assert capsys.readouterr().out == "none\nline\nenv\n"
     assert app.run("show", "--help") == 0
     assert "--broker-url TEXT" in capsys.readouterr().out

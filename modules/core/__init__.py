@@ -31,7 +31,7 @@ if TYPE_CHECKING:
         known,
     )
     from .extensions import Group, Implementations
-    from .interfaces import Server
+    from .interfaces import Server, Worker
     from .logs.loggers import hold, quiet
     from .logs.section import Logging
     from .modules import Modules
@@ -76,12 +76,13 @@ if TYPE_CHECKING:
     from .run import Run
     from .serving import (
         Checks,
+        Draining,
         Live,
         Ready,
         RoundEnded,
         RoundStarting,
-        Serving,
         Started,
+        Workers,
     )
 
 __version__ = version("kubed-core")
@@ -104,6 +105,7 @@ __all__ = [
     "Connections",
     "Container",
     "Denied",
+    "Draining",
     "Exit",
     "Field",
     "Group",
@@ -127,12 +129,13 @@ __all__ = [
     "RoundStarting",
     "Run",
     "Server",
-    "Serving",
     "Setting",
     "SetupError",
     "Started",
     "Stopping",
     "Unavailable",
+    "Worker",
+    "Workers",
     "after",
     "before",
     "check_clients",
@@ -177,11 +180,11 @@ _HOMES = {
     **dict.fromkeys(__all__, "registry"),
     **dict.fromkeys(("App", "CommandEnded", "CommandStarting", "Exit"), "app"),
     **dict.fromkeys(("Checks", "Live", "Ready", "Started"), "serving"),
-    **dict.fromkeys(("RoundEnded", "RoundStarting", "Serving"), "serving"),
+    **dict.fromkeys(("Draining", "RoundEnded", "RoundStarting", "Workers"), "serving"),
     "Modules": "modules",
     "Run": "run",
     **dict.fromkeys(("Setting", "later"), "registry.later"),
-    "Server": "interfaces",
+    **dict.fromkeys(("Server", "Worker"), "interfaces"),
     "Logging": "logs.section",
     **dict.fromkeys(("hold", "quiet"), "logs.loggers"),
     **dict.fromkeys(_ERRORS, "errors"),

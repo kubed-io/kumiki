@@ -12,7 +12,7 @@ from .module import KubedModule
 from .records import record
 from .references import Reference, References, reference
 from .registry import Classifier, provide, wrap
-from .running import Command, after, before, command, commands, worker
+from .running import Command, after, before, command, commands
 from .service import service
 from .symbols import (
     SESSION,
@@ -26,6 +26,7 @@ from .symbols import (
     place_of,
 )
 from .traits import trait_of, traits
+from .workers import worker
 
 __all__ = [
     "SESSION",

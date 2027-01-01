@@ -151,6 +151,10 @@ class _Reading:
             keys.check_names(own)
             schemes = container.names(Reference)
             flags = line.settings if line else {}
+            for each in own.flags:
+                keys.read_with.pop(each.name, None)
+                if each.name in flags:
+                    keys.read_with[each.name] = flags[each.name]
             merged = own.merged(file.file, flags=flags, schemes=schemes)
         theirs = [each for each in merged.references if each.scheme not in OWN]
 
@@ -189,7 +193,7 @@ def _in_a_line() -> Iterator[None]:
 
 
 class KeyFile:
-    """The config file of one run, which is read once, or none."""
+    """The config file, which is read once, or none."""
 
     def __init__(self, path: str | None) -> None:
         from kubed.config import ConfigFile
@@ -225,6 +229,7 @@ class KeyFile:
 def key_file(container: THE_CONTAINER) -> KeyFile:
     line = container.values.get(Arguments)
     given = line.settings.get(CONFIG_FLAG, "") if line else ""
+    container.meanings.keys.read_with[CONFIG_FLAG] = given or None
     path = given if str(given).strip() else os.environ.get(CONFIG_FILE, "")
     return KeyFile(path if path.strip() else None)
 

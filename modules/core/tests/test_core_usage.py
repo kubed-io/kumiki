@@ -133,8 +133,7 @@ def test_short_of_a_command_it_lists_the_next_words_alone(helped):
     assert said.split("\n\n")[1].split("\n")[0] == "commands:"
     assert "  ecs     Everything of ECS\n" in said
     assert "  kinds\n" in said
-    assert "  serve   " in said
-    assert "service" not in said.replace("serve ", "")
+    assert "service" not in said
     _, said = helped("ecs --help")
     assert "The whole story." in said
     assert "  service  Services of a cluster\n  task\n" in said
