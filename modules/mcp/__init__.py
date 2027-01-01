@@ -6,13 +6,9 @@ touches, re-exported as the same objects, so ``isinstance`` and pydantic keep wo
 Protocol plumbing is in ``kubed.mcp.protocol``, auth in ``kubed.mcp.auth`` and the
 request's headers and query in ``kubed.mcp.request``.
 
-Every name but ``Component``, ``Config``, ``ConfigError``, ``DeliverySettings``,
-``Field``, ``LoadedConfig``, ``LoggingSettings``, ``Logs``,
-``NoDecode``, ``Readiness``, ``RedisSettings``,
-``ServerSettings``, ``Source``, ``StoreSettings``, ``TelemetrySettings``, ``config``,
-``config_schema`` and ``load_config`` resolves on first use, so importing ``kubed.mcp``
-loads no FastMCP until one of them is used, and a config module can declare its sections
-and components and write their schema without loading FastMCP.
+Each public name but ``__version__`` is imported on first use, so an app pays for
+nothing it doesn't use. A config module can declare its sections and components, and
+write their schema, without loading FastMCP.
 """
 
 from __future__ import annotations
@@ -20,19 +16,6 @@ from __future__ import annotations
 from importlib import import_module
 from importlib.metadata import version
 from typing import TYPE_CHECKING
-
-from kubed.config import Config, ConfigError, Field, NoDecode, Source, config
-
-from .components.builtins import (
-    DeliverySettings,
-    ServerSettings,
-    StoreSettings,
-)
-from .components.components import Component, Readiness
-from .logs import LoggingSettings, Logs
-from .redis import RedisSettings
-from .settings.config import LoadedConfig, config_schema, load_config
-from .telemetry import TelemetrySettings
 
 if TYPE_CHECKING:
     from fastmcp.dependencies import Depends
@@ -58,12 +41,23 @@ if TYPE_CHECKING:
     from fastmcp.utilities.types import Image
     from mcp_types import TextContent
 
+    from kubed.config import Config, ConfigError, Field, NoDecode, Source, config
     from kubed.core import Connection, ConnectionProvider, Connections
 
     from .app import QuickMCP
     from .cli.cli import Cli, Command, Refused
+    from .components.builtins import (
+        DeliverySettings,
+        ServerSettings,
+        StoreSettings,
+    )
+    from .components.components import Component, Readiness
     from .container.inject import Inject, lookup
     from .delivery.delivery import Delivery
+    from .logs import LoggingSettings, Logs
+    from .redis import RedisSettings
+    from .settings.config import LoadedConfig, config_schema, load_config
+    from .telemetry import TelemetrySettings
 
 __version__ = version("kubed-mcp")
 
@@ -117,36 +111,65 @@ __all__ = [
     "lookup",
 ]
 
+# The module each name is imported from.
 _LAZY: dict[str, str] = {
     "Cli": ".cli",
     "Command": ".cli",
+    "Component": ".components.components",
+    "Config": "kubed.config",
+    "ConfigError": "kubed.config",
     "Connection": "kubed.core",
     "ConnectionProvider": "kubed.core",
     "Connections": "kubed.core",
-    "Delivery": ".delivery",
     "Context": "fastmcp.server.context",
+    "Delivery": ".delivery",
+    "DeliverySettings": ".components.builtins",
     "Depends": "fastmcp.dependencies",
     "FastMCPError": "fastmcp.exceptions",
+    "Field": "kubed.config",
     "Image": "fastmcp.utilities.types",
     "Inject": ".inject",
+    "LoadedConfig": ".settings.config",
+    "LoggingSettings": ".logs",
+    "Logs": ".logs",
     "Middleware": "fastmcp.server.middleware",
+    "NoDecode": "kubed.config",
     "NotFoundError": "fastmcp.exceptions",
     "Prompt": "fastmcp.prompts",
     "PromptArgument": "fastmcp.prompts",
     "PromptError": "fastmcp.exceptions",
     "QuickMCP": ".app",
+    "Readiness": ".components.components",
+    "RedisSettings": ".redis",
     "Refused": ".cli",
     "Resource": "fastmcp.resources",
     "ResourceContent": "fastmcp.resources",
     "ResourceError": "fastmcp.exceptions",
     "ResourceResult": "fastmcp.resources",
     "ResourceTemplate": "fastmcp.resources",
+    "ServerSettings": ".components.builtins",
+    "Source": "kubed.config",
+    "StoreSettings": ".components.builtins",
+    "TelemetrySettings": ".telemetry",
     "TextContent": "mcp_types",
     "TextResource": "fastmcp.resources",
     "ToolError": "fastmcp.exceptions",
     "ToolResult": "fastmcp.tools",
     "ValidationError": "fastmcp.exceptions",
+    "config": "kubed.config",
+    "config_schema": ".settings.config",
+    "load_config": ".settings.config",
     "lookup": ".inject",
+}
+
+
+# What ``import kubed.mcp`` alone gives as attributes, and the import that fills each.
+_MODULES: dict[str, str] = {
+    "components": ".components.builtins",
+    "logs": ".logs",
+    "redis": ".redis",
+    "settings": ".settings.config",
+    "telemetry": ".telemetry",
 }
 
 
@@ -154,6 +177,9 @@ _LAZY: dict[str, str] = {
 if not TYPE_CHECKING:
 
     def __getattr__(name: str) -> object:
+        if name in _MODULES:
+            import_module(_MODULES[name], __name__)
+            return globals()[name]
         module = _LAZY.get(name)
         if module is None:
             raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

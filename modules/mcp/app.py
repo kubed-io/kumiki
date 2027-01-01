@@ -56,30 +56,22 @@ from .components.builtins import (
 )
 from .components.components import Component, _start_all, _stop_all, _what
 from .container.container import _HINTS, SERVING
-from .delivery.client import Client, current
+from .content import add_content
 from .delivery.delivery import (
-    _RESOLVERS,
     BinaryPointer,
     DeliveryDefault,
     Instructions,
     _header_prefix,
-    _Resolver,
-    _ResolveScope,
 )
-from .delivery.gateway import _TakeThePrefix
-from .delivery.handshake import _Describe, _instructions_for
-from .delivery.show import _Show
 from .logs import LOGS, LoggingSettings, Logs
 from .plugins.base import AgentMeta, CommandReader
 from .plugins.loaders import PluginLoader
 from .plugins.manifest import Plugin
-from .plugins.pin import View, _PinScope
-from .plugins.plugins import Plugins
+from .plugins.pin import View
 from .plugins.rewrite import Site
 from .plugins.sets import PluginSet
-from .resources.libraries import _LIBRARIES, Libraries
 from .resources.resources import Library
-from .resources.seam import _SEAM_CALL, _open_the_seam, _ReadScopes
+from .resources.seam import _SEAM_CALL
 from .resources.tools import Words, _Words
 from .serving.health import HealthComponent
 from .serving.openapi import Param, Shape, _declare, _Routes
@@ -502,10 +494,6 @@ class QuickMCP:
             ),
             **fastmcp_options,
         )
-        # _CallScope is outermost but for the call metrics, so every other middleware
-        # and handler shares one call's slot (APP-6). The telemetry component puts the
-        # metrics in at registration, below.
-        self.server.middleware.insert(0, _CallScope(self._container))
         SERVING[self.server] = self._container
         for key, value in loaded_config.provided.items():
             self._container.provide(key, value)
@@ -529,52 +517,25 @@ class QuickMCP:
         # The tool as registered, not as a caller is shown it: see the docstring of
         # QuickMCP.get_tool.
         self.get_tool = self.server.get_tool
-        self._plugins = Plugins(self.server, self._container)
         # The server's stop (APP-15): the listen-ender, the reads that wait and the
         # server's own routes (mcp.stopping, APP-20) share it.
         self._stop = _Stop()
-        self._libraries = Libraries(
-            self.server,
-            self._container,
-            self._plugins,
-            self.server.name,
-            stop=self._stop,
-        )
-        _LIBRARIES[self.server] = self._libraries
-        # The inputs resolve once per request, inside _CallScope and outside the pin, so
-        # the build key's prefix is the one this request resolved.
-        self._resolver = _Resolver(
-            header_prefix, cast(DeliverySettings, self._provided[DeliverySettings])
-        )
-        _RESOLVERS[self.server] = self._resolver
-        self.transient(Client, current)
-        self.server.middleware.insert(1, _ResolveScope(self._resolver))
-        # Inside the resolution, outside everything that reads plugins.
-        self.server.middleware.insert(2, _PinScope(self._plugins))
-        # Inside the pin, so the prefix it takes off is the one the pinned build
-        # writes; outside ReadTheIndex and every provider, so none sees a prefix.
-        self.server.middleware.insert(3, _TakeThePrefix())
-        # Outside every middleware the server adds, so it adds back what any filter
-        # took out of tools/list (DLV-22).
-        self.server.middleware.insert(4, _Show(self.server))
-        # The same four, for a resources/read alone, before FastMCP looks its address
-        # up: the component scopes above share what they find open (APP-19).
-        _open_the_seam(
-            self.server,
-            _ReadScopes(self._container, self._resolver, self._plugins, self.server),
-        )
-        # Inside the resolution, so the handshake echoes and is written for this
-        # request's; appended, as no other middleware needs to see it first.
-        self._instructions: Instructions | None = None
-        self.add_middleware(_Describe(lambda: self._instructions, self._plugins))
-        self._plugins.set_instructions(
-            lambda resolved: _instructions_for(
-                self._instructions, self.server.instructions, resolved
-            )
-        )
         # Installed libraries import here, so a broken one stops construction with the
         # config still unclaimed.
-        self._libraries.load_installed()
+        self._content = add_content(
+            self.server,
+            self._container,
+            delivery=cast(DeliverySettings, self._provided[DeliverySettings]),
+            header_prefix=header_prefix,
+            stop=self._stop,
+        )
+        self._plugins = self._content.plugins
+        self._libraries = self._content.libraries
+        self._resolver = self._content.resolver
+        # After the content's, so _CallScope is outermost but for the call metrics, and
+        # every other middleware and handler shares one call's slot (APP-6). The
+        # telemetry component puts the metrics in at registration, below.
+        self.server.middleware.insert(0, _CallScope(self._container))
         # Claimed only once every argument has passed: from here on a component may
         # have registered, so the load stays claimed.
         loaded._claim()
@@ -1034,7 +995,7 @@ class QuickMCP:
         anything but a string gives the ``instructions`` the server was built with, and
         the last two are logged at error.
         """
-        self._instructions = fn
+        self._content.instructions = fn
         return fn
 
     def describe_resource_tools(

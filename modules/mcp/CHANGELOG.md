@@ -20,6 +20,8 @@ All notable changes to `kubed-mcp` are listed here, in the format of
 - The routes' records, the OpenAPI document and the probes come from `kubed-http`, which `kubed-mcp` now depends on.
 - The code is in folders, one for each job. The public import paths are the same.
 - The plugin layer is in several files, one for each job, and `kubed.mcp.plugins` gives the same names. The built-in `file` loader is registered from `kubed.mcp.plugins.loaders`.
+- `import kubed.mcp` loads no pydantic: each name is imported on first use.
+- `kubed.mcp.content.add_content` has any FastMCP server serve plugin folders and resource libraries, and `QuickMCP` calls it.
 
 Versions up to 0.19 are in
 [quick-mcp's changelog](https://github.com/kubed-io/quick-mcp/blob/main/CHANGELOG.md).

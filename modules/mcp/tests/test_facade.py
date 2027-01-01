@@ -249,7 +249,7 @@ print(json.dumps({{
 """
 
 
-# What importing kubed.mcp, or kubed.mcp.redis alone, loads: the modules of kubed.mcp's eager imports.
+# The most that a config name loads of kubed.mcp: the modules that load no FastMCP.
 LIGHT = {
     "loaded": [
         "kubed.mcp.components",
@@ -301,7 +301,9 @@ def _fresh(code: str) -> dict:
     ],
 )
 def test_importing_kubed_mcp_imports_no_fastmcp(code: str) -> None:
-    assert _fresh(code) == LIGHT
+    seen = _fresh(code)
+    assert set(seen["loaded"]) <= set(LIGHT["loaded"])
+    assert seen["missing_from_dir"] == []
 
 
 @pytest.mark.parametrize("name", ["", *OWN_AUTH_NAMES])
@@ -351,7 +353,9 @@ def test_importing_the_redis_module_loads_no_server_library() -> None:  # FAC-15
         "       if m in sys.modules]\n"
         "assert not bad, bad"
     )
-    assert _fresh(code) == LIGHT
+    seen = _fresh(code)
+    assert set(seen["loaded"]) <= set(LIGHT["loaded"])
+    assert seen["missing_from_dir"] == []
 
 
 @pytest.mark.parametrize(
