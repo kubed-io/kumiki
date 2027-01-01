@@ -27,7 +27,7 @@ from kubed.core import (
     Unavailable,
 )
 from kubed.core.registry import registry
-from kubed.http import get, make_app, post
+from kubed.http import api, make_app
 
 pytestmark = pytest.mark.unit
 
@@ -71,7 +71,7 @@ async def asked(container=None, raises=False, **options):
 async def answer(error, container=None, **options):
     """The answer of an endpoint that raises ``error``."""
 
-    @get("/fails")
+    @api.get("/fails")
     async def fails():
         raise error
 
@@ -159,7 +159,7 @@ async def test_what_is_shared_is_never_the_fault_of_who_asked(error, status):
     container = Container()
     container.register(Shared, Recipe(shared, SINGLETON))
 
-    @get("/agents/{name}")
+    @api.get("/agents/{name}")
     async def agent(name: str, shared: Shared): ...
 
     async with asked(container) as http:
@@ -179,7 +179,7 @@ async def test_a_session_can_be_about_who_asked():
     container.provide(str, "bob")
     container.register(Shared, Recipe(session, SESSION, by=str))
 
-    @get("/mine")
+    @api.get("/mine")
     async def mine(shared: Shared): ...
 
     async with asked(container) as http:
@@ -187,14 +187,14 @@ async def test_a_session_can_be_about_who_asked():
 
 
 async def test_fastapis_own_errors_have_the_same_form():
-    @post("/cards/{number}")
+    @api.post("/cards/{number}")
     async def add(number: int, card: Card): ...
 
-    @get("/private")
+    @api.get("/private")
     async def private():
         raise HTTPException(401, "sign in", headers={"WWW-Authenticate": "Bearer"})
 
-    @get("/theirs")
+    @api.get("/theirs")
     async def theirs():
         raise HTTPException(409, {"have": 1})
 
@@ -231,7 +231,7 @@ async def test_one_of_fastapis_is_logged_when_it_is_the_servers_fault(
 
 
 async def test_a_limit_of_the_body_is_still_answered_by_starlette():
-    @post("/cards")
+    @api.post("/cards")
     async def add(card: Card): ...
 
     async with asked(max_body_size=5) as http:
@@ -250,7 +250,7 @@ async def test_an_app_can_answer_for_itself(kind):
 
 
 async def test_an_error_in_the_middle_of_an_answer_is_raised_and_not_answered():
-    @get("/stream")
+    @api.get("/stream")
     async def stream():
         async def parts():
             yield "begun"
@@ -264,7 +264,7 @@ async def test_an_error_in_the_middle_of_an_answer_is_raised_and_not_answered():
 
 
 async def test_the_document_says_so():
-    @post("/cards/{number}", responses={404: {"description": "No such card"}})
+    @api.post("/cards/{number}", responses={404: {"description": "No such card"}})
     async def add(number: int, card: Card) -> Card: ...
 
     async with asked() as http:

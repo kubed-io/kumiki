@@ -17,7 +17,7 @@ from starlette.responses import StreamingResponse
 
 from kubed.core import SINGLETON, TRANSIENT, Container, Label, Recipe
 from kubed.core.registry import registry
-from kubed.http import get, make_app, post
+from kubed.http import api, make_app
 
 pytestmark = pytest.mark.unit
 
@@ -57,7 +57,7 @@ def _client(container: Container) -> httpx2.AsyncClient:
 
 
 async def test_a_need_is_filled_in_and_the_rest_comes_from_the_request(container):
-    @get("/agents/{name}")
+    @api.get("/agents/{name}")
     async def agent(name: str, agents: Agents, status: str = "all") -> Card:
         """One agent's card."""
         return await agents.card(name, status)
@@ -73,7 +73,7 @@ async def test_a_need_is_filled_in_and_the_rest_comes_from_the_request(container
 
 
 async def test_a_wrong_body_is_refused_before_anything_is_built(container):
-    @post("/agents", status_code=201)
+    @api.post("/agents", status_code=201)
     async def add(card: Card, agents: Agents) -> Card:
         return card
 
@@ -85,7 +85,7 @@ async def test_a_wrong_body_is_refused_before_anything_is_built(container):
 
 
 async def test_making_the_app_builds_nothing(container):
-    @get("/agents")
+    @api.get("/agents")
     async def agents(agents: Agents) -> None: ...
 
     make_app(container)
@@ -93,7 +93,7 @@ async def test_making_the_app_builds_nothing(container):
 
 
 async def test_an_endpoint_that_is_not_async_is_filled_in_too(container):
-    @get("/plain")
+    @api.get("/plain")
     def plain(agents: Agents) -> str:
         return type(agents).__name__
 
@@ -104,7 +104,7 @@ async def test_an_endpoint_that_is_not_async_is_filled_in_too(container):
 async def test_a_label_is_asked_for_as_anywhere_else(container):
     container.register(Annotated[str, Label("motto")], Recipe(lambda: "hi", SINGLETON))
 
-    @get("/motto")
+    @api.get("/motto")
     async def motto(motto: Annotated[str, Label("motto")]) -> str:
         return motto
 
@@ -124,7 +124,7 @@ async def test_what_lives_for_a_request_is_open_until_the_stream_ends(container)
 
     container.register(Work, Recipe(asynccontextmanager(work), TRANSIENT))
 
-    @get("/stream")
+    @api.get("/stream")
     async def stream(work: Work, again: Work) -> StreamingResponse:
         async def parts() -> AsyncIterator[str]:
             yield f"{work.open} "
@@ -140,12 +140,12 @@ async def test_what_lives_for_a_request_is_open_until_the_stream_ends(container)
 
 
 async def test_one_that_yields_streams_what_it_yields(container):
-    @get("/cards")
+    @api.get("/cards")
     async def cards(agents: Agents) -> AsyncIterator[Card]:
         yield await agents.card("bob", "all")
         yield await agents.card("eve", "all")
 
-    @get("/names")
+    @api.get("/names")
     def names(agents: Agents) -> Iterator[Card]:
         yield Card(name="bob", status="all")
 
@@ -155,7 +155,7 @@ async def test_one_that_yields_streams_what_it_yields(container):
 
 
 async def test_the_raw_request_is_there_for_whoever_names_it(container):
-    @get("/raw")
+    @api.get("/raw")
     async def raw(request: Request, agents: Agents) -> str:
         return request.headers["x-who"]
 
@@ -164,10 +164,10 @@ async def test_the_raw_request_is_there_for_whoever_names_it(container):
 
 
 def test_two_on_one_method_and_path_are_refused_by_name(container):
-    @get("/same")
+    @api.get("/same")
     async def one() -> None: ...
 
-    @get("/same")
+    @api.get("/same")
     async def two() -> None: ...
 
     with pytest.raises(
@@ -177,7 +177,7 @@ def test_two_on_one_method_and_path_are_refused_by_name(container):
 
 
 def test_a_type_that_nothing_provides_names_the_endpoint():
-    @get("/agents")
+    @api.get("/agents")
     async def lost(client: Client) -> None: ...
 
     with pytest.raises(Exception) as failed:
@@ -207,15 +207,15 @@ class Note:
 async def test_a_class_that_nobody_registered_is_a_need_and_a_body_is_a_body():
     """A model and a dataclass of plain values stay the request's."""
 
-    @post("/cards")
+    @api.post("/cards")
     async def cards(card: Card, roster: Roster) -> Card:
         return await roster.agents.card(card.name, "added")
 
-    @post("/notes")
+    @api.post("/notes")
     async def notes(note: Note, roster: Roster) -> str:
         return f"{note.text} {note.urgent} {type(roster).__name__}"
 
-    @post("/both")
+    @api.post("/both")
     async def both(request: Request, card: Card, note: Note, roster: Roster) -> str:
         return f"{request.method} {card.name} {note.text} {type(roster).__name__}"
 
@@ -245,7 +245,7 @@ def named(who: str) -> Roster:
 async def test_what_is_marked_as_the_requests_stays_fastapis():
     """FastAPI builds it by the function that it was given, or reads it."""
 
-    @get("/who")
+    @api.get("/who")
     async def who(roster: Annotated[Roster, Depends(named)], agents: Agents) -> str:
         return roster.who
 
@@ -254,7 +254,7 @@ async def test_what_is_marked_as_the_requests_stays_fastapis():
 
 
 async def test_a_need_that_may_be_none_is_filled_when_it_can_be(container):
-    @get("/maybe")
+    @api.get("/maybe")
     async def maybe(agents: Agents | None = None, name: str | None = None) -> str:
         return f"{type(agents).__name__} {name}"
 
@@ -262,11 +262,11 @@ async def test_a_need_that_may_be_none_is_filled_when_it_can_be(container):
         assert (await http.get("/maybe", params={"name": "bob"})).json() == "Agents bob"
 
 
-def test_registering_an_endpoint_loads_no_fastapi():
+def test_registering_an_endpoint_loads_no_fastapi_and_no_pydantic():
     code = (
-        "import sys\nfrom kubed.http import get\n"
-        "@get('/x')\nasync def x(): ...\n"
-        "assert not {'fastapi', 'starlette'} & set(sys.modules), sys.modules.keys()"
+        "import sys\nfrom kubed.http import api\n"
+        "@api.get('/x')\nasync def x(): ...\n"
+        "assert not {'fastapi', 'starlette', 'pydantic'} & set(sys.modules), sys.modules.keys()"
     )
     done = subprocess.run(
         [sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=60

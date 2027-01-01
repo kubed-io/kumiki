@@ -26,8 +26,8 @@ from ..registry.clients import Client, ClientOf
 from ..registry.inputs import Input, inputs_of
 from ..registry.named import Entry, Named, implied_by
 from ..registry.plugin import BRINGING, plugins_of
+from ..registry.references import Reference
 from ..registry.registry import Classifier, Unreadable, read_of
-from ..registry.resources import Resource
 from ..registry.symbols import (
     SINGLETON,
     TRANSIENT,
@@ -160,7 +160,7 @@ class Meanings:
         if self.loaded is None:
             return ""
         # Another key of the config is no help, and neither is another scheme.
-        as_asked = symbol_of if type_of(bare) in (Property, Resource) else type_of
+        as_asked = symbol_of if type_of(bare) in (Property, Reference) else type_of
         out = [
             place_of(c.made)
             for c in list(registry.CLASSIFIERS)

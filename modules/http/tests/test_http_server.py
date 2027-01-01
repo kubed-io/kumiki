@@ -29,7 +29,7 @@ from fastapi import WebSocket
 from starlette.responses import StreamingResponse
 from kubed.core import *
 from kubed.core import App, KubedError
-from kubed.http import Assembling, Endpoint, get, post
+from kubed.http import Assembling, Endpoint, api
 SEEN = []
 """
 
@@ -88,7 +88,9 @@ def _said(caplog, text):
 
 
 def test_one_endpoint_is_enough(make, serving, caplog):
-    app, _ = make("@get('/hi/{name}')\nasync def hi(name: str): return f'hi {name}'")
+    app, _ = make(
+        "@api.get('/hi/{name}')\nasync def hi(name: str): return f'hi {name}'"
+    )
     with serving(app) as http:
         assert http.get("/hi/bob").json() == "hi bob"
         about = http.get("/openapi.json").json()["info"]
@@ -141,7 +143,7 @@ def test_a_page_that_a_hook_puts_in_is_enough(make, serving, tmp_path):
 def test_an_apps_own_server_goes_before_it(make):
     app, module = make(
         """
-        @get("/x")
+        @api.get("/x")
         async def x(): ...
         @provide(symbol=Server)
         class Mine(Server):
@@ -172,7 +174,7 @@ def test_the_settings_are_those_of_the_class():
 def test_an_address_that_cant_be_had_is_told_before_it_starts(
     make, words, said, caplog
 ):
-    app, _ = make("@get('/x')\nasync def x(): ...")
+    app, _ = make("@api.get('/x')\nasync def x(): ...")
     with pytest.raises(KubedError, match=said) as failed:
         app.run("serve", *words)
     assert app.report(failed.value) == 2
@@ -180,7 +182,7 @@ def test_an_address_that_cant_be_had_is_told_before_it_starts(
 
 
 def test_a_port_that_is_taken(make):
-    app, _ = make("@get('/x')\nasync def x(): ...")
+    app, _ = make("@api.get('/x')\nasync def x(): ...")
     with socket.socket() as taken:
         taken.bind(("127.0.0.1", 0))
         taken.listen()
@@ -200,12 +202,12 @@ async def test_a_port_is_taken_before_anything_is_served_on_it():
 
 PLUGIN = """
 from kubed.core import Plugin, before, hook
-from kubed.http import Assembling, get
-@get("/whose/{it}")
+from kubed.http import Assembling, api
+@api.get("/whose/{it}")
 async def whose(it: str): return "the plugin's"
-@get("/metrics")
+@api.get("/metrics")
 async def metrics(): return "metrics"
-@get("/app/{rest:path}")
+@api.get("/app/{rest:path}")
 async def rest(rest: str): return "rest"
 class Plug(Plugin):
     @hook(Assembling)
@@ -213,11 +215,11 @@ class Plug(Plugin):
         http.app.add_api_route("/more", lambda: "more")
 """
 OWN = """
-@get("/app/{name}")
+@api.get("/app/{name}")
 async def named(name: str): return name
-@get("/app/me")
+@api.get("/app/me")
 async def me(): return "me"
-@get("/whose/{name}")
+@api.get("/whose/{name}")
 async def whose(name: str): return "the app's"
 """
 
@@ -227,7 +229,7 @@ def test_a_plugins_count_where_it_is_loaded_and_the_apps_own_go_first(
 ):
     plug = written.load("plug.plugin", PLUGIN)
     one, _ = make(OWN + "move(Endpoint, 'GET /metrics', 'GET /internal/metrics')")
-    two, _ = make("@get('/two')\nasync def two(): return 2", name="other")
+    two, _ = make("@api.get('/two')\nasync def two(): return 2", name="other")
     one.load(plug.Plug)
     with serving(one) as http:
         paths = ("app/me", "app/bob", "app/a/b", "whose/x", "internal/metrics", "more")
@@ -243,7 +245,7 @@ def test_a_plugins_count_where_it_is_loaded_and_the_apps_own_go_first(
 
 def test_one_path_under_two_names_is_an_error(make):
     app, _ = make(
-        "@get('/a/{x}')\nasync def one(x): ...\n@get('/a/{y}')\nasync def two(y): ..."
+        "@api.get('/a/{x}')\nasync def one(x): ...\n@api.get('/a/{y}')\nasync def two(y): ..."
     )
     with pytest.raises(
         KubedError, match=r"/a/\{x\} and /a/\{y\} are one path.*one.*two"
@@ -253,7 +255,7 @@ def test_one_path_under_two_names_is_an_error(make):
 
 def test_an_endpoint_is_no_method(make):
     with pytest.raises(TypeError, match="is a method"):
-        make("class A:\n    @get('/a')\n    async def a(self): ...")
+        make("class A:\n    @api.get('/a')\n    async def a(self): ...")
 
 
 def test_a_plugin_that_a_hook_loads_late_still_has_its_endpoints(
@@ -289,9 +291,9 @@ async def put_in(http: Assembling, service: Service):
         return await call_next(request)
     http.app.add_middleware(CORSMiddleware, allow_origins=["*"])
     http.statuses[TooMany] = 429
-@get("/many")
+@api.get("/many")
 async def many(): raise TooMany("later")
-@get("/bug")
+@api.get("/bug")
 async def bug(): raise ValueError("hunter2")
 """
 
@@ -328,7 +330,7 @@ def test_a_lifespan_that_fails_ends_the_app_with_its_error(make, where, caplog):
         async def stops(run: App, seen=[]):
             seen.append(1)
             if len(seen) > 1: run.stop()
-        @get("/x")
+        @api.get("/x")
         async def x(): ...
         """
     )
@@ -345,7 +347,7 @@ def test_the_line_of_a_request_has_no_token(make, serving, caplog):
         """
         from starlette.routing import Mount, Route
         from starlette.responses import PlainTextResponse
-        @get("/reset/{token}")
+        @api.get("/reset/{token}")
         async def reset(token: str): ...
         @hook(Assembling)
         def put_in(http: Assembling):
@@ -389,7 +391,7 @@ def test_the_line_of_a_request_has_no_token(make, serving, caplog):
 
 
 def test_a_request_is_no_line_unless_it_is_asked_for(make, serving, caplog):
-    app, _ = make("@get('/x')\nasync def x(): ...")
+    app, _ = make("@api.get('/x')\nasync def x(): ...")
     with serving(app) as http:
         http.get("/x")
     assert not _said(caplog, "GET /x")
@@ -403,7 +405,7 @@ def test_a_bug_is_logged_once_with_its_secret_masked(make, serving, caplog, caps
         """
         from pydantic import SecretStr
         key("password", SecretStr)
-        @get("/x")
+        @api.get("/x")
         async def x(password: Property[SecretStr]):
             raise ValueError(f"with {password.get_secret_value()}")
         """
@@ -441,7 +443,7 @@ STREAMS = """
 async def feed() -> AsyncIterator[Feed]:
     yield Feed()
     print("closed", flush=True)
-@get("/stream/{n}")
+@api.get("/stream/{n}")
 async def stream(n: int, feed: Feed):
     async def parts():
         try:
@@ -451,7 +453,7 @@ async def stream(n: int, feed: Feed):
         finally:
             print("ended", flush=True)
     return StreamingResponse(parts())
-@get("/slow")
+@api.get("/slow")
 async def slow(): await asyncio.sleep(60)
 if __name__ == "__main__":
     app = App("acme", version="1", stop_within=3)
@@ -530,8 +532,8 @@ def test_a_command_that_does_not_serve_loads_none_of_it(words):
     code = f"""
 import sys
 from kubed.core import App, command
-from kubed.http import Assembling, get
-@get("/x")
+from kubed.http import Assembling, api
+@api.get("/x")
 def x(): ...
 @command
 def idle(): ...

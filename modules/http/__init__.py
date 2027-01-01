@@ -11,6 +11,7 @@ from importlib.metadata import version
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from . import api
     from .answers import (
         ComponentFailed,
         HealthConfig,
@@ -26,13 +27,7 @@ if TYPE_CHECKING:
     )
     from .endpoints import (
         Endpoint,
-        delete,
-        endpoint,
-        get,
         make_app,
-        patch,
-        post,
-        put,
     )
     from .probes import (
         PROBE_PATHS,
@@ -70,22 +65,17 @@ __all__ = [
     "Routes",
     "Shape",
     "Started",
+    "api",
     "as_json",
     "as_yaml",
     "build_document",
     "check_route",
-    "delete",
-    "endpoint",
-    "get",
     "health_model",
     "make_app",
-    "patch",
-    "post",
-    "put",
     "quiet_probes",
 ]
 
-# The folder each name is in.
+# The folder or the file each name is in.
 _HOMES = {
     **dict.fromkeys(
         (
@@ -99,19 +89,8 @@ _HOMES = {
         "answers",
     ),
     **dict.fromkeys(("as_json", "as_yaml", "build_document"), "document"),
-    **dict.fromkeys(
-        (
-            "Endpoint",
-            "delete",
-            "endpoint",
-            "get",
-            "make_app",
-            "patch",
-            "post",
-            "put",
-        ),
-        "endpoints",
-    ),
+    **dict.fromkeys(("Endpoint", "make_app"), "endpoints"),
+    "api": "api",
     "ProblemDetails": "problems",
     "Assembling": "serving",
     **dict.fromkeys(("PROBE_PATHS", "Probes", "quiet_probes"), "probes"),
@@ -125,7 +104,8 @@ _HOMES = {
 def __getattr__(name: str):
     if name not in _HOMES:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    value = getattr(import_module(f".{_HOMES[name]}", __name__), name)
+    home = import_module(f".{_HOMES[name]}", __name__)
+    value = home if name == _HOMES[name] else getattr(home, name)
     globals()[name] = value
     return value
 

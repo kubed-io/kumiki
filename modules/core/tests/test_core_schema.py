@@ -16,14 +16,14 @@ jsonschema = pytest.importorskip("jsonschema")
 pytestmark = pytest.mark.unit
 
 OP = """
-from kubed.core import resource
+from kubed.core import reference
 from pydantic import SecretStr
 class Plug(Plugin): ...
 key("token", SecretStr)
 class Client: ...
 @provide
 def client() -> Client: raise RuntimeError("a client was built")
-@resource("op")
+@reference("op")
 def op(uri, client: Client): raise RuntimeError("it was asked")
 """
 

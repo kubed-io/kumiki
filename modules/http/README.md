@@ -7,7 +7,7 @@
 import sys
 
 from kubed.core import App
-from kubed.http import get
+from kubed.http import api
 
 
 class Greeter:
@@ -15,7 +15,7 @@ class Greeter:
         return f"Hello, {name}"
 
 
-@get("/hello/{name}")
+@api.get("/hello/{name}")
 async def hello(name: str, greeter: Greeter) -> str:
     return greeter.greet(name)
 

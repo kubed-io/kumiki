@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Annotated, Any, TypeVar
 from ..errors import Misconfigured
 from . import registry
 from .inputs import Arguments
-from .resources import OWN, Resource, Resources
+from .references import OWN, Reference, References
 from .symbols import (
     SINGLETON,
     Label,
@@ -145,7 +145,7 @@ class _Reading:
         with _in_a_line():
             own = keys.named(self.declared)
             keys.check_names(own)
-            schemes = container.names(Resource)
+            schemes = container.names(Reference)
             flags = line.settings if line else {}
             merged = own.merged(file.file, flags=flags, schemes=schemes)
         theirs = [each for each in merged.references if each.scheme not in OWN]
@@ -164,9 +164,9 @@ class _Reading:
             return found.value
 
         async def found() -> Any:
-            resources = await container.resolve(Resources, (), self)
-            await resources.find(theirs)
-            return value(resources.last)
+            references = await container.resolve(References, (), self)
+            await references.find(theirs)
+            return value(references.last)
 
         return found() if theirs else value(str)  # which nothing calls
 

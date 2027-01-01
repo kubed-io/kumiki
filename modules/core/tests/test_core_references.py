@@ -18,12 +18,12 @@ from kubed.core import (
     Label,
     NotFound,
     Property,
-    Resources,
+    Reference,
+    References,
     Unavailable,
     known,
-    resource,
+    reference,
 )
-from kubed.core import Resource as Answers
 from kubed.core.errors import (
     Invalid,
     Misconfigured,
@@ -38,7 +38,7 @@ pytestmark = pytest.mark.unit
 MORE = """
 from pydantic import SecretBytes, SecretStr
 from kubed.core import (
-    Denied, NotFound, Resource, Resources, SetupError, Unavailable, resource,
+    Denied, NotFound, Reference, References, SetupError, Unavailable, reference,
 )
 """
 # A stand-in for a password manager, whose client has to connect.
@@ -66,7 +66,7 @@ async def connect(onepassword: Property[OpConfig]) -> AsyncIterator[OnePassword]
     SEEN.append("signed in")
     yield OnePassword(onepassword.token.get_secret_value())
     SEEN.append("signed out")
-@resource("op")
+@reference("op")
 async def op(uri: str, client: OnePassword) -> str: return await client.read(uri)
 """
 )
@@ -162,7 +162,7 @@ async def test_each_reference_is_asked_for_once_and_the_client_is_shared(op):
 )
 async def test_what_can_answer(op, answer):
     app, _ = op(
-        plug=MORE + "class Plug(Plugin): ...\n@resource('op')\n" + answer,
+        plug=MORE + "class Plug(Plugin): ...\n@reference('op')\n" + answer,
         DB_PASSWORD="op://v/a",
     )
     assert (await value(app, "db")).password.get_secret_value() == "xa"
@@ -192,29 +192,29 @@ def test_the_next_run_asks_anew(op, capsys):
 
 async def test_who_answers_is_a_thing_in_the_container(op):
     app, plug = op(
-        "@resource('op')\ndef mine(uri): return 'the app'", DB_PASSWORD="op://v/a"
+        "@reference('op')\ndef mine(uri): return 'the app'", DB_PASSWORD="op://v/a"
     )
-    assert app.container.names(Answers) == ["op"]
+    assert app.container.names(Reference) == ["op"]
     assert (await value(app, "db")).password.get_secret_value() == "the app"
     assert plug.SEEN == []
 
 
 async def test_a_fake_for_a_test(op):
     app, plug = op(DB_PASSWORD="op://v/a")
-    app.container.provide(Annotated[Answers, Label("op")], lambda uri: "fake")
+    app.container.provide(Annotated[Reference, Label("op")], lambda uri: "fake")
     assert (await value(app, "db")).password.get_secret_value() == "fake"
     assert plug.SEEN == []
 
 
 async def test_one_that_was_moved_answers_by_both_names(op):
     app, _ = op(
-        "move(Resource, 'op', 'onep')", DB_PASSWORD="op://v/a", DB_OTHER="onep://x"
+        "move(Reference, 'op', 'onep')", DB_PASSWORD="op://v/a", DB_OTHER="onep://x"
     )
     with pytest.raises(Misconfigured, match=r"no item at onep://x"):
         await value(app, "db")
     app.container.provide(Annotated[Property, Label("db")], None)  # not built, so free
-    resources = await app.container.get(Resources)
-    assert await resources.get("op://v/b") == "s3cret-b"
+    references = await app.container.get(References)
+    assert await references.get("op://v/b") == "s3cret-b"
 
 
 # --- When nobody answers ------------------------------------------------------------
@@ -257,7 +257,7 @@ async def test_another_scheme_that_is_not_loaded_is_no_help(make, written, monke
 
 
 async def test_one_that_was_removed_says_so(op):
-    app, _ = op("remove(Resource, 'op')", DB_PASSWORD="op://v/a")
+    app, _ = op("remove(Reference, 'op')", DB_PASSWORD="op://v/a")
     with pytest.raises(Misconfigured, match=r"op://: the app removed it, in acme.main"):
         await value(app, "db")
 
@@ -291,7 +291,7 @@ async def test_two_that_need_each_other(op):
 @config("vault")
 class VaultConfig(Config):
     token: SecretStr = SecretStr("")
-@resource("vault")
+@reference("vault")
 def vault(uri, vault: Property[VaultConfig]): return "x"
 """
     app, _ = op(
@@ -305,7 +305,7 @@ def vault(uri, vault: Property[VaultConfig]): return "x"
 
 async def test_who_answers_asks_by_hand_for_the_key_itself(op):
     plug = (
-        "class Plug(Plugin): ...\n@resource('op')\nasync def op(uri, box: Container):\n"
+        "class Plug(Plugin): ...\n@reference('op')\nasync def op(uri, box: Container):\n"
         "    return (await box.get(Property, 'db')).user"
     )
     app, _ = op(plug=MORE + plug, DB_PASSWORD="op://v/a")
@@ -420,33 +420,33 @@ def test_a_worker_waits_for_one_that_is_down(op, caplog):
 
 async def test_a_secret_can_be_asked_again(op):
     app, plug = op(DB_PASSWORD="op://v/a", DB_OTHER="env://WORD", WORD="one")
-    db, resources = await value(app, "db"), await app.container.get(Resources)
+    db, references = await value(app, "db"), await app.container.get(References)
     plug.VAULT["op://v/a"] = "changed"
     assert db.password.get_secret_value() == "s3cret-a"  # by itself nothing reloads
-    assert await resources.again(db.password) == "changed"
+    assert await references.again(db.password) == "changed"
     assert db.password.get_secret_value() == "changed"
     assert (await value(app, "db")) is db
-    assert await resources.again(db.other) == "one"
-    assert await resources.again(SecretStr("as it is")) == "as it is"
+    assert await references.again(db.other) == "one"
+    assert await references.again(SecretStr("as it is")) == "as it is"
     assert plug.SEEN == ["signed in", "op://v/a", "op://v/a"]
 
 
 async def test_bytes_stay_bytes(op):
     app, _ = op("key('raw', SecretBytes)", RAW="op://v/a")
-    resources = await app.container.get(Resources)
-    assert await resources.again(await value(app, "raw")) == b"s3cret-a"
+    references = await app.container.get(References)
+    assert await references.again(await value(app, "raw")) == b"s3cret-a"
 
 
 async def test_what_is_gone_when_it_is_asked_again(op):
     app, plug = op(DB_PASSWORD="op://v/a")
-    db, resources = await value(app, "db"), await app.container.get(Resources)
+    db, references = await value(app, "db"), await app.container.get(References)
     plug.VAULT["op://v/a"] = Unavailable("down")
     with pytest.raises(Unavailable):
-        await resources.again(db.password)
+        await references.again(db.password)
     assert db.password.get_secret_value() == "s3cret-a"  # the last one still holds
     del plug.VAULT["op://v/a"]
     with pytest.raises(Misconfigured, match=r"db.password \(env DB_PASSWORD\): no it"):
-        await resources.again(db.password)
+        await references.again(db.password)
 
 
 async def test_one_that_may_be_missing(op):
@@ -455,9 +455,9 @@ async def test_one_that_may_be_missing(op):
         "    word: SecretStr | None = Field(None, references='optional')",
         MAY_WORD="op://v/new",
     )
-    may, resources = await value(app, "may"), await app.container.get(Resources)
+    may, references = await value(app, "may"), await app.container.get(References)
     plug.VAULT["op://v/new"] = "here"
-    assert await resources.again(may.word) == "here"
+    assert await references.again(may.word) == "here"
 
 
 # --- Asking by the URI --------------------------------------------------------------------
@@ -466,7 +466,7 @@ async def test_one_that_may_be_missing(op):
 async def test_code_asks_for_a_uri(op, tmp_path):
     (tmp_path / "text").write_text("in a file\n")
     app, _ = op(
-        "class Needs:\n    def __init__(self, resources: Resources): self.of = resources",
+        "class Needs:\n    def __init__(self, references: References): self.of = references",
         WORD="w",
     )
     import acme.main as main
@@ -492,14 +492,14 @@ async def test_code_asks_for_a_uri(op, tmp_path):
 @pytest.mark.parametrize(
     ("line", "said"),
     [
-        ("@resource('op://')\ndef f(uri): ...", "takes a scheme"),
-        ("@resource\ndef f(uri): ...", "takes a scheme"),
-        ("@resource('env')\ndef f(uri): ...", "read by the config itself"),
-        ("@resource('op')\ndef f(): ...", "no first parameter"),
-        ("@resource('op')\ndef f(*, uri): ...", "no first parameter"),
-        ("@resource('op')\nclass A: ...", "takes a function"),
-        ("@resource('op')\ndef f(uri): yield", "yields"),
-        ("class A:\n    @resource('op')\n    def f(self, uri): ...", "of a module"),
+        ("@reference('op://')\ndef f(uri): ...", "takes a scheme"),
+        ("@reference\ndef f(uri): ...", "takes a scheme"),
+        ("@reference('env')\ndef f(uri): ...", "read by the config itself"),
+        ("@reference('op')\ndef f(): ...", "no first parameter"),
+        ("@reference('op')\ndef f(*, uri): ...", "no first parameter"),
+        ("@reference('op')\nclass A: ...", "takes a function"),
+        ("@reference('op')\ndef f(uri): yield", "yields"),
+        ("class A:\n    @reference('op')\n    def f(self, uri): ...", "of a module"),
     ],
 )
 def test_a_wrong_one_is_said_at_import(written, line, said):

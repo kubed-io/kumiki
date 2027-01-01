@@ -10,8 +10,8 @@ from .inputs import Arguments
 from .keys import config, key
 from .plugin import Plugin
 from .records import record
+from .references import Reference, References, reference
 from .registry import Classifier, provide, wrap
-from .resources import Resource, Resources, resource
 from .running import Command, after, before, command, commands, worker
 from .symbols import (
     SESSION,
@@ -39,8 +39,8 @@ __all__ = [
     "Plugin",
     "Property",
     "Recipe",
-    "Resource",
-    "Resources",
+    "Reference",
+    "References",
     "after",
     "before",
     "client",
@@ -55,8 +55,8 @@ __all__ = [
     "place_of",
     "provide",
     "record",
+    "reference",
     "remove",
-    "resource",
     "trait_of",
     "traits",
     "worker",

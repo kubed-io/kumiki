@@ -234,9 +234,9 @@ def go(router: Property[Router]):
 # --- One that a plugin's client finds ---------------------------------------------------
 
 OP = """
-from kubed.core import resource
+from kubed.core import reference
 class Plug(Plugin): ...
-@resource("op")
+@reference("op")
 async def op(uri: str) -> str: return "s3cret-found"
 """
 DB = """

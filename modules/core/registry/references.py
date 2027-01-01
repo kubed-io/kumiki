@@ -1,7 +1,7 @@
-"""``@resource``: who answers a scheme, such as ``op://``, and how a URI is asked for.
+"""``@reference``: who answers a scheme, such as ``op://``, and how a URI is asked for.
 
 Who answers one is a thing in the container like any other. It is of the type
-``Resource``, and the scheme is the label. So it is built when the first URI of it is
+``Reference``, and the scheme is the label. So it is built when the first URI of it is
 asked for, with the client that it needs, and an app replaces, removes and moves it as
 it does anything else.
 
@@ -28,7 +28,8 @@ from .symbols import Label, place_of, symbol_of
 if TYPE_CHECKING:
     from pydantic import SecretBytes, SecretStr
 
-    from kubed.config import Reference
+    # One value that was given as a URI. ``Reference`` here is who answers one.
+    from kubed.config import Reference as GivenReference
 
     from ..container import Container as THE_CONTAINER
 else:
@@ -40,7 +41,7 @@ OWN = ("env", "file")  # the schemes that the config answers itself
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*")
 
 
-class Resource:
+class Reference:
     """Answers one scheme: it is called with a URI, and gives the text that is there."""
 
     def __init__(self, function: Callable[..., Any], **needs: Any) -> None:
@@ -51,8 +52,8 @@ class Resource:
         return await found if inspect.isawaitable(found) else found
 
 
-def resource(scheme: str) -> Callable[[F], F]:
-    """Has a function answer a scheme: with ``@resource("op")`` it is called with each
+def reference(scheme: str) -> Callable[[F], F]:
+    """Has a function answer a scheme: with ``@reference("op")`` it is called with each
     ``op://...``, as its first parameter, and gives the text that is there, or its bytes
     in UTF-8. It can be async.
 
@@ -61,15 +62,15 @@ def resource(scheme: str) -> Callable[[F], F]:
     kept for the next one who asks.
     """
     if not isinstance(scheme, str) or not _SCHEME.fullmatch(scheme):
-        raise ValueError(f'@resource takes a scheme, as in "op", and not {scheme!r}')
+        raise ValueError(f'@reference takes a scheme, as in "op", and not {scheme!r}')
     if scheme in OWN:
         raise ValueError(f"{scheme}:// is read by the config itself")
 
     def record(function: F) -> F:
-        check_called_once(function, "@resource")
+        check_called_once(function, "@reference")
         if "." in getattr(function, "__qualname__", "."):
             raise TypeError(
-                f"{place_of(function)} isn't a function of a module, and @resource is "
+                f"{place_of(function)} isn't a function of a module, and @reference is "
                 "for one: what it works on is a parameter of it"
             )
         first = next(iter(signature_of(function).parameters.values()), None)
@@ -98,7 +99,7 @@ class _Answers(registry.Classifier):
 
 
 class _Making:
-    """Makes the ``Resource`` of a function. It needs what that does, but for the URI,
+    """Makes the ``Reference`` of a function. It needs what that does, but for the URI,
     and is from where that is."""
 
     def __init__(self, function: Any) -> None:
@@ -111,13 +112,13 @@ class _Making:
         whole = signature_of(self.__wrapped__)
         return whole.replace(parameters=list(whole.parameters.values())[1:])
 
-    def __call__(self, **needs: Any) -> Resource:
-        return Resource(self.__wrapped__, **needs)
+    def __call__(self, **needs: Any) -> Reference:
+        return Reference(self.__wrapped__, **needs)
 
 
 @registry.provide
-class Resources:
-    """Get resource: finds what a URI stands for, by whoever answers its scheme.
+class References:
+    """Reference: finds what a URI stands for, by whoever answers its scheme.
 
     Whatever wants the value at a URI that is known only then needs this. A URI that is
     in the config needs nothing: who asks for the key has the value.
@@ -152,15 +153,15 @@ class Resources:
         other."""
         from kubed.config import ConfigError, reference_of
 
-        reference = reference_of(secret)
-        if reference is not None and reference.scheme not in OWN:
-            await self._ask(reference)
+        given = reference_of(secret)
+        if given is not None and given.scheme not in OWN:
+            await self._ask(given)
         try:
             return secret.get_secret_value()
         except ConfigError as error:
             raise Misconfigured(str(error)) from None
 
-    async def find(self, references: Iterable[Reference]) -> None:
+    async def find(self, references: Iterable[GivenReference]) -> None:
         """Asks for each of these, so that ``last`` has it. Nobody is asked while one of
         them has a scheme that nobody answers.
 
@@ -188,16 +189,16 @@ class Resources:
             raise _ReadFailed(why)
         return text
 
-    async def _ask(self, reference: Reference) -> None:
-        with _said_for(reference):
-            who = await self._who(reference.scheme)
+    async def _ask(self, given: GivenReference) -> None:
+        with _said_for(given):
+            who = await self._who(given.scheme)
             try:
-                self._last[reference.uri] = await self._text(who, reference.uri), ""
+                self._last[given.uri] = await self._text(who, given.uri), ""
             except NotFound as error:  # which whoever reads it says
                 why = "; ".join(filter(None, [str(error), error.detail]))
-                if reference.shown not in why:
-                    why = f"{reference.shown}: {why}"
-                self._last[reference.uri] = "", why
+                if given.shown not in why:
+                    why = f"{given.shown}: {why}"
+                self._last[given.uri] = "", why
 
     def _is_answered(self, scheme: str) -> bool:
         return self._container.meanings.has(_symbol(scheme))
@@ -228,7 +229,7 @@ class Resources:
         """That nobody answers ``scheme``, and who could. The rest of the reference is
         left out, since it may be a password that happens to look like one."""
         symbol, meanings = _symbol(scheme), self._container.meanings
-        schemes = ", ".join(f"{e}://" for e in (*OWN, *meanings.labels(Resource)))
+        schemes = ", ".join(f"{e}://" for e in (*OWN, *meanings.labels(Reference)))
         return (
             f"nothing answers {scheme}://{meanings.changes.why(symbol)}. There is "
             f"{schemes}{meanings.left_out(symbol)}"
@@ -236,9 +237,9 @@ class Resources:
 
 
 @contextmanager
-def _said_for(reference: Reference) -> Iterator[None]:
+def _said_for(given: GivenReference) -> Iterator[None]:
     """Whatever goes wrong says which setting it was for. Its kind stays."""
-    said = f"{reference}: {reference.shown}"
+    said = f"{given}: {given.shown}"
     try:
         yield
     except KubedError as error:
@@ -252,7 +253,7 @@ def _said_for(reference: Reference) -> Iterator[None]:
 
 
 def _symbol(scheme: str) -> Any:
-    return Annotated[Resource, Label(scheme)]
+    return Annotated[Reference, Label(scheme)]
 
 
 def _read_here(uri: str) -> str:

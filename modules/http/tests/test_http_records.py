@@ -9,7 +9,7 @@ import pytest
 
 from kubed.core import Container, KubedError, Label
 from kubed.core.registry import registry
-from kubed.http import Endpoint, get, make_app
+from kubed.http import Endpoint, api, make_app
 
 pytestmark = pytest.mark.unit
 
@@ -24,15 +24,15 @@ async def _from(path: str) -> str: ...
 
 def test_what_the_app_moved_goes_before_a_plugins_on_the_same_path():
     """As it does when both name the part of the path alike."""
-    get("/a/{x}")(_from)
-    get("/b/{y}")(_from)
+    api.get("/a/{x}")(_from)
+    api.get("/b/{y}")(_from)
     container = Container(app="acme")
     container.move(Endpoint, "GET /a/{x}", "GET /b/{x}")
     assert list(make_app(container).openapi()["paths"]) == ["/b/{x}"]
 
 
 def test_an_endpoint_that_is_in_an_app_can_not_be_removed_any_more():
-    get("/a/{path}")(_from)
+    api.get("/a/{path}")(_from)
     container = Container()
     make_app(container)
     with pytest.raises(
@@ -42,7 +42,7 @@ def test_an_endpoint_that_is_in_an_app_can_not_be_removed_any_more():
 
 
 async def test_a_label_that_nothing_has_is_not_read_from_the_request():
-    @get("/motto")
+    @api.get("/motto")
     async def motto(motto: Annotated[bytes, Label("motto")]) -> bytes:
         return motto
 

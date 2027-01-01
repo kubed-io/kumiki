@@ -13,7 +13,7 @@ All notable changes to `kubed-http` are listed here, in the format of
 
 ### Added
 
-- Register an endpoint with `@get`, `@post`, `@put`, `@patch` or `@delete`, and get FastAPI's own app with all of them from `make_app(container)`. The container fills in what an endpoint needs, a class of your own that nobody registered too.
+- Register an endpoint with `@api.get`, `@api.post`, `@api.put`, `@api.patch` or `@api.delete`, after `from kubed.http import api`, and get FastAPI's own app with all of them from `make_app(container)`. The container fills in what an endpoint needs, a class of your own that nobody registered too.
 - Serve your endpoints with `app.run("serve")`. Installing `kubed-http` is all it takes, and an app without an endpoint opens no port. `HOST`, `PORT`, `GRACEFUL_TIMEOUT`, `OPENAPI`, their flags or the section `server` set it. No other command loads FastAPI for it.
 - Stop while requests are running: what has begun is finished, a stream too, and what takes longer than the app has is cut off before anything that it uses is closed.
 - Bring endpoints with a plugin. They count in an app that loaded it, the app's own go before them, and `remove(Endpoint, "GET /metrics")` or `move` are as for anything else. A more exact path is tried first, in whatever file it is.
