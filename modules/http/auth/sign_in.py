@@ -11,12 +11,12 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
-from kubed.core import Property
+from kubed.core import Setting
 from kubed.core.errors import Denied, Misconfigured, Miswired, Unavailable
 from kubed.core.principal import Principal
 from kubed.core.registry.symbols import name_of, place_of
 
-from .settings import why_not  # which declares the keys, too
+from .settings import AuthSettings, OidcSettings, why_not
 
 if TYPE_CHECKING:
     from starlette.datastructures import Headers
@@ -205,25 +205,21 @@ def _by_issuer(oidc: Any, token: ByToken | None) -> SignIn:
     return ByIssuer(oidc, token)
 
 
-async def auth_of(container: Container) -> Any:
-    from .section import AuthSettings
-
+async def auth_of(container: Container) -> AuthSettings:
     return await _ours(container, "auth", AuthSettings)
 
 
-async def oidc_of(container: Container) -> Any:
-    from .section import OidcSettings
-
+async def oidc_of(container: Container) -> OidcSettings:
     return await _ours(container, "oidc", OidcSettings)
 
 
 async def _ours(container: Container, key: str, cls: type) -> Any:
-    its: Any = await container.get(Property, key)
+    its = (await container.get(Setting, key)).value
     if not isinstance(its, cls):
         raise Miswired(
-            f"the config key {key!r} is {name_of(type(its))}, and it says who may ask "
-            f"the server: have that extend kubed.http.auth.section.{cls.__name__}, or "
-            "give the key another name"
+            f"the setting {key!r} is {name_of(type(its))}, and it says who may ask "
+            f"the server: have that extend kubed.http.auth.settings.{cls.__name__}, or "
+            "give the setting another name"
         )
     return its
 

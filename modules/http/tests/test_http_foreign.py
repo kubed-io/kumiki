@@ -7,11 +7,23 @@ import pytest
 from websockets.exceptions import InvalidStatus
 from websockets.sync.client import connect
 
-from kubed.config import ConfigError, Key
+from kubed.core import App
+from kubed.core.errors import Misconfigured
 from kubed.http.serving.foreign import Foreign, is_local, origin_of
-from kubed.http.serving.section import HttpSettings
+from kubed.http.serving.settings import HttpSettings
 
 pytestmark = pytest.mark.unit
+
+
+def read(environ):
+    """The setting as an app has it that is started with these env vars."""
+    with pytest.MonkeyPatch.context() as patch:
+        for name, value in environ.items():
+            patch.setenv(name, value)
+        app = App("x", autoload=False, args=[])
+        app.load("http")
+        return app.config[HttpSettings]
+
 
 ONE = """
 @api.post("/wipe")
@@ -146,14 +158,14 @@ def _from(address, app):
     "given", ["app.example.com", "https://app.example.com/x", "https://a@b.example.com", "https://*.example.com/", "null", "ftp://a.example.com", "https://a.example.com:x"]
 )  # fmt: skip
 def test_what_is_no_origin_is_refused(given):
-    with pytest.raises(ConfigError, match="allowed_origins"):
-        Key("server", HttpSettings).read(environ={"ALLOWED_ORIGINS": given})
+    with pytest.raises(Misconfigured, match="allowed_origins"):
+        read({"ALLOWED_ORIGINS": given})
 
 
 def test_origins_as_a_browser_writes_them():
     given = {"ALLOWED_ORIGINS": "HTTPS://App.example.com:443/, http://[::1]:80,*"}
-    read = Key("server", HttpSettings).read(environ=given).value
-    assert read.allowed_origins == ["https://app.example.com", "http://[::1]", "*"]
+    found = read(given)
+    assert found.allowed_origins == ["https://app.example.com", "http://[::1]", "*"]
     assert origin_of("http://a.example.com:443") == "http://a.example.com:443"
     local = ("localhost", "LOCALHOST:80", "127.9.9.9", "[::1]:8000", "::1")
     assert all(map(is_local, local))

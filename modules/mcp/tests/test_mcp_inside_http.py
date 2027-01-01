@@ -252,11 +252,11 @@ def test_middlewares_instructions_and_the_moment(make, serving, written):
         SEEN = plug.module.SEEN
         {textwrap.indent(AROUND, " " * 8).strip()}
         class Hub: name = "hub"
-        key("limit", int, 3)
+        setting("limit", int, default=3)
         remove(McpMiddleware, "Gone")
         @mcp.middleware
         class First(Around):
-            def __init__(self, hub: Hub, limit: Property[int]):
+            def __init__(self, hub: Hub, limit: Setting[int]):
                 SEEN.append((hub.name, limit))
         @mcp.middleware
         class Second(Around): ...
@@ -268,7 +268,7 @@ def test_middlewares_instructions_and_the_moment(make, serving, written):
         @mcp.tool
         async def no() -> str: return ""
         @mcp.instructions
-        async def about(limit: Property[int]) -> str: return f"At most {{limit}}."
+        async def about(limit: Setting[int]) -> str: return f"At most {{limit}}."
         @hook(mcp.Assembling)
         def last(it: mcp.Assembling):
             SEEN.append(it.server.instructions)

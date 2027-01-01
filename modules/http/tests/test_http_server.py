@@ -15,11 +15,8 @@ import httpx2
 import pytest
 from app_ends import again, stop
 
-from kubed.config import Key
 from kubed.core import App, KubedError, KubedModule, Server, Unavailable
 from kubed.http.module import HttpModule
-from kubed.http.serving.section import HttpSettings
-from kubed.http.serving.settings import SETTINGS
 
 pytestmark = pytest.mark.unit
 
@@ -159,13 +156,6 @@ def test_an_apps_own_server_goes_before_it(make):
     assert app.run("serve") == 0
     assert module.SEEN == ["mine"]
     assert app.container.names(Server) == ["http"]
-
-
-def test_the_settings_are_those_of_the_class():
-    its = [each._replace(doc=None) for each in Key("server", HttpSettings).settings]
-    assert [each._replace(doc=None)._asdict() for each in SETTINGS] == [
-        each._asdict() for each in its
-    ]
 
 
 @pytest.mark.parametrize(
@@ -434,10 +424,10 @@ def test_a_bug_is_logged_once_with_its_secret_masked(make, serving, caplog, caps
     app, _ = make(
         """
         from pydantic import SecretStr
-        key("password", SecretStr)
+        setting("password", SecretStr)
         @api.get("/x")
-        async def x(password: Property[SecretStr]):
-            raise ValueError(f"with {password.get_secret_value()}")
+        async def x(password: Setting[SecretStr]):
+            raise ValueError(f"with {password.value.get_secret_value()}")
         """
     )
     with serving(app, "--password", "hunter2hunter2") as http:

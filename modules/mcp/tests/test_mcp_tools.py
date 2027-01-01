@@ -169,10 +169,10 @@ async def test_a_key_of_the_config_is_a_need(written):
         "acme.main",
         """
         from kubed import mcp
-        from kubed.core import Property, key
-        key("greeting", str, "hello")
+        from kubed.core import Setting, setting
+        setting("greeting", str, default="hello")
         @mcp.tool
-        async def greet(name: str, greeting: Property[str]) -> str:
+        async def greet(name: str, greeting: Setting[str]) -> str:
             return f"{greeting} {name}"
         """,
     )

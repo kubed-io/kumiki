@@ -43,7 +43,7 @@ def instructions(function: F) -> F:
     that a client hands to its model before it asks for anything.
 
         @mcp.instructions
-        def about(region: Property[str]) -> str:
+        def about(region: Setting[str]) -> str:
             return f"Forecasts for {region}. Ask for one before you plan."
 
     It is called once, before the server answers, and the container fills in what it
@@ -54,7 +54,7 @@ def instructions(function: F) -> F:
     ``kubed.mcp.delivery.Resolved``:
 
         @mcp.instructions
-        def about(region: Property[str]) -> Callable[[Resolved], str]:
+        def about(region: Setting[str]) -> Callable[[Resolved], str]:
             def for_(asked):
                 how = "Read" if asked.resources == "on" else "Call read_resource with"
                 return f"{how} forecast://{region} before you plan."

@@ -8,6 +8,7 @@ from contextlib import suppress
 from typing import ClassVar
 
 from kubed.core import SetupError
+from kubed.core.settings.files import STDIN
 
 
 class Wire:
@@ -38,6 +39,7 @@ class Wire:
             raise SetupError(
                 "MCP is served on standard input and output, and this process has none"
             )
+        STDIN.taken_by("MCP")
         self.input, self.output = os.dup(0), os.dup(1)
         Wire.taken = True
         null = os.open(os.devnull, os.O_RDONLY)
@@ -49,6 +51,7 @@ class Wire:
     def give_back(self) -> None:
         """For who found that there is nothing to serve."""
         Wire.taken = False
+        STDIN.let_go()
         _flush()
         os.dup2(self.input, 0)
         os.dup2(self.output, 1)

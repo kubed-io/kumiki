@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 
     from kubed.core import Container
 
-    from .section import HttpSettings
+    from .settings import HttpSettings
 
 log = logging.getLogger("kubed.http")
 requests = logging.getLogger("kubed.http.requests")

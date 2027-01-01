@@ -7,17 +7,15 @@ pydantic.
 from __future__ import annotations
 
 from importlib.util import find_spec
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 from kubed.core import (
     Draining,
     KubedModule,
-    Property,
     Run,
     Server,
     Setting,
     hook,
-    later,
     provide,
 )
 from kubed.core.errors import Misconfigured, Missing
@@ -25,39 +23,15 @@ from kubed.core.errors import Misconfigured, Missing
 from .serving.assembling import Assembling
 from .serving.folders import Folders, Plugins  # noqa: F401 - they are registered there
 from .serving.records import McpLibrary, McpPlugin
-from .serving.settings import DELIVERY
+from .serving.settings import Transport
 from .tools.records import McpPrompt, McpResource, McpTool
 
 if TYPE_CHECKING:
     from kubed.server.stop import Stop
 
-Transport = Literal["http", "stdio"]
-
-later(
-    "transport",
-    (
-        Setting(
-            *("transport", Transport | None, "TRANSPORT", "--transport"),
-            "What MCP is served on: http, where it is a path of the app's HTTP server, "
-            "or stdio, for a client that starts the app. Unset, it is http when the "
-            "app has kubed-http, and else stdio.",
-            None,
-        ),
-    ),
-)
-
-
-def _delivery() -> type:
-    from .components.builtins import DeliverySettings
-
-    return DeliverySettings
-
-
-later("delivery", DELIVERY, _delivery)
-
 
 class McpModule(KubedModule):
-    """Brings the keys ``transport`` and ``delivery`` of the config, MCP in the app of
+    """Brings the settings ``transport`` and ``delivery``, MCP in the app of
     ``kubed-http``, and a ``Server`` on standard input where that is the transport."""
 
     stop: Stop | None = None  # of the HTTP server that it is in
@@ -84,7 +58,7 @@ class McpModule(KubedModule):
 
     async def _transport(self) -> Transport:
         has_http = "http" in self.container.names(Server)
-        given: Any = await self.container.get(Property, "transport")
+        given = (await self.container.get(Setting[Transport | None], "transport")).value
         if given == "http" and not has_http:
             raise Misconfigured(
                 "the transport is http, and this app has no HTTP server: install "
@@ -97,7 +71,7 @@ class McpModule(KubedModule):
         if await self._transport() == "http":
             from .serving.inside import put_inside
 
-            settings: Any = await self.container.get(Property, "server")
+            settings: Any = (await self.container.get(Setting, "server")).value
             self.stop = await put_inside(
                 self.container,
                 http.app,
@@ -126,10 +100,11 @@ class McpModule(KubedModule):
         if self._wanted() and await self._transport() == "stdio":
             from .serving.stdio import GRACEFUL, made
 
-            # It is the key of kubed-http, which an app on standard input may not have.
-            there = "server" in box.names(Property)
-            settings: Any = await box.get(Property, "server") if there else None
-            graceful = getattr(settings, "graceful_timeout", GRACEFUL)
+            # It is that of kubed-http, which an app on standard input may not have.
+            graceful = GRACEFUL
+            if "server" in box.names(Setting):
+                its: Any = (await box.get(Setting, "server")).value
+                graceful = getattr(its, "graceful_timeout", GRACEFUL)
             if (server := await made(box, await box.get(Run), graceful)) is not None:
                 return server
         if (default := box.meanings._default_of(Server)) is not None:

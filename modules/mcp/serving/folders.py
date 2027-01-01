@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from typing import TYPE_CHECKING, Any
 
-from kubed.core import Container, Draining, Property, hook, provide
+from kubed.core import Container, Draining, Setting, hook, provide
 from kubed.core.errors import Missing, Miswired
 
 from .records import McpLibrary, McpPlugin
@@ -140,7 +140,7 @@ class Folders:
     async def get_ready(self) -> None:
         """Once nothing more is put in: the config is read, if there is a use for it."""
         if (content := self._content) is not None:
-            settings: Any = await self._container.get(Property, "delivery")
+            settings: Any = (await self._container.get(Setting, "delivery")).value
             content.resolver.delivery = settings
             if self._told is not None:
                 content.plugins.on_serve = self._told.changed

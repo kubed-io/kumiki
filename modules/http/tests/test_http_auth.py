@@ -10,14 +10,13 @@ import sys
 
 import httpx2
 import pytest
+from pydantic import SecretStr
 from websockets.exceptions import InvalidStatus
 from websockets.sync.client import connect
 
-from kubed.config import Key
 from kubed.core import Container
 from kubed.core.errors import Misconfigured, Miswired
-from kubed.http.auth.section import AuthSettings, OidcSettings
-from kubed.http.auth.settings import AUTH, OIDC
+from kubed.http.auth.settings import AuthSettings
 
 pytestmark = pytest.mark.unit
 
@@ -73,12 +72,12 @@ def test_a_token_that_is_set_is_enough(app_of, served, said, monkeypatch):
     ("words", "says"),
     [
         (["--auth-enabled"], "set auth.token, by AUTH_TOKEN"),
-        (["--auth-previous-token", OLD], "auth.token isn't"),
+        (["--auth-previous-token", OLD], "token isn't"),
         (["--auth-token", "short"], "openssl rand -hex 32"),
         (["--auth-token", "a b" * 10], "with no space"),
         (["--auth-token", "\u00e9" * 20], "letters, digits and signs"),
         (["--auth-token", "file:///nowhere/token"], "auth.token"),
-        (["--oidc-issuer", "https://sso.example.com"], "oidc.audience isn't"),
+        (["--oidc-issuer", "https://sso.example.com"], "audience isn't"),
         (["--oidc-audience", "acme", "--auth-token", TOKEN], "oidc.audience"),
         (["--oidc-admin-roles", "boss"], "oidc.admin_roles"),
         (["--oidc-header", "X Jwt"], "oidc.header"),
@@ -105,7 +104,7 @@ def test_an_issuers_settings_are_heard_wherever_they_are_set(
 ):
     monkeypatch.setenv(name, "x")
     app, _ = app_of(ME)
-    with pytest.raises(Misconfigured, match=r"oidc\.issuer isn't"):
+    with pytest.raises(Misconfigured, match=r"issuer isn't"):
         starts(app)
 
 
@@ -282,6 +281,12 @@ def test_two_tokens_while_clients_change(app_of, served, said):
     assert said("previous_token") == ["auth.previous_token is still in use"]
 
 
+def _both():
+    made = AuthSettings()
+    made.token, made.previous_token = SecretStr(TOKEN), SecretStr(OLD)
+    return made
+
+
 def test_both_are_compared_whichever_it_is(monkeypatch):
     from starlette.datastructures import Headers
 
@@ -292,7 +297,7 @@ def test_both_are_compared_whichever_it_is(monkeypatch):
     monkeypatch.setattr(
         hmac, "compare_digest", lambda *two: seen.append(two) or real(*two)
     )
-    by = sign_in.ByToken(AuthSettings(token=TOKEN, previous_token=OLD))
+    by = sign_in.ByToken(_both())
     for token in (TOKEN, OLD, "x"):
         assert sign_in.bearer(Headers({"authorization": f"Bearer {token}"})) == (
             token,
@@ -832,41 +837,21 @@ def cors(http: Assembling):
 # --- The keys, and what it costs ------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("name", "cls", "settings"),
-    [("auth", AuthSettings, AUTH), ("oidc", OidcSettings, OIDC)],
-)
-def test_the_settings_are_those_of_the_class(name, cls, settings):
-    its = Key(name, cls).settings
-    shown = [
-        (each.path, each.env, each.arg, each.doc, each.default, each.kind)
-        for each in settings
-    ]
-    assert shown == [(s.path, s.env, s.arg, s.doc, s.default, s.kind) for s in its]
-    secret = {each.path for each in its if "Secret" in str(each.type)}
-    assert secret == (
-        {"auth.token", "auth.previous_token"} if name == "auth" else set()
-    )
-    for mine, other in zip(settings, its, strict=True):
-        if mine.path not in secret:
-            assert mine.type == other.type
-
-
 def test_a_key_of_the_apps_own_called_auth_is_an_error(app_of, starts):
     app, _ = app_of(
         ME
         + """
-@config("auth")
-class Mine(Config):
-    users: int = 1
+@setting("auth")
+class Mine:
+    users: int = setting(default=1)
 """
     )
-    with pytest.raises(Miswired, match="give the key another name"):
+    with pytest.raises(Miswired, match="give the setting another name"):
         starts(app)
 
 
 def test_the_log_never_has_a_token_of_the_config_by_its_repr():
-    made = AuthSettings(token=TOKEN, previous_token=OLD)
+    made = _both()
     assert TOKEN not in repr(made) and OLD not in repr(made)
 
 

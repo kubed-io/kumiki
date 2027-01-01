@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from kubed.core import Property
+from kubed.core import Setting
 from kubed.core.errors import Misconfigured
 
 from ..auth.sign_in import SignIn, auth_of, is_blank
@@ -48,8 +48,9 @@ async def door(
         log.info("sign-in: %s", ", ".join(sign_in.kinds))
         router = made.app.router
         return partial(Guard, sign_in=sign_in, router=router, statuses=made.statuses)
-    has_settings = "server" in container.names(Property)
-    settings: Any = await container.get(Property, "server") if has_settings else None
+    has_settings = "server" in container.names(Setting)
+    its_own = await container.get(Setting, "server") if has_settings else None
+    settings: Any = its_own.value if its_own is not None else None
     url = getattr(settings, "public_url", None)
     origins = getattr(settings, "allowed_origins", ())
     if signs_in:

@@ -18,15 +18,13 @@ from gateway_server import asgi_server
 from plugin_server import DEMO, copy, listed_by, skill, write
 from skill_server import request
 
-from kubed.config import Key
-from kubed.core import App, KubedModule, Property, SetupError
+from kubed.core import App, KubedModule, Setting, SetupError
 from kubed.http.module import HttpModule
-from kubed.mcp import DeliverySettings, McpLibrary, McpPlugin, QuickMCP
+from kubed.mcp import McpLibrary, McpPlugin, QuickMCP
 from kubed.mcp.module import McpModule
 from kubed.mcp.protocol import MCPError
 from kubed.mcp.serving.assembled import assembled
 from kubed.mcp.serving.folders import Folders
-from kubed.mcp.serving.settings import DELIVERY
 
 pytestmark = pytest.mark.unit
 
@@ -192,9 +190,9 @@ async def test_the_config_says_which_folders(make, monkeypatch) -> None:
     monkeypatch.setenv("FOLDERS", json.dumps([str(DEMO)]))
     app, _ = make(
         """
-        key("folders", list[str], [])
+        setting("folders", list[str], default=[])
         @hook(mcp.Assembling)
-        def more(it: mcp.Assembling, folders: Property[list[str]]):
+        def more(it: mcp.Assembling, folders: Setting[list[str]]):
             for each in folders: it.plugins.add(each, namespace="demo")
         """
     )
@@ -205,11 +203,11 @@ async def test_the_config_says_which_folders(make, monkeypatch) -> None:
 async def test_an_app_with_neither_has_nothing_of_it(make) -> None:
     app, _ = make(
         """
-        key("folders", list[str], [])
+        setting("folders", list[str], default=[])
         @mcp.tool
         def one() -> int: return 1
         @hook(mcp.Assembling)
-        def more(it: mcp.Assembling, folders: Property[list[str]]):
+        def more(it: mcp.Assembling, folders: Setting[list[str]]):
             for each in folders: it.plugins.add(each)
         """
     )
@@ -472,21 +470,16 @@ def named(it: mcp.Assembling): it.delivery.header_prefix = "Acme"
 async def test_the_instructions_can_depend_on_who_asks(make) -> None:
     app, _ = make(
         """
-        key("region", str, "north")
+        setting("region", str, default="north")
         @mcp.tool
         def t(): ...
         @mcp.instructions
-        def about(region: Property[str]):
+        def about(region: Setting[str]):
             return lambda asked: f"{region}, resources {asked.resources}"
         """
     )
     async with server_of(app) as server, Client(server, mode="legacy") as client:
         assert client.initialize_result.instructions == "north, resources on"
-
-
-def test_the_settings_are_those_of_the_class() -> None:
-    its = [each._asdict() for each in Key("delivery", DeliverySettings).settings]
-    assert [each._asdict() for each in DELIVERY] == its
 
 
 @pytest.mark.parametrize("by", ["env", "flag", "file"])
@@ -513,7 +506,7 @@ def test_the_delivery_is_a_key_of_the_config(make, monkeypatch, tmp_path, by) ->
     seen = sys.modules["acme_app.main"].SEEN
     assert app.run("look", *words) == 0
     assert seen[0].delivery.resolve(None).max == 5
-    assert Property is not None
+    assert Setting is not None
 
 
 async def test_an_app_serves_them_again_in_a_second_run(make) -> None:

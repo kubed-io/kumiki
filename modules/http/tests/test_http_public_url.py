@@ -4,14 +4,25 @@ from __future__ import annotations
 
 import pytest
 
-from kubed.config import ConfigError, Key
-from kubed.http.serving.section import HttpSettings
+from kubed.core import App
+from kubed.core.errors import Misconfigured
+from kubed.http.serving.settings import HttpSettings
 
 pytestmark = pytest.mark.unit
 
 
+def read(environ):
+    """The setting as an app has it that is started with these env vars."""
+    with pytest.MonkeyPatch.context() as patch:
+        for name, value in environ.items():
+            patch.setenv(name, value)
+        app = App("x", autoload=False, args=[])
+        app.load("http")
+        return app.config[HttpSettings]
+
+
 def _read(given):
-    return Key("server", HttpSettings).read(environ=given).value.public_url
+    return read(given).public_url
 
 
 def test_it_is_an_address_or_nothing():
@@ -33,7 +44,7 @@ def test_it_is_an_address_or_nothing():
     ],
 )
 def test_what_is_no_address_is_refused(wrong):
-    with pytest.raises(ConfigError, match="public_url") as failed:
+    with pytest.raises(Misconfigured, match="public_url") as failed:
         _read({"PUBLIC_URL": wrong})
     assert "hunter2" not in str(failed.value)
 
@@ -42,13 +53,13 @@ def test_what_is_no_address_is_refused(wrong):
     "given", ["flows, *.tools.svc,", '["flows", "*.tools.svc"]', "flows,*.tools.svc"]
 )
 def test_more_names_as_a_person_types_them(given):
-    read = Key("server", HttpSettings).read(environ={"ALLOWED_HOSTS": given})
-    assert read.value.allowed_hosts == ["flows", "*.tools.svc"]
+    found = read({"ALLOWED_HOSTS": given})
+    assert found.allowed_hosts == ["flows", "*.tools.svc"]
 
 
 @pytest.mark.parametrize(
     "wrong", ["http://flows", "flows/mcp", "a b", "bob@flows", "[flows"]
 )
 def test_what_is_no_name_is_refused(wrong):
-    with pytest.raises(ConfigError, match="allowed_hosts"):
-        Key("server", HttpSettings).read(environ={"ALLOWED_HOSTS": wrong})
+    with pytest.raises(Misconfigured, match="allowed_hosts"):
+        read({"ALLOWED_HOSTS": wrong})

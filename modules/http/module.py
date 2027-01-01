@@ -12,12 +12,11 @@ from kubed.core import (
     KubedModule,
     Label,
     Modules,
-    Property,
     Run,
     Server,
+    Setting,
     Worker,
     hold,
-    later,
     provide,
     quiet,
 )
@@ -26,23 +25,14 @@ from .auth.sign_in import SignIn, sign_in_of
 from .endpoints.endpoints import Endpoint
 from .endpoints.probes import others
 from .serving.assembling import Assembling
-from .serving.settings import SETTINGS
+from .serving.settings import HttpSettings
 
 if TYPE_CHECKING:
     from .serving.server import HttpServer
 
 
-def _section() -> type:
-    from .serving.section import HttpSettings
-
-    return HttpSettings
-
-
-later("server", SETTINGS, _section)
-
-
 class HttpModule(KubedModule):
-    """Brings the keys ``server``, ``auth`` and ``oidc`` of the config, the ``Server``
+    """Brings the settings ``server``, ``auth`` and ``oidc``, the ``Server``
     called ``http``, and what answers ``/health``, ``/started`` and ``/ready``."""
 
     def on_load(self) -> None:
@@ -61,7 +51,7 @@ class HttpModule(KubedModule):
         from .serving.server import made
 
         box = self.container
-        settings: Any = await box.get(Property, "server")
+        settings = (await box.get(Setting[HttpSettings], "server")).value
         run = await box.get(Run)
         return await made(box, settings, run, for_probes=for_probes)
 

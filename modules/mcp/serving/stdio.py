@@ -40,8 +40,8 @@ T = TypeVar("T")
 
 log = logging.getLogger("kubed.mcp")
 
-# The seconds that what has begun has when it is told to stop, in an app without the key
-# ``server``. They are those of ``server.graceful_timeout`` too.
+# The seconds that what has begun has when it is told to stop, in an app without the
+# setting ``server``. They are those of ``server.graceful_timeout`` too.
 GRACEFUL = 15.0
 # Then, until the client has read the last answer, and to end what was cut off.
 _TO_READ = _TO_END = 1.0

@@ -21,7 +21,7 @@ class Assembling:
     standard input alike.
 
         @hook(mcp.Assembling)
-        def more(it: mcp.Assembling, apps: Property[Apps]):
+        def more(it: mcp.Assembling, apps: Apps):
             for each in apps.tools:
                 it.server.add_tool(made_of(each))
 

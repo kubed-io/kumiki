@@ -102,13 +102,13 @@ def test_an_issuer_closes_it_and_a_jwt_opens_it(app_of, served, issuer, said):
 @pytest.mark.parametrize(
     ("words", "says"),
     [
-        (["--oidc-issuer", "https://sso.example.com"], "oidc.audience isn't"),
-        (["--oidc-audience", "acme"], "oidc.audience is set, and oidc.issuer isn't"),
-        (["--oidc-jwks-uri", "https://sso.example.com/certs"], "oidc.issuer isn't"),
-        (["--oidc-scopes", "a"], "oidc.issuer isn't"),
-        (["--oidc-roles", "a"], "oidc.issuer isn't"),
-        (["--oidc-admin-roles", "a"], "oidc.issuer isn't"),
-        (["--auth-token", TOKEN, "--oidc-roles", "a"], "oidc.issuer isn't"),
+        (["--oidc-issuer", "https://sso.example.com"], "audience isn't"),
+        (["--oidc-audience", "acme"], "audience is set, and issuer isn't"),
+        (["--oidc-jwks-uri", "https://sso.example.com/certs"], "issuer isn't"),
+        (["--oidc-scopes", "a"], "issuer isn't"),
+        (["--oidc-roles", "a"], "issuer isn't"),
+        (["--oidc-admin-roles", "a"], "issuer isn't"),
+        (["--auth-token", TOKEN, "--oidc-roles", "a"], "issuer isn't"),
         (["--auth-enabled"], "or oidc.issuer and oidc.audience"),
     ],
 )
@@ -420,7 +420,7 @@ async def test_a_claim_of_many_levels_is_refused_and_no_error(issuer):
     from starlette.requests import HTTPConnection
 
     from kubed.http.auth.issuer import ByIssuer
-    from kubed.http.auth.section import OidcSettings
+    from kubed.http.auth.settings import OidcSettings
 
     key = issuer.keys["k1"]
     deep = b"[" * 20_000 + b"]" * 20_000
@@ -429,7 +429,8 @@ async def test_a_claim_of_many_levels_is_refused_and_no_error(issuer):
     asked = HTTPConnection(
         {"type": "http", "headers": [(b"authorization", f"Bearer {token}".encode())]}
     )
-    settings = OidcSettings(issuer=issuer.url, audience=["acme"])
+    settings = OidcSettings()
+    settings.issuer, settings.audience = issuer.url, ["acme"]
     assert await ByIssuer(settings).who(asked) is None
 
 
@@ -752,7 +753,7 @@ def test_an_issuer_is_what_it_calls_itself_with_its_slash(app_of, served, said, 
             assert status(http, issuer.sign(iss=other)) == 401
         with served(app, "--oidc-issuer", other, "--oidc-audience", AUDIENCE) as http:
             assert status(http, issuer.sign()) == 503
-        assert said("oidc.issuer isn't that")
+        assert said("issuer isn't that")
     finally:
         issuer.close()
 
