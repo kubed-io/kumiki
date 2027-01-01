@@ -24,6 +24,8 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Import a plugin's modules without loading it. What they register counts once the plugin is loaded, and only in the app that loaded it.
 - Give a plugin a lifecycle: `on_load()`, and methods with `@before("serve")`, `@after()` or `@hook(Stopping)`. Its methods with `@provide` make things for the app that loaded it.
 - Do something before or after a command, whoever wrote it: `@before("serve")`, `@after(deploy)`, or `@before()` for every one. An app that wants phases makes them of commands: `app.run("init")`, then `app.run("start")`.
+- Explain a command with `--help`, anywhere on the line: its docstring, its arguments and flags, and those that it shares with others. Short of a command it lists the next words. Nothing is run or opened for it.
+- Print the version of the app alone with `--version`. It comes from `App(version=...)`, from the package's `__version__` or from its metadata.
 - Mistype a command or a flag and nothing is opened: the line is checked before anything that the command needs is built.
 - Keep an app in files beside its script: `python main.py` has the commands of the modules in its folder too.
 - Learn when work that a request left behind asks for something of that request, instead of getting one that nobody closes.

@@ -31,6 +31,7 @@ class Input:
     env: str | None
     default: Any
     line: bool = True  # else it comes from the env var alone
+    doc: str = ""
 
     @property
     def said(self) -> str:
@@ -63,6 +64,7 @@ def input_of(parameter: inspect.Parameter) -> Input | None:
             given.get("env"),
             default,
             line=bool(arg),
+            doc=" ".join((getattr(extra, "description", None) or "").split()),
         )
     return None
 

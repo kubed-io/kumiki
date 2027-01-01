@@ -18,7 +18,7 @@ from ..run import Run
 from . import registry
 from .annotations import TRAITS, _parameters, kit_of
 from .hooks import check_called_once, hooked
-from .inputs import Arguments, input_of
+from .inputs import Arguments, Input, input_of
 from .symbols import TRANSIENT, Label, label_of, name_of, need_of, place_of, symbol_of
 from .traits import TRAIT, check_trait, is_trait, lent, trait_of
 
@@ -63,6 +63,8 @@ class Command:
         bind: Callable[[], Awaitable[Any]] | None = None,
         method: bool = False,
         stands_in: bool = False,
+        stands_for: Iterable[type] = (),
+        doc: str = "",
     ) -> None:
         self.function = function
         self.name = name
@@ -71,6 +73,8 @@ class Command:
         self._bind = bind  # builds them, and gives what to call for ``function``
         self._method = method  # ``function`` has a parameter for its object
         self._stands_in = stands_in  # for others, so nobody's hook is about it
+        self._stands_for = stands_for  # the classes whose commands come after it
+        self.doc = doc
 
     async def __call__(self, *args: Any, **given: Any) -> Any:
         from ..container.moments import between
@@ -93,6 +97,22 @@ class Command:
         """Those that somebody fills: not the object that a method is called on."""
         found = _parameters(self.function)
         return found[1:] if self._method else found
+
+    def own_inputs(self) -> list[Input]:
+        return [each for p in self._parameters() if (each := input_of(p)) is not None]
+
+    def takes(self) -> list[tuple[str, list[Input]]]:
+        """Who takes what from the line for it: the classes that are built, and then
+        itself. Builds nothing."""
+        needs = [need_of(each.annotation)[0] for each in self._parameters()]
+        builds = [*self._builds, *self._stands_for]
+        theirs = self._container.meanings.takers(builds, needs)
+        return [*theirs, (self.name, self.own_inputs())]
+
+    @property
+    def takes_words(self) -> bool:
+        """Whether a word after its name can be a value of its own."""
+        return any(not each.flags for each in self.own_inputs())
 
     def _check_line(
         self, parameters: list[inspect.Parameter], given: dict[str, Any]
@@ -316,10 +336,22 @@ class _Made(registry.Classifier):
                 builds = [each for each in (host, kit_of(trait)) if each]
                 call = trait.__call__  # type: ignore[operator]
                 return Command(
-                    call, name, container, builds=builds, bind=lend, method=True
+                    call,
+                    name,
+                    container,
+                    builds=builds,
+                    bind=lend,
+                    method=True,
+                    doc=self.doc,
                 )
             if owner is None:
-                return Command(made, name, container, stands_in=stands_in)
+                if not stands_in:
+                    return Command(made, name, container, doc=self.doc)
+                over = container.meanings.owners(Command, label)
+                doc = _doc_of(over[0]) if len(over) == 1 else ""
+                return Command(
+                    made, name, container, stands_in=True, stands_for=over, doc=doc
+                )
 
             async def bind() -> Any:
                 thing = await container.resolve(owner, (), owner)
@@ -336,6 +368,7 @@ class _Made(registry.Classifier):
                 builds=[owner],
                 bind=bind,
                 method=not _is_method(found),
+                doc=self.doc,
             )
 
         give.__annotations__ = {"container": registry.THE_CONTAINER}
@@ -349,10 +382,28 @@ class _Made(registry.Classifier):
     def _read(self) -> tuple[Any, Any]:
         return symbol_of(self.given), self.give
 
+    @property
+    def doc(self) -> str:
+        """What its docstring says: for a class that is called, the class's first."""
+        if self.owner is None or self.attribute == "__call__":
+            own = _doc_of(self.made)
+            if own or not inspect.isclass(self.made):
+                return own
+        return _doc_of(getattr(self.owner or self.made, self.attribute or "__call__"))
+
     def is_made_of(self, made: Any) -> bool:
         if self.owner is None or self.attribute == "__call__":
             return self.made is made
         return getattr(self.owner, self.attribute, None) is made
+
+
+def _doc_of(made: Any) -> str:
+    """The docstring of ``made``, but for what Python or ``@dataclass`` wrote."""
+    text = getattr(made, "__doc__", None) or ""
+    of_ours = callable(made) and hasattr(made, "__qualname__")
+    if not of_ours or text.startswith(f"{getattr(made, '__name__', '')}("):
+        return ""
+    return inspect.cleandoc(text)
 
 
 def _thing(function: Any, label: str, thing: Any) -> registry.Classifier:

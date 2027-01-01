@@ -20,8 +20,9 @@ import asyncio
 import logging
 import sys
 from collections.abc import Callable
+from contextlib import suppress
 from enum import IntEnum
-from importlib import import_module
+from importlib import import_module, metadata
 from typing import Any, TypeVar
 
 from . import serving  # noqa: F401 - what the core brings is registered there
@@ -45,6 +46,7 @@ from .registry.running import (
     implied,
 )
 from .run import Run
+from .usage import usage
 
 P = TypeVar("P", bound=Plugin)
 
@@ -87,6 +89,7 @@ class App:
         file: str | None = None,
         stop_within: float = 25.0,
         autoload: bool = True,
+        version: str | None = None,
     ) -> None:
         file = file or self._maker()
         if file != "__main__":
@@ -100,6 +103,7 @@ class App:
         self.plugins = Plugins(self.container)
         self.container.provide(Plugins, self.plugins)
         self.autoload = autoload
+        self._version = version
         group = f"commands.{name.replace('-', '_')}.kubed.io"
         self.container.open_to(Command, group, classified, implied)
         self.container.open_to(Worker, None, classified)  # a plugin's start nothing
@@ -131,10 +135,46 @@ class App:
         name is called: the app's, one that a plugin names in the app's group, or the
         core's, as ``serve`` is. What is ``given`` goes before the command line, an env
         var and a default.
+
+        With ``--help`` anywhere in it, nothing is run, and what the words lead to is
+        explained. ``--version`` in place of a command prints the app's version alone.
         """
+        if words[:1] == ("--version",):
+            print(self.name, self.version)
+            return Exit.OK
         if self.autoload:
             self.plugins.load_all()
+        flags = words[: words.index("--")] if "--" in words else words
+        if "--help" in flags:
+            left = [each for each in flags if each != "--help"]
+            return self._until_stopped(lambda: self._helping(left))
         return self._until_stopped(lambda: self._running(words, given))
+
+    @property
+    def version(self) -> str:
+        """The version of the app: what it was made with, else what its package says in
+        ``__version__`` or in its metadata."""
+        package = self.container.meanings.app or ""
+        version = self._version or getattr(
+            sys.modules.get(package), "__version__", None
+        )
+        for name in (package.replace(".", "-"), self.name):
+            if version is None and name:
+                with suppress(metadata.PackageNotFoundError):
+                    version = metadata.version(name)
+        if version is None:
+            raise SetupError(
+                f"nothing says the version of {self.name}: install it, or make it with "
+                "App(version=...)"
+            )
+        return version
+
+    async def _helping(self, words: list[str]) -> int:
+        text, lost = await usage(self.container, self.name, words)
+        if lost is not None:
+            print(f"{self.name}: there is no {lost!r} here\n", file=sys.stderr)
+        print(text, file=sys.stderr if lost else sys.stdout)
+        return Exit.INVALID if lost else Exit.OK
 
     def report(self, error: Exception) -> int:
         """Says what was foreseen to whoever runs the app, and gives its exit code: a

@@ -45,8 +45,11 @@ class RoundEnded:
 
 @command
 async def serve(container: Container, run: Run) -> None:
-    """The server is the app's own ``Server``, or the one that is installed. The workers
-    are the app's. Workers alone serve too."""
+    """Runs the server and the workers until it is told to stop.
+
+    The server is the app's own ``Server``, or the one that is installed. The workers
+    are the app's. Workers alone serve too.
+    """
     run.serves = True
     serving = _Serving(container, run)
     try:

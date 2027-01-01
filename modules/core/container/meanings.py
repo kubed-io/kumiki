@@ -598,6 +598,12 @@ class Meanings:
             labels += implied_by(labels)
         return labels
 
+    def is_imported(self, symbol: Any) -> bool:
+        """Whether getting ``symbol`` imports nothing more."""
+        _, found = self.there_are(type_of(symbol))
+        made = [traced.made for traced in found.get(symbol, ())]
+        return not made or any(not isinstance(e, Entry) or e.loaded for e in made)
+
     def _labels_of(self, symbols: Iterable[Any]) -> list[str]:
         return [label for each in symbols if (label := label_of(each)) is not None]
 

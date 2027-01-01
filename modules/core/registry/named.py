@@ -103,6 +103,7 @@ class Entry:
         self.symbol = named.symbol(label)
         self.module = point.module
         self.recipe = made.recipe if made else None
+        self.loaded = made is not None
         self.place = f"{point.value} of {_dist(point)}"
 
     def read(self) -> Any:
