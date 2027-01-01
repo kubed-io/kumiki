@@ -12,6 +12,7 @@ from contextlib import contextmanager
 
 import httpx2
 import pytest
+from app_ends import again, stop
 from fastmcp import Client, FastMCP
 
 from kubed.core import App, KubedModule, Principal, acting_as
@@ -105,6 +106,7 @@ def make(written, monkeypatch):
 def serving(caplog):
     @contextmanager
     def run(app, *words):
+        app = app if app._runner is None else again(app)
         caplog.clear()
         ended = []
 
@@ -124,7 +126,7 @@ def serving(caplog):
             assert said, ended
             yield said[0].split()[-1]
         finally:
-            app.stop()
+            stop(app)
             thread.join(20)
         assert ended == [0]
 
@@ -137,7 +139,8 @@ def _said(caplog, text):
 
 def _starts(app):
     """One that ought not to. It is told to stop, or a test that fails would hang."""
-    later = threading.Timer(5, app.stop)
+    app = app if app._runner is None else again(app)
+    later = threading.Timer(5, stop, [app])
     later.start()
     try:
         return app.run("serve", "--port", "0")
@@ -416,9 +419,8 @@ async def test_a_server_of_somebodys_own_is_not_open_either(make, monkeypatch, c
     app, _ = make(BOTH)
     app._load_modules()
     assert "anonymous anonymous" in await _me(put_in(app.container, FastMCP("x")))
-    await app.container.aclose()
     monkeypatch.setenv("AUTH_TOKEN", TOKEN)
-    refused = await _me(put_in(app.container, FastMCP("x")))
+    refused = await _me(put_in(again(app).container, FastMCP("x")))
     assert "why is in the server's log" in refused
     assert "anonymous" not in refused
     assert _said(caplog, "the tool me failed")

@@ -9,6 +9,7 @@ from contextlib import contextmanager
 
 import httpx2
 import pytest
+from app_ends import again, stop
 
 from kubed.core import App, KubedModule
 from kubed.http.module import HttpModule
@@ -42,11 +43,17 @@ def app_of(written, monkeypatch):
     return made
 
 
+def _new(app):
+    return app if app._runner is None else again(app)
+
+
 @pytest.fixture
 def served(caplog):
     @contextmanager
     def run(app, *words, code=0, command="serve"):
-        """A client of ``app`` while it serves. In a thread, it has no signals."""
+        """A client of ``app`` while it serves. In a thread, it has no signals. What it
+        has read stays, so the second time it is as another process would have it."""
+        app = _new(app)
         caplog.clear()
         ended = []
 
@@ -68,7 +75,7 @@ def served(caplog):
             with httpx2.Client(base_url=f"http://127.0.0.1:{port}") as http:
                 yield http
         finally:
-            app.stop()
+            stop(app)
             thread.join(20)
         assert ended == [code]
 
@@ -81,7 +88,8 @@ def starts():
     test fails and doesn't hang."""
 
     def run(app, *words):
-        later = threading.Timer(5, app.stop)
+        app = _new(app)
+        later = threading.Timer(5, stop, [app])
         later.start()
         try:
             return app.run("serve", "--port", "0", *words)

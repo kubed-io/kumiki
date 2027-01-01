@@ -167,15 +167,17 @@ def test_what_serves_no_http_reads_none_of_it(app_of, monkeypatch, capsys):
         """
         @command
         def me(who: Principal) -> str: return who.kind
-        @worker(every=0.01)
-        async def go(who: Principal, run: App):
+        @worker(every=60)
+        async def go(who: Principal, run: Run):
             SEEN.append(who.kind)
             run.stop()
+        @command
+        async def work(workers: Workers): await workers.run()
         """
     )
     assert app.run("me") == 0
     assert capsys.readouterr().out == "anonymous\n"
-    assert app.run("serve") == 0
+    assert app.run("work") == 0
     assert module.SEEN == ["anonymous"]
 
 

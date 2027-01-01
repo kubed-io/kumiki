@@ -73,18 +73,23 @@ def test_a_command_a_worker_and_its_hooks_are_the_app_itself(make, capsys):
         """
 @command
 def me(who: Principal) -> str: return f"{who.kind} {who.admin}"
-@worker(every=0.01)
-async def go(who: Principal, run: App):
+@worker(every=60)
+async def go(who: Principal, run: Run):
     SEEN.append(who)
     run.stop()
+@command
+async def work(workers: Workers):
+    with acting_as(Principal("oidc", "ann")):  # as a request that starts it
+        await workers.start("go")
+    await workers.run()
 @hook(RoundStarting)
 def before_it(who: Principal): SEEN.append(who)
 """
     )
     assert app.run("me") == 0
     assert capsys.readouterr().out == "anonymous True\n"
-    assert app.run("serve") == 0
-    assert module.SEEN[:2] == [ANONYMOUS, ANONYMOUS]
+    assert app.run("work") == 0
+    assert module.SEEN == [ANONYMOUS, ANONYMOUS]
 
 
 async def test_a_test_says_who_asks(make):
@@ -176,15 +181,11 @@ async def test_a_loop_of_something_shared_is_nobody_in_particular(make):
 from kubed.core.principal import current
 @provide
 class Poller:
-    async def __aenter__(self):
-        self.who = current()
-        return self
-    async def __aexit__(self, *error): ...
+    def __init__(self): self.who = current()
 """
     )
     with acting_as(ANN):
         assert (await app.container.get(module.Poller)).who is ANONYMOUS
-    await app.container.aclose()
 
 
 async def test_an_app_can_give_one_of_its_own(make):
