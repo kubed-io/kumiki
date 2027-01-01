@@ -8,7 +8,7 @@ import os
 import queue
 import signal
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from time import monotonic
 from typing import Any
@@ -25,9 +25,18 @@ class Run:
     signal's handler.
     """
 
-    def __init__(self, name: str, within: float) -> None:
+    def __init__(
+        self,
+        name: str,
+        within: float,
+        version: Callable[[], str | None] = lambda: None,
+        line: Callable[[str], str] = str,
+    ) -> None:
         self.name = name
         self.within = within
+        self.version = version
+        self.line = line  # how the log writes what the thread has to say
+        self.started: float | None = None  # when it had all that it serves
         self.told = False
         self.serves = False  # its reader is a log, and not whoever typed a command
         self.error: BaseException | None = None  # what it stops for
@@ -44,9 +53,11 @@ class Run:
         if not self.told:
             await self._event.wait()
 
-    def stop(self, error: BaseException | None = None) -> None:
+    def stop(self, error: BaseException | None = None, reason: str = "") -> None:
         """Tells it to stop, from any thread. ``error`` is why, and comes out at the end
-        before any other."""
+        before any other. ``reason`` is for the log."""
+        if reason and not self.told:
+            self.reason = reason
         self.told = True
         self.error = self.error or error
         self.stopping()
@@ -113,6 +124,6 @@ class Run:
                     return
             except queue.Empty:
                 break
-        said = f"{self.name} hasn't stopped after {self.within:g} s: exiting\n"
-        os.write(2, said.encode())
+        said = f"{self.name} hasn't stopped after {self.within:g} s: exiting"
+        os.write(2, f"{self.line(said)}\n".encode())
         os._exit(1)

@@ -75,6 +75,8 @@ class Held:
         # While the load validates, what len() gives a reference held until the
         # start, unread: the least length its type admits (CON-6); else None.
         self.while_loading: int | None = None
+        # Told of each text that was read, by who has to keep it out of a log.
+        self.told: Callable[[str], None] | None = None
         self._read = read
         self._check = check
 
@@ -93,6 +95,8 @@ class Held:
                 reason = f"{_userinfo_masked(self.reference)}: {refused.args[0]}"
             else:
                 self.failed = self.missing = False
+                if self.told is not None:
+                    self.told(text)
                 return text
         self.failed, self.missing = True, missing
         raise ConfigError(f"{self.path} ({self.source}): {reason}") from None

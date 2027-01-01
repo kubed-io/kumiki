@@ -11,6 +11,8 @@ import pytest
 
 from kubed.core import App, Config, Container, Label, Property, config, key
 from kubed.core.errors import Misconfigured, Missing, Miswired, TooLate
+from kubed.core.logs.key import OURS
+from kubed.core.registry import registry
 from kubed.core.registry.keys import fits
 
 pytestmark = pytest.mark.unit
@@ -48,6 +50,9 @@ class Page:
 
 @pytest.fixture(autouse=True)
 def nothing_set(monkeypatch):
+    """Nor is there the core's own key, so that all the keys are those of the test."""
+    others = [each for each in registry.CLASSIFIERS if each is not OURS]
+    monkeypatch.setattr(registry, "CLASSIFIERS", others)
     for name in ("CONFIG_FILE", "DESCRIPTION", "RABBITMQ_URL", "BROKER_URL"):
         monkeypatch.delenv(name, raising=False)
 

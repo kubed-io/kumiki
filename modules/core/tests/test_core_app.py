@@ -460,13 +460,15 @@ def test_a_foreseen_failure_is_a_line_once_and_a_line_when_it_works_again(make, 
     """)
     caplog.set_level("INFO", logger="kubed.core")
     app.run("serve")
-    said = [record.getMessage() for record in caplog.records]
-    assert said[:3] == [
-        "poll: no answer, try 2; host",
-        "poll: not today, 3",
-        "poll works again, after 5 rounds",
+    said = [
+        (record.getMessage(), record.exc_info and str(record.exc_info[1]))
+        for record in caplog.records
     ]
-    assert not any(record.exc_info for record in caplog.records)
+    assert said[1:4] == [
+        ("a round of the worker poll failed", "no answer, try 2"),
+        ("a round of the worker poll failed", "not today, 3"),
+        ("poll works again, after 5 rounds", None),
+    ]
 
 
 # -- the time limit (RULE-46) ----------------------------------------------------------
@@ -706,7 +708,7 @@ def test_main_catches_what_was_foreseen_and_reports_it(
     with pytest.raises(KubedError) as caught:
         app.run("go")
     assert app.report(caught.value) == code
-    assert capsys.readouterr().err == said
+    assert capsys.readouterr().err.endswith(said)
 
 
 def test_a_bug_is_not_reported_but_raised(make):
@@ -725,8 +727,9 @@ def test_what_serves_reports_in_the_log(make, caplog, capsys):
     with pytest.raises(KubedError) as caught:
         app.run("serve")
     assert app.report(caught.value) == 1
-    assert caplog.messages == ["acme-app ended: no answer; host"]
-    assert capsys.readouterr().err == ""
+    assert caplog.messages[-1] == "acme-app ended"
+    said = capsys.readouterr().err
+    assert said.endswith("acme-app ended: no answer (detail=host)\n")
 
 
 def test_a_bug_beside_what_was_foreseen_is_a_bug(make):
@@ -831,7 +834,8 @@ def test_a_signal_stops_a_real_server_that_finishes_its_answer(start, number):
         assert asks.recv(100) == b"answer"
     said, _ = process.communicate(timeout=10)
     assert f"acme-app is stopping: on {number.name}" in said
-    assert said.endswith("closed\n")
+    *_, closed, last = said.splitlines()
+    assert closed == "closed" and "acme-app has stopped" in last
     assert process.returncode == 0
 
 
@@ -927,7 +931,7 @@ def test_a_signal_while_a_worker_is_built_lets_no_round_begin(start):
     process.send_signal(signal.SIGTERM)
     said, _ = process.communicate(timeout=10)
     assert "ran" not in said
-    assert said.endswith("closed\n")
+    assert said.splitlines()[-2] == "closed"
     assert process.returncode == 0
 
 

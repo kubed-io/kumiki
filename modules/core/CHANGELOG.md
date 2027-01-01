@@ -32,6 +32,11 @@ All notable changes to `kubed-core` are listed here, in the format of
 - List what your app talks to: `@client` is `@provide`, and `container.names(Client)` has it by name. `await check_clients(container)` asks each that is connected whether it is well, by its `ping=`, and connects none.
 - See which value of the config is wrong and where it came from, in one line that never shows the value. It is a `SetupError`, so the app ends with 2.
 - See the keys' flags under "global flags" in every `--help`, with their docs, env vars and defaults, and never the default of a secret.
+- Log with `logging.getLogger(__name__)` and nothing else: an app that runs writes every library's lines to standard error in one format. Set it with `LOG_LEVEL`, `LOG_LEVELS=httpx=debug,acme=warning` and `LOG_FORMAT=json`, their flags or the section `logging`. Change a default with a section of your own that extends `Logging`, or do without with `remove(Property, "logging")`.
+- Keep a library's flood out of the log with `quiet("httpx")`, until `LOG_LEVELS` names it, and what prints secrets with `hold("its.logger")`, whatever is set.
+- Log an error with `exc_info=error`: what was foreseen is a part of the line, with its `log_fields()`, and a bug has its traceback. In JSON both are fields.
+- Find no secret of the config in a line, a traceback or another handler's: each is written `***`, and so is a password in a URL.
+- See in the log when an app that serves has started and with what, why it is stopping, and when it has stopped.
 - Import a plugin's modules without loading it. What they register counts once the plugin is loaded, and only in the app that loaded it.
 - Give a plugin a lifecycle: `on_load()`, and methods with `@before("serve")`, `@after()` or `@hook(Stopping)`. Its methods with `@provide` make things for the app that loaded it.
 - Do something before or after a command, whoever wrote it: `@before("serve")`, `@after(deploy)`, or `@before()` for every one. An app that wants phases makes them of commands: `app.run("init")`, then `app.run("start")`.

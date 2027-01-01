@@ -6,6 +6,7 @@ registered. Each edge has a table of its own, from a kind to its answer.
 
 from __future__ import annotations
 
+import logging
 import traceback
 from typing import Any, ClassVar, Self
 
@@ -31,6 +32,8 @@ class KubedError(Exception):
     """
 
     code: ClassVar[str] = "error"  # for a log or a client, and it survives a rename
+    # The level that is usual for this kind, such as logging.ERROR. ``level_of`` has it.
+    log_level: ClassVar[int | None] = None
     detail: str | None = None  # here too, for a subclass that skips this __init__
     # What the container was building when this was raised. That is shared, so whatever
     # kind this is, it isn't about what one requester asked for.
@@ -42,6 +45,19 @@ class KubedError(Exception):
 
     def __str__(self) -> str:  # a KeyError among the bases would quote it
         return str(self.args[0]) if self.args and self.args[0] else type(self).__name__
+
+    def log_fields(self) -> dict[str, Any]:
+        """What a line in the log has of it, which whoever asked never gets. A subclass
+        adds its own: ``{**super().log_fields(), "port": self.port}``."""
+        fields = {
+            "type": type(self).__name__,
+            "code": self.code,
+            "message": str(self),
+            "detail": self.detail,
+            "building": self.building,
+            "cause": _cause(self),
+        }
+        return {name: each for name, each in fields.items() if each is not None}
 
     def __reduce__(self) -> tuple[Any, ...]:  # whatever a subclass's __init__ takes
         return type(self)._copied, (self.args, self.__dict__)
@@ -122,10 +138,20 @@ def known(error: BaseException) -> list[KubedError]:
     return [each for part in parts for each in part] if all(parts) else []
 
 
+def level_of(error: BaseException, place: int | None = None) -> int:
+    """The level to log ``error`` at where the place says ``place``, or nothing. Its
+    class can raise that, and never lower it: it wasn't there (RULE-70)."""
+    usual = error.log_level if isinstance(error, KubedError) else logging.ERROR
+    if place is None:
+        return logging.WARNING if usual is None else usual
+    return max(place, usual or 0)
+
+
 def more_of(error: KubedError) -> list[str]:
     """What there is beside its message, for who runs the app."""
     building = f"while building {error.building}" if error.building else None
-    return [each for each in (error.detail, building, _cause(error)) if each]
+    cause = f"caused by {cause}" if (cause := _cause(error)) else None
+    return [each for each in (error.detail, building, cause) if each]
 
 
 def _cause(error: KubedError) -> str | None:
@@ -135,12 +161,7 @@ def _cause(error: KubedError) -> str | None:
         cause = error.__context__
     if cause is None or isinstance(cause, KubedError):
         return _cause(cause) if cause else None
-    said = f"caused by {type(cause).__name__}: {cause}".rstrip(": ")
+    said = f"{type(cause).__name__}: {cause}".rstrip(": ")
     if at := traceback.extract_tb(cause.__traceback__):
         said += f" ({at[-1].filename}:{at[-1].lineno})"
     return " ".join(said.split())
-
-
-def in_full(error: KubedError) -> str:
-    """For who runs the app, in one line."""
-    return "; ".join([str(error), *more_of(error)])

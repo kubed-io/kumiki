@@ -38,7 +38,8 @@ class Written:
 
 @pytest.fixture
 def written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Written]:
-    """The modules go, and what they registered goes with the copy it was put in."""
+    """The modules go, and what they registered goes with the copy it was put in. So
+    does the logging of an app that ran."""
     monkeypatch.setattr(registry, "CLASSIFIERS", list(registry.CLASSIFIERS))
     monkeypatch.setattr(changes, "CHANGES", list(changes.CHANGES))
     monkeypatch.setattr(registry, "APPS", set(registry.APPS))
@@ -49,6 +50,8 @@ def written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Written
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
     before = set(sys.modules)
     yield Written(tmp_path)
+    if (setup := sys.modules.get("kubed.core.logs.setup")) is not None:
+        setup.LOGS.undo()
     for name in set(sys.modules) - before:
         module = sys.modules[name]  # a namespace has a path, and no file
         where = getattr(module, "__file__", None) or getattr(module, "__path__", "")

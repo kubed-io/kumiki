@@ -153,6 +153,8 @@ class _Reading:
             known = dict.fromkeys([*schemes, *(each.scheme for each in theirs)], read)
             with _in_a_line():
                 found = merged.resolved(Resolver(os.environ, Path.cwd(), known))
+            if (masks := sys.modules.get("kubed.core.logs.masks")) is not None:
+                masks.keep(found.value)
             if line is None or line.running:
                 keys.warn(file)
             return found.value

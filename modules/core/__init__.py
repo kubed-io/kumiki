@@ -32,6 +32,8 @@ if TYPE_CHECKING:
     )
     from .extensions import Group, Implementations
     from .interfaces import Server
+    from .logs.loggers import hold, quiet
+    from .logs.section import Logging
     from .plugins import Plugins
     from .registry import (
         SESSION,
@@ -97,6 +99,7 @@ __all__ = [
     "Invalid",
     "KubedError",
     "Label",
+    "Logging",
     "NotFound",
     "Plugin",
     "Plugins",
@@ -118,12 +121,14 @@ __all__ = [
     "commands",
     "config",
     "each",
+    "hold",
     "hook",
     "key",
     "known",
     "move",
     "name_of",
     "provide",
+    "quiet",
     "remove",
     "resource",
     "trait_of",
@@ -150,6 +155,8 @@ _HOMES = {
     **dict.fromkeys(("RoundEnded", "RoundStarting"), "serving"),
     "Plugins": "plugins",
     "Server": "interfaces",
+    "Logging": "logs.section",
+    **dict.fromkeys(("hold", "quiet"), "logs.loggers"),
     **dict.fromkeys(_ERRORS, "errors"),
     **dict.fromkeys(("Container", "Health", "Stopping", "check_clients"), "container"),
     **dict.fromkeys(("Group", "Implementations"), "extensions"),

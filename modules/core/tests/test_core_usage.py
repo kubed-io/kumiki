@@ -19,8 +19,10 @@ from dataclasses import dataclass
 from typing import Annotated, Literal
 from kubed.config import Field
 from kubed.core import (
-    App, Arguments, Command, Container, Host, before, command, commands, traits,
+    App, Arguments, Command, Container, Host, Property, before, command, commands,
+    remove, traits,
 )
+remove(Property, "logging")  # whose flags are in every help
 SEEN = []
 class Client:
     def __init__(self, host: Annotated[str, Field(arg="--host", env="HOST_OF_IT")] = "example.com"):

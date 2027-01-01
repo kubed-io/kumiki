@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 from collections.abc import Coroutine
 from contextvars import copy_context
 from dataclasses import dataclass
@@ -18,9 +19,10 @@ from typing import Any
 from ..container.container import _CALL, Container, _made
 from ..container.limit import held
 from ..container.moments import between
-from ..errors import Missing, Unavailable, in_full, known
+from ..errors import Missing, Unavailable, known, level_of
 from ..interfaces import Server
 from ..registry.running import Worker, command
+from ..registry.symbols import name_of
 from ..run import Run
 
 log = logging.getLogger("kubed.core")
@@ -56,9 +58,9 @@ async def serve(container: Container, run: Run) -> None:
         try:
             await serving.go()
         except Exception as error:  # noqa: BLE001 - it comes out when all has stopped
-            run.stop(error)
+            run.stop(error, "an error ended it")
         else:
-            run.stop()
+            run.stop(reason="what it served has ended")
         await asyncio.Event().wait()  # until this is cancelled, as when it is told to
     except asyncio.CancelledError:
         if not run.told:
@@ -74,9 +76,10 @@ def _failed(name: str, error: Exception, seen: set[type]) -> None:
     if not foreseen:
         log.exception("a round of the worker %s failed", name)
     for each in foreseen:
-        level = logging.DEBUG if type(each) in seen else logging.WARNING
+        again = type(each) in seen
+        level = logging.DEBUG if again else level_of(each, logging.WARNING)
         seen.add(type(each))
-        log.log(level, "%s: %s", name, in_full(each))
+        log.log(level, "a round of the worker %s failed", name, exc_info=each)
 
 
 class _Serving:
@@ -108,12 +111,23 @@ class _Serving:
             task = self._start(f"the worker {each.name}", self._rounds(each))
             if each.every is None:
                 self.waits.append(task)
+        self._say(workers)
         done, _ = await asyncio.wait(self.tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
             if task.cancelled():
                 raise RuntimeError(f"{self.tasks[task]} was cancelled")
             if (leaving := task.result()[1]) is not None:
                 self.run_.stop(leaving)  # a SystemExit, which would end the loop here
+
+    def _say(self, workers: list[Worker]) -> None:
+        """That it has started, and what it serves (RULE-75)."""
+        if (logs := sys.modules.get("kubed.core.logs.setup")) is not None:
+            logs.LOGS.take_off()  # what the server's library put up while it was built
+        self.run_.started = monotonic()
+        serves = [name_of(type(self.server))] if self.server is not None else []
+        serves += [f"the worker {each.name}" for each in workers]
+        app = " ".join(filter(None, (self.run_.name, self.run_.version())))
+        log.info("%s has started, and serves %s", app, ", ".join(serves))
 
     def _start(self, name: str, doing: Coroutine[Any, Any, None]) -> asyncio.Task[Any]:
         # Not in the command's own call, or two requests would share a transient.

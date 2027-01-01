@@ -30,7 +30,7 @@ from kubed.core.errors import (
     Missing,
     Miswired,
     TooLate,
-    in_full,
+    more_of,
 )
 
 pytestmark = pytest.mark.unit
@@ -82,6 +82,10 @@ class Db(Config):
 key("plain", str, "p")
 """
 )
+
+
+def in_full(error: KubedError) -> str:
+    return "; ".join([str(error), *more_of(error)])
 
 
 @pytest.fixture
@@ -224,6 +228,7 @@ async def test_a_scheme_that_nobody_answers(op):
         "db.password (env DB_PASSWORD): nothing answers vault://. There is env://, "
         "file://, op://"
     )
+    assert "needs references=False" in str(failed.value.detail)
     assert plug.SEEN == []  # and nobody signed in for the other one
 
 

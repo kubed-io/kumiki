@@ -21,8 +21,10 @@ import logging
 import sys
 from collections.abc import Callable
 from contextlib import suppress
+from datetime import timedelta
 from enum import IntEnum
 from importlib import import_module, metadata
+from time import monotonic
 from typing import Any, TypeVar
 
 from . import serving  # noqa: F401 - what the core brings is registered there
@@ -31,8 +33,9 @@ from .container.hooks import Stopping
 from .container.limit import LIMIT, Limit, held
 from .container.moments import also, collected
 from .container.plain import package_of
-from .errors import Invalid, KubedError, Missing, SetupError, in_full, known, more_of
+from .errors import Invalid, KubedError, Missing, SetupError, known, level_of, more_of
 from .interfaces import Server
+from .logs import key  # noqa: F401 - the core's own key
 from .plugins import Plugins
 from .registry import registry
 from .registry.inputs import Arguments, without_values
@@ -142,13 +145,21 @@ class App:
         if words[:1] == ("--version",):
             print(self.name, self.version)
             return Exit.OK
-        if self.autoload:
-            self.plugins.load_all()
         flags = words[: words.index("--")] if "--" in words else words
         if "--help" in flags:
+            self._load_plugins()
             left = [each for each in flags if each != "--help"]
             return self._until_stopped(lambda: self._helping(left))
+        from .logs.setup import set_up, set_up_again  # which the two above don't need
+
+        set_up(self.container, flags)
+        self._load_plugins()
+        set_up_again(self.container, flags)
         return self._until_stopped(lambda: self._running(words, given))
+
+    def _load_plugins(self) -> None:
+        if self.autoload:
+            self.plugins.load_all()
 
     @property
     def version(self) -> str:
@@ -169,6 +180,11 @@ class App:
             )
         return version
 
+    def _known_version(self) -> str | None:
+        with suppress(SetupError):
+            return self.version
+        return None
+
     async def _helping(self, words: list[str]) -> int:
         text, lost = await usage(self.container, self.name, words)
         if lost is not None:
@@ -183,10 +199,14 @@ class App:
         if not isinstance(error, KubedError):
             raise error
         if self._serves:
-            log.error("%s ended: %s", self.name, in_full(error))
+            level = level_of(error, logging.ERROR)
+            log.log(level, "%s ended", self.name, exc_info=error)
         else:
-            print(f"{self.name}: {error}", *more_of(error), sep="\n  ", file=sys.stderr)
-        log.debug("%s", self.name, exc_info=error)
+            from .logs.masks import masked
+
+            said = "\n  ".join([f"{self.name}: {error}", *more_of(error)])
+            print(masked(said), file=sys.stderr)
+            log.debug("%s", self.name, exc_info=error)
         wrong = isinstance(error, Invalid | SetupError)
         return Exit.INVALID if wrong else Exit.FAILED
 
@@ -202,7 +222,7 @@ class App:
     def _until_stopped(self, what: Callable[[], Any] | None) -> int:
         if self._run is not None:
             raise RuntimeError(f"{self.name} is running already")
-        self._run = run = Run(self.name, self.stop_within)
+        self._run = run = Run(self.name, self.stop_within, self._known_version, _line)
         self.container.provide(Run, run)
         try:
             with run.guarded():
@@ -227,7 +247,7 @@ class App:
         LIMIT.set(limit := Limit(self.stop_within, since=run.stopping()))
         self.container.stopping = True
         ended = running is not None and running.done()  # by itself
-        if what and not ended:
+        if run.serves and not ended:
             log.info("%s is stopping: %s", self.name, run.reason)
         if run.error is not None:
             errors.append(run.error)
@@ -250,6 +270,12 @@ class App:
             elif run.signal is None:
                 code = Exit.FAILED
         await collected(self.container._close_all(), errors)
+        if run.started is not None:
+            log.info(
+                "%s has stopped, after %.1f s. It had run for %s",
+                *(self.name, monotonic() - run.stopping()),
+                timedelta(seconds=round(run.stopping() - run.started)),
+            )
         # For a task that was left behind, until the loop has ended.
         self.container.closing = True
         if not errors:
@@ -302,6 +328,12 @@ def _package_of(file: str) -> str:
         spec = getattr(sys.modules["__main__"], "__spec__", None)
         file = spec.name if spec else file
     return package_of(file)
+
+
+def _line(said: str) -> str:
+    """As the log writes it, when that is set up."""
+    setup = sys.modules.get("kubed.core.logs.setup")
+    return setup.LOGS.line(said) if setup else said
 
 
 def _left(code: Any) -> int:

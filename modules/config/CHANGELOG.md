@@ -17,3 +17,4 @@ All notable changes to `kubed-config` are listed here, in the format of
 - Bring your own reference schemes, such as `op://`, with `Resolver`.
 - Wait for what a reference stands for: `Key.merged` gives a key's `references` before any is read, and `resolved` takes what you found. `reference_of(secret)` says what a secret was given as.
 - Run beside a Kubernetes Service named `redis`: the `REDIS_PORT` that Kubernetes writes isn't taken for `redis.port`. A name that you state is always read.
+- Import `kubed.config` in next to no time: pydantic is loaded once a name that needs it is used.

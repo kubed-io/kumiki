@@ -60,6 +60,7 @@ packages = [
   "kubed.core.extensions",
   "kubed.core.resources",
   "kubed.core.serving",
+  "kubed.core.logs",
   "kubed.core.parsers",
 ]
 include-package-data = false

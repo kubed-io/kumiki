@@ -174,7 +174,8 @@ class Resources:
                 if not self._is_answered(each.scheme):
                     wrong.append(f"{each}: {self._unanswered(each.scheme)}")
         if wrong:
-            raise Misconfigured("; ".join(wrong))
+            hint = "a secret that is itself a URL needs references=False on its field"
+            raise Misconfigured("; ".join(wrong), detail=hint)
         for each in each_once:
             await self._ask(each)
 
