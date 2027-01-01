@@ -41,9 +41,12 @@ class ByIssuer(SignIn):
     def __init__(self, oidc: Any, token: ByToken | None = None) -> None:
         self.oidc, self.token = oidc, token
         self.kinds = (*(token.kinds if token else ()), "oidc")
-        self.issuer, self.scopes = oidc.issuer, tuple(oidc.scopes)
+        self.scopes = tuple(oidc.scopes)
         self.keys = Keys(oidc.issuer, oidc.jwks_uri)
         self.header = None if oidc.header.lower() == "authorization" else oidc.header
+        # With a header of its own it is the gateway that signs people in. A client that
+        # went to the issuer itself would come back with what doesn't count here.
+        self.issuer = oidc.issuer if self.header is None else None
         self.schemes = _schemes(self.header, token)
         for name in ("issuer", "jwks_uri"):
             if (url := getattr(oidc, name)) and is_plain(url):

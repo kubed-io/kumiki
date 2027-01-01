@@ -114,6 +114,18 @@ def test_a_gateways_header_counts_at_both(make, serving, issuer):  # noqa: F811
         assert _post(url, "/mcp", ("x-forwarded-user", "admin")).status_code == 401
 
 
+def test_behind_a_gateway_no_page_is_named(make, serving, issuer, caplog):  # noqa: F811
+    app, _ = make(BOTH)
+    words = *issuer.words, "--oidc-header", "X-Gate-Jwt"
+    with serving(app, *words, "--public-url", "https://acme.example.com") as url:
+        answer = _post(url, "/mcp")
+        assert answer.status_code == 401
+        assert "resource_metadata" not in answer.headers["www-authenticate"]
+        assert httpx2.get(f"{url}{PAGE}/mcp").status_code == 404
+    with serving(app, *words):
+        assert not _said(caplog, "isn't told where to sign in")
+
+
 # --- Where to sign in -----------------------------------------------------------------
 
 

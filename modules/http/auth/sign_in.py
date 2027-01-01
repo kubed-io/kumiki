@@ -47,8 +47,9 @@ class NotLetIn(Denied):
 
 class SignIn:
     """Finds out who asks. An app has one, or None when nobody is checked. ``kinds`` is
-    what the log calls it when the app starts. ``issuer`` is where somebody signs in,
-    and ``scopes`` are what to ask for there: a client of MCP is told both. ``schemes``
+    what the log calls it when the app starts. ``issuer`` is where a client can sign
+    somebody in by itself, and ``scopes`` are what to ask for there: one of MCP is told
+    both. ``schemes``
     are for the OpenAPI document: each way to say who asks, by its name."""
 
     kinds: tuple[str, ...] = ()
