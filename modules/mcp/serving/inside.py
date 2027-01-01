@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -25,14 +25,17 @@ PATH = "/mcp"
 
 
 async def put_inside(
-    container: Container, app: FastAPI, public_url: str | None
+    container: Container,
+    app: FastAPI,
+    public_url: str | None,
+    allowed_hosts: Sequence[str] = (),
 ) -> Stop | None:
     """Puts MCP in ``app``, and gives what ends the streams that a client listens on,
     once it is told that the app stops. None when there was nothing to put in."""
     quiet("mcp.server.streamable_http_manager", at_debug=True)  # it has no sessions
     router = app.router
     routes, lifespan = [*router.routes], router.lifespan_context
-    with _reached_as(public_url):
+    with _reached_as(public_url, allowed_hosts):
         try:
             server = app.mcp(PATH)
         except ValueError as error:  # the app has an endpoint there
@@ -51,15 +54,17 @@ async def put_inside(
 
 
 @contextmanager
-def _reached_as(public_url: str | None) -> Iterator[None]:
+def _reached_as(public_url: str | None, hosts: Sequence[str]) -> Iterator[None]:
     """While ``app.mcp()`` is called, which takes the hosts that it answers from there
     and has no parameter for them. A page of the app's own, behind a proxy that speaks
     TLS for it, sends an origin that isn't the one this process sees."""
     settings: Any = fastmcp.settings
     was = settings.http_allowed_hosts, settings.http_allowed_origins
+    if hosts:
+        settings.http_allowed_hosts = [*(was[0] or ()), *hosts]
     if public_url:
         url = urlsplit(public_url)
-        settings.http_allowed_hosts = [*(was[0] or ()), url.hostname]
+        settings.http_allowed_hosts = [*(was[0] or ()), *hosts, url.hostname]
         origin = f"{url.scheme}://{url.netloc}"
         settings.http_allowed_origins = [*(was[1] or ()), origin]
     try:

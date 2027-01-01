@@ -36,3 +36,19 @@ def test_what_is_no_address_is_refused(wrong):
     with pytest.raises(ConfigError, match="public_url") as failed:
         _read({"PUBLIC_URL": wrong})
     assert "hunter2" not in str(failed.value)
+
+
+@pytest.mark.parametrize(
+    "given", ["flows, *.tools.svc,", '["flows", "*.tools.svc"]', "flows,*.tools.svc"]
+)
+def test_more_names_as_a_person_types_them(given):
+    read = Key("server", HttpSettings).read(environ={"ALLOWED_HOSTS": given})
+    assert read.value.allowed_hosts == ["flows", "*.tools.svc"]
+
+
+@pytest.mark.parametrize(
+    "wrong", ["http://flows", "flows/mcp", "a b", "bob@flows", "[flows"]
+)
+def test_what_is_no_name_is_refused(wrong):
+    with pytest.raises(ConfigError, match="allowed_hosts"):
+        Key("server", HttpSettings).read(environ={"ALLOWED_HOSTS": wrong})

@@ -34,7 +34,14 @@ SETTINGS = (
     Setting(
         *("server.public_url", str | None, "PUBLIC_URL", "--public-url"),
         "The app's own address behind a proxy, such as https://weather.example.com. "
-        "MCP is answered only when it is asked for by this name or a local one.",
+        "MCP is answered only when it is asked for by this name, a local one or one of "
+        "allowed_hosts.",
         None,
+    ),
+    Setting(
+        *("server.allowed_hosts", list[str], "ALLOWED_HOSTS", "--allowed-hosts"),
+        "More host names that the app is asked by, such as that of its Service in a "
+        "cluster: flows,*.tools.svc. A * alone is any.",
+        [],
     ),
 )

@@ -174,6 +174,16 @@ def test_a_host_name_is_answered_when_it_is_the_apps(make, serving):
         assert _status(url, **public) == 421
 
 
+def test_the_names_that_others_in_a_cluster_ask_by(make, serving):
+    app, _ = make(TOOL)
+    words = "--allowed-hosts", "flows,*.tools.svc"
+    both = *words, "--public-url", "https://weather.example.com"
+    asked = ("flows:8000", "flows.tools.svc", "weather.example.com", "other")
+    for given, said in ((words, (200, 200, 421, 421)), (both, (200, 200, 200, 421))):
+        with serving(app, *given) as url:
+            assert tuple(_status(url, host=each) for each in asked) == said
+
+
 def test_a_stream_that_is_listened_on_ends_when_it_stops(make, serving, caplog):
     app, _ = make(TOOL)
     for _ in range(2):  # the second run has a stop of its own

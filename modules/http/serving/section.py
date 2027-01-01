@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
+import re
+from typing import Annotated, Any
 from urllib.parse import urlsplit
 
 from pydantic import field_validator
 
-from kubed.config import Field, config
+from kubed.config import Field, NoDecode, config
 from kubed.server import ServerSettings
 
 
@@ -19,10 +22,19 @@ class HttpSettings(ServerSettings):
         doc=(
             "The app's own address behind a proxy, such as "
             "https://weather.example.com. MCP is answered only when it is asked for by "
-            "this name or a local one."
+            "this name, a local one or one of allowed_hosts."
         ),
         env="PUBLIC_URL",
         arg="--public-url",
+    )
+    allowed_hosts: Annotated[list[str], NoDecode] = Field(
+        [],
+        doc=(
+            "More host names that the app is asked by, such as that of its Service in "
+            "a cluster: flows,*.tools.svc. A * alone is any."
+        ),
+        env="ALLOWED_HOSTS",
+        arg="--allowed-hosts",
     )
 
     @field_validator("public_url")
@@ -36,3 +48,19 @@ class HttpSettings(ServerSettings):
         if url.scheme not in ("http", "https") or not url.hostname or "@" in url.netloc:
             raise ValueError("it has to be an address such as https://app.example.com")
         return given.rstrip("/")
+
+    @field_validator("allowed_hosts", mode="before")
+    @classmethod
+    def _typed_by_a_person(cls, given: Any) -> Any:
+        if not isinstance(given, str) or given.lstrip().startswith("["):
+            return json.loads(given) if isinstance(given, str) else given
+        return [each.strip() for each in given.split(",") if each.strip()]
+
+    @field_validator("allowed_hosts")
+    @classmethod
+    def _are_names(cls, given: list[str]) -> list[str]:
+        """An address in place of a name would match nothing, and nobody would know."""
+        for each in given:
+            if not re.fullmatch(r"[\w*.-]+(:\d+)?|\[[0-9a-fA-F:.]+\](:\d+)?", each):
+                raise ValueError("each has to be a host name, such as flows.tools.svc")
+        return given

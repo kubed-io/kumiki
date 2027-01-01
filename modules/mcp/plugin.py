@@ -88,7 +88,8 @@ class McpPlugin(Plugin):
 
             settings: Any = await self.container.get(Property, "server")
             url = getattr(settings, "public_url", None)
-            self.stop = await put_inside(self.container, http.app, url)
+            hosts = getattr(settings, "allowed_hosts", ())
+            self.stop = await put_inside(self.container, http.app, url, hosts)
 
     @hook(Stopping)
     def end_listening(self) -> None:
