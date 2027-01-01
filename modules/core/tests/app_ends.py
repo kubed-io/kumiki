@@ -10,12 +10,14 @@ import pytest
 
 
 def end(app: Any) -> None:
-    """Stops the workers, in the app's own loop, and ends that."""
+    """Stops the workers and servers, in the app's own loop, and ends that."""
     from kubed.core.serving.workers import running
 
     async def all_of_it() -> None:
         for _, each in running(app.container):
             await each.stop()
+        for each in [*app._served]:
+            await each.server.stop()
 
     runner = app._the_runner()
     try:

@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import logging
 import socket
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from time import monotonic
 from typing import TYPE_CHECKING, Any
 
@@ -44,8 +44,9 @@ _BACKLOG = 2048  # uvicorn's own
 async def made(
     container: Container, settings: HttpSettings, run: Run, *, for_probes: bool = False
 ) -> HttpServer | None:
-    """The server of an app, with its port taken, or None when nobody put anything in
-    it. The probes alone are enough only ``for_probes``. It answers once it serves."""
+    """The server of an app, or None when nobody put anything in it. The probes alone
+    are enough only ``for_probes``. It takes its port when it starts, and not here: who
+    needs it to stop it makes one too, when there is none."""
     about: dict[str, Any] = {"title": run.name, "version": run.version() or "unknown"}
     if not settings.openapi:
         about["openapi_url"] = None
@@ -59,17 +60,22 @@ async def made(
     # Once more, around the middlewares that came: one that refuses somebody does it by
     # an error too. The first one is inside of them, so that they see its answers.
     http.app.add_middleware(Problems, statuses=http.statuses)
-    sockets = await _listening(settings.host, settings.port)
-    local = all(is_local(each.getsockname()[0]) for each in sockets)
-    try:
-        # The innermost of them: a hook can have put some there too.
-        http.app.user_middleware.append(Middleware(await door(container, http, local)))
-    except BaseException:
-        for each in sockets:
-            each.close()
-        raise
     let_pages_in(http.app, settings)
-    return HttpServer(http.app, sockets, settings.graceful_timeout)
+
+    async def listen() -> list[socket.socket]:
+        sockets = await _listening(settings.host, settings.port)
+        local = all(is_local(each.getsockname()[0]) for each in sockets)
+        try:
+            its = Middleware(await door(container, http, local))
+        except BaseException:
+            for each in sockets:
+                each.close()
+            raise
+        # The innermost of them: a hook can have put some there too.
+        http.app.user_middleware.append(its)
+        return sockets
+
+    return HttpServer(http.app, listen, settings.graceful_timeout)
 
 
 def _served_by(app: FastAPI) -> int:
@@ -101,9 +107,14 @@ async def _listening(host: str, port: int) -> list[socket.socket]:
 
 class HttpServer(Server):
     def __init__(
-        self, app: ASGIApp, sockets: list[socket.socket], graceful: float
+        self,
+        app: ASGIApp,
+        listen: Callable[[], Awaitable[list[socket.socket]]],
+        graceful: float,
     ) -> None:
-        self.sockets, self.graceful = sockets, graceful
+        self.listen, self.graceful = listen, graceful
+        self.sockets: list[socket.socket] = []
+        self._answers = asyncio.Event()
         logging.getLogger("uvicorn.error").addFilter(_unsaid)
         self.edge = _Edge(app)
         self.uvicorn = _Uvicorn(
@@ -111,7 +122,12 @@ class HttpServer(Server):
         )
         self.uvicorn.http = self
 
+    async def answering(self) -> None:
+        """Once it takes connections, so after the lifespan of the app has begun."""
+        await self._answers.wait()
+
     async def serve(self) -> None:
+        self.sockets = await self.listen()
         try:
             await self.uvicorn.serve(self.sockets)
         except SystemExit:  # its way to say that the app's lifespan didn't start
@@ -121,17 +137,22 @@ class HttpServer(Server):
             self._cut()
             raise
         finally:  # what was cut ends before it says that it has
-            if left := [*self.uvicorn.server_state.tasks]:
+            if left := self._left():
                 await asyncio.wait(left, timeout=1)
             for each in self.sockets:
                 each.close()
         if self.edge.failed is not None:
             raise self.edge.failed
 
+    def _left(self) -> list[asyncio.Task[Any]]:
+        """What uvicorn has begun and has not ended."""
+        tasks = (*self.uvicorn.server_state.tasks, self.edge.life)
+        return [each for each in tasks if each is not None and not each.done()]
+
     def _cut(self) -> None:
         for each in getattr(self.uvicorn, "servers", ()):  # when it got that far
             each.close()
-        for task in self.uvicorn.server_state.tasks:
+        for task in self._left():
             task.cancel()
 
     async def stop(self) -> None:
@@ -156,6 +177,7 @@ class _Uvicorn(uvicorn.Server):
             host, port = each.getsockname()[:2]
             host = f"[{host}]" if ":" in host else host
             log.info("listening on http://%s:%d", host, port)
+        self.http._answers.set()
 
 
 class _Said(Exception):
@@ -175,6 +197,7 @@ class _Edge:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
         self.failed: Exception | None = None  # what its lifespan raised
+        self.life: asyncio.Task[Any] | None = None  # uvicorn's, which it leaves behind
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "lifespan":
@@ -221,8 +244,11 @@ class _Edge:
             message.pop("message", None)  # its traceback, as a text
             await send(message)
 
+        self.life = asyncio.current_task()
         try:
             await self.app(scope, receive, sending)
         except Exception as error:
             self.failed = error
             raise
+        except asyncio.CancelledError:
+            pass  # it was cut off, and uvicorn would log that as a failure

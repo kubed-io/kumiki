@@ -20,14 +20,18 @@ class Wire:
     stays like this until the process ends, and the client reads nothing but answers.
     """
 
-    _taken: ClassVar[bool] = False  # by any in this process
+    taken: ClassVar[bool] = False  # by any in this process
+
+    @staticmethod
+    def was_taken() -> SetupError:
+        return SetupError(
+            "MCP was served on standard input and output already, and the client "
+            "that started this process is the only one that it can have"
+        )
 
     def __init__(self) -> None:
-        if Wire._taken:
-            raise SetupError(
-                "MCP was served on standard input and output already, and the client "
-                "that started this process is the only one that it can have"
-            )
+        if Wire.taken:
+            raise self.was_taken()
         # Python has none of its own when the process was started without one, and its
         # number can be a file of the event loop's by now.
         if sys.__stdin__ is None or sys.__stdout__ is None:
@@ -35,7 +39,7 @@ class Wire:
                 "MCP is served on standard input and output, and this process has none"
             )
         self.input, self.output = os.dup(0), os.dup(1)
-        Wire._taken = True
+        Wire.taken = True
         null = os.open(os.devnull, os.O_RDONLY)
         os.dup2(null, 0)
         os.close(null)
@@ -44,7 +48,7 @@ class Wire:
 
     def give_back(self) -> None:
         """For who found that there is nothing to serve."""
-        Wire._taken = False
+        Wire.taken = False
         _flush()
         os.dup2(self.input, 0)
         os.dup2(self.output, 1)

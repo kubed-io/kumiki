@@ -15,6 +15,7 @@ All notable changes to `kubed-http` are listed here, in the format of
 
 - Register an endpoint with `@api.get`, `@api.post`, `@api.put`, `@api.patch` or `@api.delete`, after `from kubed.http import api`, and get FastAPI's own app with all of them from `make_app(container)`. The container fills in what an endpoint needs, a class of your own that nobody registered too.
 - Serve your endpoints with `app.run("serve")`. Installing `kubed-http` is all it takes, and an app without an endpoint opens no port. `HOST`, `PORT`, `GRACEFUL_TIMEOUT`, `OPENAPI`, their flags or the section `server` set it. No other command loads FastAPI for it.
+- Answer while other commands run, from `app.run("start")` to `app.run("stop")`. The port is taken when the server starts, and not when something needs it.
 - Stop while requests are running: what has begun is finished, a stream too, and what takes longer than `server.graceful_timeout`, 15 seconds unless you set it, is cut off.
 - Put `@api.get` and the others on a method of a class that is in the container, as with `@service`. It can have `@command` and `@mcp.tool` too, and `self` is no part of the document.
 - Call `await server.serve()` in a command of your own, and it finishes what has begun too when the app is told to stop.

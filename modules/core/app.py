@@ -60,6 +60,7 @@ M = TypeVar("M", bound=KubedModule)
 
 if TYPE_CHECKING:
     from .serving.config import AppConfig
+    from .serving.serve import Serving
 
 __all__ = [
     "App",
@@ -70,7 +71,7 @@ __all__ = [
 
 log = logging.getLogger("kubed.core")
 
-# Seconds for what others have registered with atexit, when a worker was left running.
+# Seconds for what others have registered with atexit, when something was left running.
 # The process is ended before Python has waited for its threads, and what counts on that
 # may never return, such as the end of a pool of processes.
 _AT_THE_END = 5.0
@@ -121,7 +122,7 @@ class App:
         self.container.restrict(Server)
         self._run = Run(name, self._known_version)
         self.container.provide(Run, self._run)
-        self._served: list[Server] = []
+        self._served: list[Serving] = []  # what serves, or failed and wasn't told yet
         self._runner: asyncio.Runner | None = None
         self._drop: Any = None
         self._watched = False
@@ -275,11 +276,11 @@ class App:
         return self._runner
 
     def _look_after(self) -> None:
-        """A worker runs by now. Stopping it is for the app's own code, and a process
-        that ends without that has to say so."""
-        from .serving.workers import running
+        """A worker or a server runs by now. Stopping it is for the app's own code, and
+        a process that ends without that has to say so."""
+        from .serving.left import is_running
 
-        if not self._watched and running(self.container):
+        if not self._watched and is_running(self):
             self._watched = True
             # As atexit, and before Python waits for threads, which one that is stuck in
             # a worker's round would keep it from. A name of Python's own, from 3.9 on.
@@ -298,10 +299,10 @@ class App:
             thread.join()
         from .serving.left import left_running
 
-        error = left_running(self.container, self.name)
+        error = left_running(self)
         if error is None or self._run.going:
             return
-        log.critical("%s left a worker running", self.name, exc_info=error)
+        log.critical("%s left something running", self.name, exc_info=error)
         over = threading.Timer(_AT_THE_END, os._exit, (Exit.FAILED,))
         over.daemon = True
         over.start()
@@ -327,7 +328,7 @@ class App:
 
     async def _life(self, run: Run, what: Any) -> int:
         """Runs ``what`` until it ends, by itself or when it was told to."""
-        from .serving.workers import unseen
+        from .serving import serve, workers
 
         errors: list[BaseException] = []
         APP.set(self)
@@ -360,7 +361,7 @@ class App:
             code = Exit.OK
         elif run.signal is None:
             code = Exit.FAILED
-        errors += unseen(self.container)
+        errors += workers.unseen(self.container) + serve.unseen(self)
         if not errors:
             return code
         first = _first_of(errors)

@@ -55,31 +55,47 @@ _STOPPING = ErrorData(code=-32000, message="The server is stopping")
 
 async def made(container: Container, run: Run, graceful: float) -> StdioServer | None:
     """The server of an app, or None when nobody put anything in it. It answers once it
-    serves, and ``graceful`` is how long what has begun has when it stops."""
-    wire = Wire()  # before anything that can print is built for it
+    serves, and ``graceful`` is how long what has begun has when it stops.
+
+    There is one client in the life of a process. So a second server can be made, for
+    who needs it to stop it, and an error comes when it starts."""
+    wire = None if Wire.taken else Wire()  # before anything that prints is built for it
     version = run.version() or "unknown"
     server = FastMCP(run.name, version=version, mask_error_details=True)
     try:
         if await assembled(container, server):
             return StdioServer(container, server, wire, graceful)
     except BaseException:
-        wire.give_back()
+        if wire is not None:
+            wire.give_back()
         raise
-    wire.give_back()
+    if wire is not None:
+        wire.give_back()
     return None
 
 
 class StdioServer(Server):
     def __init__(
-        self, container: Container, server: FastMCP, wire: Wire, graceful: float
+        self,
+        container: Container,
+        server: FastMCP,
+        wire: Wire | None,
+        graceful: float,
     ) -> None:
-        self.server, self.graceful = server, graceful
-        self.input = _Input(wire.input)
-        self.output = _Output(wire.output, self._left)
+        self.server, self.graceful, self.wire = server, graceful, wire
+        self.input = _Input(wire.input if wire else -1)
+        self.output = _Output(wire.output if wire else -1, self._left)
         self.asked = _Asked(container)
         self._over = asyncio.get_running_loop().create_future()
+        self._reads = asyncio.Event()
+
+    async def answering(self) -> None:
+        """Once it reads what the client asks, so after FastMCP's lifespan has begun."""
+        await self._reads.wait()
 
     async def serve(self) -> None:
+        if self.wire is None:
+            raise Wire.was_taken()
         serving = asyncio.create_task(self._serve())
         ends = [serving, self._over]
         try:
@@ -100,6 +116,7 @@ class StdioServer(Server):
                 stdio_server(self.input.lines(), self.output) as (read, write),  # type: ignore[arg-type]
             ):
                 theirs: Any = self.server._mcp_server
+                self._reads.set()
                 await theirs.run(
                     _Reading(read, write, self.asked),
                     _Writing(write, self.asked),

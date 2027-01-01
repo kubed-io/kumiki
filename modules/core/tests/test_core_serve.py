@@ -77,7 +77,9 @@ def test_it_is_any_name_that_it_was_given(make, capsys):
         def told(): SEEN.append("after")
         """,
     )
-    assert app.container.names(Command) == ["breakfast", "schema"]
+    assert sorted(app.container.names(Command)) == [
+        *("breakfast", "schema", "start", "stop")
+    ]
     assert app.run("breakfast") == 0
     assert module.SEEN == ["Mine", "after"]
 
@@ -96,7 +98,8 @@ def test_a_class_can_call_it_otherwise_and_have_more(make, capsys):
             @command
             def check(self): return "fine"
     """)
-    assert sorted(app.container.names(Command)) == ["check", "schema", "up"]
+    there = ["check", "schema", "start", "stop", "up"]
+    assert sorted(app.container.names(Command)) == there
     assert "--size NUMBER" in helped(app, capsys, "up")
     assert app.run("up", "--size", "3") == 0
     assert module.SEEN == [3, "Mine"]  # its base's is a part of its own

@@ -685,14 +685,15 @@ PIPE = (
 def test_serve_by_another_name(make, capsys):
     source = "from kubed.core import Server\nmove(Command, 'serve', 'run')\n"
     app = make(source + PIPE + LINE)
-    assert sorted(app.container.names(Command)) == ["hi", "run", "schema"]
+    there = ["hi", "run", "schema", "start", "stop"]
+    assert sorted(app.container.names(Command)) == there
     for word in ("run", "serve"):  # and whoever starts it as before still can
         assert app.run(word) == 0
     assert capsys.readouterr().out == "served\nserved\n"
     app = again(app)
     with pytest.raises(Miswired, match="moved to no label"):
         app.container.move(Command, "run", None)
-    assert sorted(app.container.names(Command)) == ["hi", "run", "schema"]
+    assert sorted(app.container.names(Command)) == there
 
 
 def test_an_own_one_around_the_one_that_was_moved(make, capsys):
