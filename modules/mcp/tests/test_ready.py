@@ -148,7 +148,7 @@ async def test_a_slow_ready_times_out_and_the_others_run_at_once() -> None:
     assert (got.status_code, body["status"]) == (503, "failed")
     assert body["components"]["slow"] == {
         "status": "failed",
-        "detail": "timed out after 0.2s",
+        "detail": "timed out after 1s",
     }
     assert body["components"]["Quick"]["status"] == "ok"
     assert body["components"]["Quick2"]["status"] == "ok"
