@@ -189,8 +189,9 @@ def test_the_line_of_a_request_has_who_it_was(app_of, served, caplog):
 
     with served(app, "--log-levels", "kubed.http.requests=info") as http:
         assert _status(http) == 403
-        lines = [each for each in caplog.records if each.name == "kubed.http.requests"]
-        written = [setup.LOGS.handler.format(each) for each in lines]
+    # The line is written once the answer is out, so it is there when this has stopped.
+    lines = [each for each in caplog.records if each.name == "kubed.http.requests"]
+    written = [setup.LOGS.handler.format(each) for each in lines]
     assert [each.getMessage() for each in lines] == ["GET /me 403"]
     assert lines[0].who.startswith("ann")
     assert "\n" not in written[0]
