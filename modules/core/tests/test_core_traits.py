@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import copy
 import pickle
-import sys
 
 import pytest
-from entrypoint_dists import dist
 
 from kubed.core import App, Command, KubedError, trait_of
 from kubed.core.errors import Miswired
@@ -276,9 +274,11 @@ LOGS = """
 from __future__ import annotations
 from typing import Annotated
 from kubed.config import Field
-from kubed.core import Host
+from kubed.core import Host, KubedModule, command
+class Plug(KubedModule): ...
 class Lines:
     def of(self, kind, name): return f"{kind} {name}: ready"
+@command("service logs")
 class Logs:
     def __init__(self, of: Host[object], lines: Lines): self.of, self.lines = of, lines
     def __call__(self, name: Annotated[str, Field(arg="name")]):
@@ -286,12 +286,10 @@ class Logs:
 """
 
 
-def test_a_module_gives_a_trait_to_a_class_of_the_app(written, make, tmp_path, capsys):
-    written.write("logs_plug", LOGS)
-    dist(tmp_path, "logs", "commands.acme.kubed.io", {"service logs": "logs_plug:Logs"})
+def test_a_module_gives_a_trait_to_a_class_of_the_app(written, make, capsys):
     app, _ = make(SERVICE)
+    app.load(written.load("logs_plug", LOGS).Plug)
     app.run("service", "list")
-    assert "logs_plug" not in sys.modules
     assert app.run("service", "logs", "web") == 0
     assert capsys.readouterr().out == "main/service\nservice web: ready\n"
 
@@ -582,11 +580,32 @@ class Bad: ...
     ("label", "why"),
     [("logs", "doesn't say whose"), ("servce logs", "'servce' are no class's")],
 )
-async def test_a_modules_trait_has_to_say_whose_it_is(
-    written, make, tmp_path, label, why
-):
-    written.write("logs_plug", LOGS)
-    dist(tmp_path, "logs", "commands.acme.kubed.io", {label: "logs_plug:Logs"})
+async def test_a_modules_trait_has_to_say_whose_it_is(written, make, label, why):
     app, _ = make(SERVICE)
     with pytest.raises((TypeError, KubedError), match=why):
+        app.load(written.load("plug", LOGS.replace("service logs", label)).Plug)
         await app.container.get(Command, label)
+
+
+def test_a_trait_that_is_a_command_can_be_called(written):
+    source = LOGS.replace("def __call__", "def read")
+    with pytest.raises(TypeError, match="has no __call__"):
+        written.load("plug", source)
+
+
+def test_what_such_a_trait_needs_of_its_host_may_be_defined_below_it(make, capsys):
+    app, _ = make("""
+@command("thing logs")
+class Logs:
+    def __init__(self, of: Host[Has]): self.of = of
+    def __call__(self): return self.of.kind
+class Has(Protocol):
+    kind: str
+@commands
+class Thing:
+    kind = "a thing"
+    @command
+    def go(self): ...
+""")
+    assert app.run("thing", "logs") == 0
+    assert capsys.readouterr().out == "a thing\n"

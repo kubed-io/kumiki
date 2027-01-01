@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 import textwrap
 
 import pytest
@@ -172,15 +171,18 @@ def test_after_two_dashes_it_is_a_value(helped, written):
     assert module.SEEN == ["hook"]
 
 
-def test_what_is_not_imported_is_only_named(helped, written, tmp_path):
-    written.write("plug", "def go():\n    '''Goes.'''\ndef stay():\n    '''Stays.'''")
-    points = {"far go": "plug:go", "stay": "plug:stay"}
-    dist(tmp_path, "plug", "commands.cloud.kubed.io", points)
+def test_the_commands_of_a_module_are_listed_like_the_apps(helped, written, tmp_path):
+    written.write(
+        "plug",
+        "from kubed.core import KubedModule, command\nclass Plug(KubedModule): ...\n"
+        "@command('far go')\ndef go():\n    '''Goes.'''\n"
+        "@command\ndef stay():\n    '''Stays.'''",
+    )
+    dist(tmp_path, "plug", "modules.kubed.io", {"plug": "plug:Plug"})
     _, said = helped("--help")
     assert "  far\n" in said
-    assert "  stay\n" in said
-    assert "plug" not in sys.modules
-    _, said = helped("far go --help")  # which leads to it
+    assert "  stay    Stays\n" in said
+    _, said = helped("far go --help")
     assert said == "usage: cloud far go\n\nGoes.\n"
 
 

@@ -107,9 +107,8 @@ class Methods:
                 made = traced.made
                 if symbol in own or meanings._rank(traced) != top:
                     continue
-                if isinstance(made, Classifier):
-                    cls = made.made if inspect.isclass(made.made) else type_of(symbol)
-                    yield cls, symbol, made.file
+                cls = made.made if inspect.isclass(made.made) else type_of(symbol)
+                yield cls, symbol, made.file
 
     def _meant(self, cls: type, symbols: dict[Any, str]) -> list[Any]:
         """The symbol whose object the methods of ``cls`` are called on. Of several it

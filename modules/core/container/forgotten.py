@@ -24,10 +24,9 @@ if TYPE_CHECKING:
 
 def forgotten(meanings: Meanings) -> str:
     """What is to be written above which class, or nothing."""
-    named = meanings.named.get(Command)
-    if named is None or any(not each.loaded for each in named.names):
+    if Command not in meanings.strict:  # so it is no app's
         return ""
-    made = [*registry.CLASSIFIERS, *meanings._brought, *named.loaded]
+    made = [*registry.CLASSIFIERS, *meanings._brought]
     there: list[Any] = [type(each) for each in meanings.values.values()]
     for symbol, recipe in meanings.recipes.items():
         there += type_of(symbol), recipe.factory

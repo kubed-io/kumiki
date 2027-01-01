@@ -2,7 +2,7 @@
 
 The line is followed word by word, as far as there are commands of that name. Nothing is
 run for it: no hook is called and nothing is built, since the names, the signatures and
-the docstrings say all of it. Only what the words lead to is imported.
+the docstrings say all of it.
 """
 
 from __future__ import annotations
@@ -11,11 +11,10 @@ import enum
 import inspect
 import typing
 from collections.abc import Iterable, Iterator
-from typing import Annotated, Any
+from typing import Any
 
 from .registry.inputs import Arguments, Input
 from .registry.running import Command
-from .registry.symbols import Label
 
 
 async def usage(
@@ -49,10 +48,7 @@ async def usage(
 
 
 async def _summary(container: Any, name: str) -> str:
-    """The first sentence of what the command ``name`` says of itself, or nothing when
-    it isn't imported yet: a list of commands is no reason to import them all."""
-    if not container.meanings.is_imported(Annotated[Command, Label(name)]):
-        return ""
+    """The first sentence of what the command ``name`` says of itself."""
     doc = (await container.get(Command, name)).doc
     first = " ".join(doc.partition("\n\n")[0].split())
     return first.partition(". ")[0].removesuffix(".")

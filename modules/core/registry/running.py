@@ -1,7 +1,7 @@
 """``@command`` and ``@worker``: what an app runs, beside its server.
 
-Only the app's own count (SYS-9, SYS-20): a module's commands are named in the app's
-extension group, and nothing that a module brings starts by itself.
+The app's own count, and the commands of each module that is loaded (SYS-9, SYS-20).
+Nothing that a module brings starts by itself.
 """
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from typing import Annotated, Any, TypeVar, overload
 
 from ..errors import Missing, Miswired
-from ..interfaces import Server
 from ..run import Run
 from . import records, registry
 from .annotations import _parameters, kit_of
@@ -164,26 +163,6 @@ class Worker:
     every: Any = None
 
 
-def classified(name: str, loaded: Any) -> list[registry.Classifier]:
-    """What a module's entry point gives, under its name: a server, or the commands that
-    a function or a class is."""
-    if inspect.isclass(loaded) and issubclass(loaded, Server):
-        return [registry.Classifier(loaded, Annotated[Server, Label(name)])]
-    if inspect.isclass(loaded) and is_trait(loaded):
-        check_trait(loaded)
-        if "__call__" not in own_names(loaded):
-            raise TypeError(f"{place_of(loaded)} has no __call__, to be {name!r}")
-        if " " not in name:
-            raise TypeError(
-                f"{place_of(loaded)} is a trait, and {name!r} doesn't say "
-                "whose: its class's name goes first, as in 'service logs'"
-            )
-        return [_Made(loaded, name, None, trait=loaded)]
-    if inspect.isclass(loaded) and "__call__" not in own_names(loaded):
-        return _methods(loaded, (name,))
-    return _commands(loaded, (name,))
-
-
 def _commands(made: Any, names: tuple[str, ...]) -> list[registry.Classifier]:
     """The one command that a function or a callable class is, under each name."""
     if inspect.isclass(made):
@@ -192,9 +171,22 @@ def _commands(made: Any, names: tuple[str, ...]) -> list[registry.Classifier]:
                 f"{place_of(made)} has no __call__, so it isn't a command. A class "
                 "whose methods are has @commands"
             )
+        if is_trait(made):
+            return [_of_another(made, name) for name in names]
         return [_Made(made, name, made, "__call__") for name in names]
     check_called_once(made, "@command")
     return [_Made(made, name, None) for name in names]
+
+
+def _of_another(trait: type, name: str) -> registry.Classifier:
+    """The command that a trait adds to those of a class that somebody else wrote."""
+    check_trait(trait)
+    if " " not in name:
+        raise TypeError(
+            f"{place_of(trait)} is a trait, and {name!r} doesn't say whose: its "
+            "class's name goes first, as in 'service logs'"
+        )
+    return _Made(trait, name, None, trait=trait)
 
 
 def _methods(cls: type, prefixes: tuple[str, ...]) -> list[registry.Classifier]:
@@ -242,12 +234,7 @@ def implied(prefix: str) -> registry.Classifier:
 def _owner(container: Any, trait: type, label: str) -> type:
     """The class whose commands ``label`` is beside."""
     prefix = container.meanings.followed(Command, label.rpartition(" ")[0])
-    if not (found := container.meanings.owners(Command, prefix)):
-        # A module's class counts once it is loaded, and nothing asked for it yet.
-        for each in container.names(Command):
-            if each != label and prefix in (each, each.rpartition(" ")[0]):
-                container.meanings.of(Annotated[Command, Label(each)])
-        found = container.meanings.owners(Command, prefix)
+    found = container.meanings.owners(Command, prefix)
     if len(found) != 1:
         has = f"those of {' and '.join(map(name_of, found))}" if found else "no class's"
         raise Miswired(
@@ -383,7 +370,8 @@ def command(*given: Any) -> Any:
 
     Without a name it has its own, with hyphens, and a class its own in lower case. A
     name can have more than one word, ``ecs service``, and more names are other names
-    for the same.
+    for the same. A trait with ``__call__`` is a command of the class whose name goes
+    before its own, as ``@command("service logs")`` is of ``service``.
 
     One that needs ``Arguments`` keeps the rest of the line open: it can take a word,
     get the command of that name from the ``Container``, and call it.

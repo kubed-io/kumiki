@@ -8,8 +8,7 @@ from abc import ABC, abstractmethod
 class Server(ABC):
     """Answers on a port, or on standard input. The app starts it and stops it.
 
-    A library names its own in ``servers.kubed.io``, by what it speaks, and an app
-    registers one of its own with ``@provide``.
+    A module and an app register one with ``@provide``. A label says what it speaks.
     """
 
     @abstractmethod

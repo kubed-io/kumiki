@@ -364,17 +364,9 @@ async def cloud(container: Container, modules: Modules, args: Arguments):
     assert capsys.readouterr().out == "x\n"
 
 
-def test_a_command_from_a_group_brings_its_keys(make, tmp_path, capsys):
-    dist(
-        tmp_path,
-        "tools",
-        "commands.acme.kubed.io",
-        {"url": "@tools:url"},
-        tools=HEAD
-        + RABBIT
-        + "def url(connection: Connection): return connection.url\n",
-    )
-    app, _ = make(PAGE)
+def test_a_modules_command_has_its_keys(make, capsys):
+    url = "@command\ndef url(connection: Connection): return connection.url\n"
+    app, _ = make(PAGE, plug=RABBIT + url)
     assert app.run("url", "--rabbitmq-url", "x") == 0
     assert capsys.readouterr().out == "x\n"
 

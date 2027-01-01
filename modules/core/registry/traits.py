@@ -27,6 +27,7 @@ from .annotations import (
     _parameters,
     annotated,
     kit_of,
+    signature_of,
 )
 from .symbols import is_host, name_of, place_of, type_of
 
@@ -116,11 +117,11 @@ def check_trait(cls: Any) -> None:
 
 def is_trait(cls: Any, unread: bool = False) -> bool:
     """Whether ``cls`` has a host. ``unread`` is the answer when its parameters name
-    what is defined further down, and can only be read later."""
+    what is defined further down, and no ``Host[...]`` is written there."""
     try:
         return host_of(cls) is not None
     except NameError:
-        return unread
+        return unread or "Host[" in str(signature_of(cls))
 
 
 def has_trait(cls: Any, trait: type) -> bool:

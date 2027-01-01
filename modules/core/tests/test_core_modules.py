@@ -286,23 +286,23 @@ async def test_a_default_of_the_app_goes_before_a_modules(make, written):
     assert await ours.container.get(module.Extra) == "b"
 
 
-async def test_what_was_missing_before_a_load_is_there_after_it(
-    make, written, tmp_path
-):
+async def test_what_was_missing_before_a_load_is_there_after_it(make, written):
     written.write("ecs", "")
     source = "from kubed.core import provide\nfrom sdk import Extra\n@provide\ndef e() -> Extra: return 'ecs'"
     written.write("ecs.things", source)
     written.write(
         "ecs.module", "from kubed.core import KubedModule\nclass E(KubedModule): ..."
     )
-    written.write("ecs.find", "from . import things, module\ndef find(): ...")
-    dist(tmp_path, "ecs", "commands.acme.kubed.io", {"ecs find": "ecs.find:find"})
-    for name in ("first", "second"):  # the files are imported already for the second
+    find = "from kubed.core import command\n@command('ecs find')\ndef find(): ..."
+    written.load("ecs.find", f"from . import things, module\n{find}")
+    from ecs.module import E
+
+    for name in ("first", "second"):
         app, module = make(name=name, autoload=False)
-        app.name = "acme"
-        app.container.meanings.named[Command].group = "commands.acme.kubed.io"
-        with pytest.raises(Missing):
-            await app.container.get(module.Extra)
+        for asked in ((module.Extra,), (Command, "ecs find")):
+            with pytest.raises(Missing):
+                await app.container.get(*asked)
+        app.load(E)
         await app.container.get(Command, "ecs find")
         assert await app.container.get(module.Extra) == "ecs"
         await app.container.aclose()
@@ -484,24 +484,3 @@ def test_the_loader_is_a_need(make):
     assert issubclass(app.load("broker").__class__, KubedModule)
     assert "purge" in app.container.names(Command)
     assert isinstance(app.container, Container)
-
-
-def test_a_command_that_its_word_loads_brings_what_is_beside_it(
-    written, make, tmp_path, capsys
-):
-    written.write("ecs", "")
-    written.write(
-        "ecs.client",
-        "from kubed.core import provide\nfrom sdk import Client\n"
-        "@provide\ndef client() -> Client: return Client('ecs')",
-    )
-    written.write(
-        "ecs.commands",
-        "from sdk import Client\nfrom . import client as _\n"
-        "def find(client: Client): return client.url",
-    )
-    points = {"ecs find": "ecs.commands:find"}
-    dist(tmp_path, "ecs", "commands.acme.kubed.io", points)
-    app, _ = make(autoload=False)
-    assert app.run("ecs", "find") == 0
-    assert capsys.readouterr().out == "ecs\n"

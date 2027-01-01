@@ -26,7 +26,6 @@ from ..registry.clients import Client, ClientOf
 from ..registry.inputs import Input, inputs_of
 from ..registry.marks import SELF
 from ..registry.module import BRINGING, modules_of
-from ..registry.named import Entry, Named, implied_by
 from ..registry.references import Reference
 from ..registry.registry import Classifier, Unreadable, read_of
 from ..registry.service import Service
@@ -51,6 +50,7 @@ from .each import Eaches, NoSuchLabel, one_of
 from .keys import Keys
 from .methods import Methods
 from .plain import is_candidate, package_of, why_not
+from .strict import Strict, implied_by
 
 log = logging.getLogger("kubed.core")
 
@@ -96,7 +96,7 @@ class Meanings:
         self.defaults: dict[Any, Any] = {}
         # What each symbol stood for when it was built, which can't change (RULE-35).
         self.built: dict[Any, Meaning] = {}
-        self.named: dict[Any, Named] = {}
+        self.strict: dict[Any, Strict] = {}
         self._said: set[str] = set()
         # The modules that were loaded into it, or None when nothing says who may.
         self.loaded: dict[Any, Any] | None = None
@@ -113,15 +113,15 @@ class Meanings:
         self._counted: tuple[Any, dict[str, bool]] = (None, {})
         self._there: tuple[Any, list[Classifier]] = (None, [])
         self._found: tuple[Any, dict[Any, Meaning | None]] = (None, {})
+        self._in_words: tuple[Any, dict[Any, Any]] = (None, {})
 
     def state(self) -> Any:
         """What decides which classifiers are this one's. It only ever grows, but for a
         module that fails to load."""
-        used = sum(len(named.used) for named in self.named.values())
         loaded = -1 if self.loaded is None else len(self.loaded)
         brought = len(self._brought)
         there = len(registry.CLASSIFIERS), len(registry.APPS), len(modules.MODULES)
-        return *there, len(recorded.CHANGES), brought, loaded, used
+        return *there, len(recorded.CHANGES), brought, loaded
 
     def _classifiers(self) -> list[Classifier]:
         """What is registered and was loaded into this one."""
@@ -144,21 +144,10 @@ class Meanings:
         if self.loaded is None or file in ("__main__", self.file):
             return True
         if owners := modules_of(file, self.app):
-            loaded = any(issubclass(cls, p) for cls in self.loaded for p in owners)
-            return loaded or self._was_named(file)
+            return any(issubclass(cls, p) for cls in self.loaded for p in owners)
         if self.layer(file) != MODULE:
             return True
         return not any(_within(file, app) for app in registry.APPS)
-
-    def _was_named(self, file: str) -> bool:
-        """Whether ``file`` is in a package that one of the groups led to, as the one
-        of a command does when its word is typed."""
-        led = [
-            named.entries[name][0].module
-            for named in self.named.values()
-            for name in named.used
-        ]
-        return self.home(file) in map(self.home, led)
 
     def left_out(self, bare: Any) -> str:
         """What isn't loaded and may have ``bare``, to add to an error."""
@@ -201,7 +190,7 @@ class Meanings:
         self.changed()
 
     def changed(self) -> None:
-        self._found = (None, {})
+        self._found = self._in_words = (None, {})
         self.changes.changed()
         self.keys.changed()
         self.eaches.changed()
@@ -514,20 +503,20 @@ class Meanings:
     def _choose(self, key: Any) -> Meaning | None:
         if key in self.values or key in self.recipes:
             return Meaning(key, self.recipes.get(key))
-        bare, named = type_of(key), self.named.get(type_of(key))
+        bare, strict = type_of(key), self.strict.get(type_of(key))
         if key == bare and (default := self.eaches.default_of(bare)) is not None:
             return self._choose(default)
         own, found = self.there_are(bare)
         symbols = dict.fromkeys((*own, *found))
         implied = []
-        if named is not None and named.implies:
+        if strict is not None and strict.implies:
             implied = implied_by(self._labels_of(symbols))
         if key not in symbols and label_of(key) is not None:
             now = self.changes.follow(key)
             if now in symbols or (label_of(now) in implied):
                 key = now
-        if named is not None and key not in symbols and label_of(key) in implied:
-            stands = named.implied(label_of(key))
+        if strict is not None and key not in symbols and label_of(key) in implied:
+            stands = strict.implied(label_of(key))
             stands.read()
             return Meaning(key, stands.recipe)
         if key in symbols:
@@ -568,103 +557,80 @@ class Meanings:
                     "default with container.set_default(...)"
                 )
         if symbol in found and symbol not in own:
-            traces, top = [], max(map(self._rank, found[symbol]))
-            for traced in found[symbol]:
-                if isinstance(traced.made, Entry):
-                    if self._rank(traced) != top:
-                        continue  # nor is it loaded, since something goes before it
-                    assert named is not None
-                    brought = named.get(traced.made.label)
-                    if brought is None and named.implies:  # it stands before its own
-                        brought = named.implied(label_of(symbol) or "")
-                    if brought is None:
-                        raise NoSuchLabel(
-                            f"nothing provides {name_of(key)}: {_labels(symbols)}"
-                        )
-                    brought.read()
-                    traced = traced._replace(made=brought)
-                traces.append(traced)
-            made = self._top(symbol, traces).made
+            made = self._top(symbol, found[symbol]).made
             if isinstance(made, Service) and self._takes_from_the_line(made.made):
                 return Meaning(symbol, replace(made.recipe, lifetime=TRANSIENT))
             return Meaning(symbol, made.recipe)
         return Meaning(symbol, self.recipes.get(symbol))
 
-    def _decorated(self, named: Named, file: str) -> bool:
+    def _allows(self, strict: Strict, file: str) -> bool:
         if self.layer(file) != MODULE:
             return True
-        theirs = self.loaded is not None and named.group is not None
+        theirs = self.loaded is not None and strict.modules
         return theirs and bool(modules_of(file, self.app))
 
-    def registered(self, bare: Any) -> list[Classifier | Entry]:
-        """What files registered of the type ``bare``, as they did, and what is named
-        in its group. Loads nothing."""
-        named = self.named.get(bare)
+    def registered(self, bare: Any) -> list[Classifier]:
+        """What files registered of the type ``bare``, as they did."""
         found = [
             c
             for c in self._classifiers()
             if not c.wraps and type_of(read_of(c)) == bare and c.live
         ]
-        found += self.methods.of(bare)
-        return [*found, *(named.names if named is not None else ())]
+        return found + self.methods.of(bare)
 
     def there_are(self, bare: Any) -> tuple[list[Any], dict[Any, list[Traced]]]:
         """The symbols of the type ``bare`` that are this container's own, and what else
-        is registered, by the symbol that it has by now. Of what modules name one by
-        one, what isn't the app's or the core's counts when it is a loaded module's, and
-        else only when the group names it, and never for what has no group."""
+        is registered, by the symbol that it has by now."""
+        own = [s for s in (*self.values, *self.recipes) if type_of(s) == bare]
+        if not self.in_words(bare):
+            return own, self._registered_now(bare)
+        # Help asks for each command, and each time it would be all of them again. Of
+        # other types, one that couldn't be read can be by now.
+        if self._in_words[0] != (state := self.state()):
+            self._in_words = state, {}
+        if bare not in (kept := self._in_words[1]):
+            kept[bare] = self._registered_now(bare)
+        return own, kept[bare]
+
+    def _registered_now(self, bare: Any) -> dict[Any, list[Traced]]:
         found: dict[Any, list[Traced]] = {}
-        named = self.named.get(bare)
+        strict = self.strict.get(bare)
         for each in self.registered(bare):
-            if (
-                named is not None
-                and isinstance(each, Classifier)
-                and not self._decorated(named, each.file)
-            ):
+            if strict is not None and not self._allows(strict, each.file):
                 continue
             traced = self.changes.trace(each)
             if traced.gone is None:
                 found.setdefault(traced.symbol, []).append(traced)
-        own = [s for s in (*self.values, *self.recipes) if type_of(s) == bare]
-        return own, found
+        return found
 
     def in_words(self, bare: Any) -> bool:
         """Whether labels of ``bare`` are words, and one can stand before another's."""
-        named = self.named.get(bare)
-        return named is not None and named.implies is not None
+        strict = self.strict.get(bare)
+        return strict is not None and strict.implies is not None
 
     def apps_own(self, bare: Any) -> frozenset[Any]:
         """The symbols of the type ``bare`` that the app has its own for."""
-        there = [c for c in self.registered(bare) if isinstance(c, Classifier)]
+        there = self.registered(bare)
         apps = [read_of(c) for c in there if self.of_the_app(c.file)]
         return frozenset((*self.values, *self.recipes, *apps))
 
     def labels(self, bare: Any) -> list[str]:
         """The labels that there are of the type ``bare``: the core's, a module's and
-        then the app's, each by file and as it is written. Loads nothing."""
+        then the app's, each by file and as it is written."""
         labels = self.all_labels(bare)
         return self.clients.there(labels) if bare is Client else labels
 
     def all_labels(self, bare: Any) -> list[str]:
         """Those that are registered, whether anything is behind them or not."""
         own, found = self.there_are(bare)
-        named = self.named.get(bare)
 
         def place(symbol: Any) -> tuple[int, str]:
-            made = [traced.made for traced in found[symbol]]
-            places = (self.place(c.file) for c in made if isinstance(c, Classifier))
-            return max(places, default=(MODULE, ""))
+            return max(self.place(traced.made.file) for traced in found[symbol])
 
         labels = self._labels_of(dict.fromkeys((*sorted(found, key=place), *own)))
-        if named is not None and named.implies:
+        if self.in_words(bare):
             labels += implied_by(labels)
         return labels
-
-    def is_imported(self, symbol: Any) -> bool:
-        """Whether getting ``symbol`` imports nothing more."""
-        _, found = self.there_are(type_of(symbol))
-        made = [traced.made for traced in found.get(symbol, ())]
-        return not made or any(not isinstance(e, Entry) or e.loaded for e in made)
 
     def _labels_of(self, symbols: Iterable[Any]) -> list[str]:
         return [label for each in symbols if (label := label_of(each)) is not None]
@@ -672,17 +638,13 @@ class Meanings:
     def owners(self, bare: Any, prefix: str) -> list[type]:
         """The classes whose commands have ``prefix`` right before their names, of what
         is loaded."""
-        made = self.registered(bare)
-        if (named := self.named.get(bare)) is not None:
-            made += named.loaded
         found = {
-            traced.made.owner: None
-            for traced in map(self.changes.trace, made)
-            if getattr(traced.made, "owner", None)
-            and traced.gone is None
-            and (label_of(traced.symbol) or "").rpartition(" ")[0] == prefix
+            getattr(traced.made, "owner", None): None
+            for symbol, traces in self.there_are(bare)[1].items()
+            if (label_of(symbol) or "").rpartition(" ")[0] == prefix
+            for traced in traces
         }
-        return list(found)
+        return [each for each in found if each is not None]
 
     def having(self, trait: type) -> dict[Any, bool]:
         """The symbol of each shared thing that has ``trait``, of what is loaded, and
@@ -729,7 +691,6 @@ class Meanings:
     def has_commands(self, cls: Any) -> bool:
         """Whether ``cls`` is there for anybody, since commands are made from it."""
         made = [c for c in list(registry.CLASSIFIERS) if c.live]  # loaded or not
-        made += [c for each in self.named.values() for c in each.loaded]
         return any(getattr(c, "owner", None) is cls for c in made)
 
     def place(self, file: str) -> tuple[int, str]:
@@ -810,8 +771,8 @@ class Meanings:
         return None
 
     def has(self, key: Any) -> bool:
-        """Whether something fills ``key`` with the label that it names, which only the
-        module itself can tell. ``knows`` answers for the type, and loads nothing."""
+        """Whether something fills ``key`` with the label that it names. ``knows``
+        answers for the type alone."""
         if key in self.overrides or not self.knows(key):
             return key in self.overrides
         if label_of(key) is None and not self.changes.lost(key):

@@ -14,7 +14,6 @@ from ..errors import KubedError, Miswired, TooLate
 from ..registry import changes
 from ..registry.changes import Change
 from ..registry.module import BRINGING
-from ..registry.named import Entry
 from ..registry.registry import Classifier, read_of
 from ..registry.symbols import Label, label_of, name_of, place_of, same, type_of
 from .plain import is_candidate
@@ -55,7 +54,7 @@ class Traced(NamedTuple):
     """Something that is registered, and what became of it: each symbol that it had, up
     to the one that it has now, what gave it that one, and what removed it."""
 
-    made: Classifier | Entry
+    made: Classifier
     had: tuple[Any, ...]
     moved: Step | None = None
     gone: Step | None = None
@@ -120,7 +119,7 @@ class Changes:
         # What was done to the container goes as it was done, from wherever that was.
         return sorted(found, key=lambda s: (s.rank, s.rank != OWN and s.change.file))
 
-    def trace(self, made: Classifier | Entry) -> Traced:
+    def trace(self, made: Classifier) -> Traced:
         """What became of ``made``."""
         traced = Traced(made, (read_of(made),))
         for step in self.of(type_of(traced.symbol)):

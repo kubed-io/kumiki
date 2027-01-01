@@ -28,7 +28,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Register a class or a function where it is defined, with `@provide`. Every container then builds it when it is asked for.
 - Replace what a module registers with your app's own, whichever is loaded first: `Container(app="my_app")`.
 - Do without what a module or the core brings, or call it something else: `remove(Redis)`, `remove(Command, "serve")`, `move(Command, "serve", "run")`. It holds whenever the module is loaded, and whoever asks by the old label gets the same thing. `container.remove` and `container.move` are for one app alone.
-- Load modules with your app. A package lists its `KubedModule` in `modules.kubed.io`, and `App` loads all that are installed before the first command. Nothing is built for it. With `App(autoload=False)`, load one by name or by class: `app.load("broker")`, `app.load(OurModule)`. Anything can decide, by needing `Modules`.
+- Load modules with your app. A package lists its `KubedModule` in `modules.kubed.io`, and `App` loads all that are installed before the first command. Nothing is built for it. With `App(autoload=False)`, load one by name or by class: `app.load("broker")`, `app.load(OurModule)`. Anything can decide, by needing `Modules`. A module brings commands with `@command`, and a server with `@provide(symbol=Server)`.
 - Declare a key of your app's config with `key("description", str, "nothing yet")`, or a class of them with `@config("rabbitmq")`. Each is set by the config file, an env var or a flag, and a module's are there once it is loaded.
 - Ask for a key by the parameter's name: `description: Property[str]`, which a type checker sees as a `str`. It is read and checked when it is asked for, once in a run. `container.names(Property)` lists them all and reads none.
 - Put the flag of a key anywhere in the line: `app --description x show` and `app show --description x`. Name the config file with `--config-file` or `CONFIG_FILE`. A name in it that no key has is a warning.
@@ -64,16 +64,16 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Run your app with `App("my-app")` and `app.run(*sys.argv[1:])`: the first word names the command, which it gets from the container and calls. It gives the exit code, by the names in `Exit`. The core brings `serve`: the server and every `@worker`, until it is told to stop. An app's own `serve` replaces it. `app.stop()` ends whatever runs.
 - Make a command of a function, or of a class with `__call__`, with `@command`, and of each method of a class with `@commands` on the class. Whoever gets one calls it, `await cmd()`, and doesn't know which it is.
 - Give a parameter a flag, an env var or a place on the line with `Annotated[str, Field(arg="--group", env="GROUP")]`, in a command or in the constructor of a class. A class that owns a flag brings it to every command that needs the class, and to no other.
-- Give a class what it also is without extending anything: `@traits(Readable)`. A trait names what it needs of its class, `of: Host[Resource]`, and has needs and flags of its own. A module can give one to somebody else's class.
+- Give a class what it also is without extending anything: `@traits(Readable)`. A trait names what it needs of its class, `of: Host[Resource]`, and has needs and flags of its own. A module can give one to somebody else's class: a trait with `@command("service logs")` is a command beside those of `service`.
 - Work on everything that has a trait and know none of the classes: `await container.having(Pasta)`, or `trait_of(thing, Pasta)` for one.
 - Go down word by word, as in `cloud ecs service find`: a command that needs `Arguments` takes a word, gets the command of that name and calls it. Any other command ends the line, so a mistake in it is an error.
-- Get a thing by hand with `await container.get(Redis)`, or by a name that is known only then: `container.get(Command, "check")`. `container.names(Command)` lists them and imports no module.
+- Get a thing by hand with `await container.get(Redis)`, or by a name that is known only then: `container.get(Command, "check")`. `container.names(Command)` lists them and builds none.
 - Catch what was foreseen in your main function, and let `app.report(error)` say it and give the exit code. A bug keeps its traceback.
 - Have a function called round after round with `@worker(every=30)`, or `every=` a function that reads it from your settings. A round that fails is logged, and the next one comes. A `KubedError` is one line, once until a round works again, and a bug has its traceback.
 - Stop on SIGTERM or Ctrl+C with what was begun finished and everything closed, within 25 seconds whatever hangs: `App(..., stop_within=...)`. A second signal ends it at once.
 - Raise errors that say what happened to whoever asked: extend `KubedError` by a kind, `Invalid`, `NotFound`, `Conflict`, `Denied`, `Unavailable` or `SetupError`. `known(error)` tells them from bugs, inside an `ExceptionGroup` too.
 - See what was being built when something fails: a `KubedError` has it in `building`, and any other error in a note.
-- Fill `Server` to serve in a way of your own, or install one that is named in `servers.kubed.io`.
+- Fill `Server` to serve in a way of your own, in your app or in a module.
 
 ### Changed
 

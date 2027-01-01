@@ -114,21 +114,19 @@ def test_without_a_key_there_are_no_global_flags(make, capsys):
     assert capsys.readouterr().out == "usage: acme idle\n"
 
 
-def test_the_keys_of_modules_and_of_what_the_words_lead_to(make, tmp_path, capsys):
-    dist(
-        tmp_path,
-        "tools",
-        "commands.acme.kubed.io",
-        {"url": "@tools:url"},
-        tools=HEAD + "key('late', str, '')\ndef url(late: Property[str]): ...\n",
+def test_the_keys_of_modules(make, capsys):
+    tools = (
+        "class Plug(KubedModule): ...\nkey('late', str, '')\n"
+        "@command\ndef url(late: Property[str]): ...\n"
     )
-    app, _ = make(PAGE + "move(Property, 'rabbitmq', 'broker')\n", plug=RABBIT)
+    move = "move(Property, 'rabbitmq', 'broker')\n"
+    app, _ = make(PAGE + move, plug=RABBIT, tools=tools)
     assert app.run("url", "--late", "x", "--help") == 0
     said = capsys.readouterr().out
     assert [line.split()[0] for line in said.splitlines() if "  --" in line] == [
-        "--late",
         "--broker-url",
         "--broker-size",
+        "--late",
         "--description",
         "--config-file",
     ]

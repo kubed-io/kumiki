@@ -36,6 +36,12 @@ async def feed() -> AsyncIterator[Feed]:
     yield Feed()
     SEEN.append("closed")
 """
+MODULE = """
+from typing import Annotated
+from kubed.core import KubedModule, Label, Server, command, provide
+class Plug(KubedModule): ...
+"""
+SYNC = "@command\ndef sync(): return 'ours'"
 # Answers until told to stop, and then finishes for a moment.
 SERVER = """
 @provide(symbol=Server)
@@ -156,9 +162,9 @@ def test_what_a_module_decorates_is_not_the_apps_command(written, make):
         app.run("sync")
 
 
-def test_a_modules_command_is_in_the_apps_group(written, make, tmp_path):
-    written.write("plug", "def sync(): raise SystemExit(5)")
-    dist(tmp_path, "plug", "commands.acme_app.kubed.io", {"sync": "plug:sync"})
+def test_a_modules_command_is_one_of_the_app(written, make, tmp_path):
+    written.write("plug", MODULE + "@command\ndef sync(): raise SystemExit(5)")
+    dist(tmp_path, "plug", "modules.kubed.io", {"plug": "plug:Plug"})
     app, _ = make()
     assert app.run("sync") == 5
     with pytest.raises(LookupError, match=r"it has schema, serve, sync$"):
@@ -197,36 +203,22 @@ def test_a_command_is_a_thing_in_the_container(make):
     assert sys.modules["acme_app.main"].SEEN == ["one"]
 
 
-SOURCES = {
-    "good": "def go(): return 'went'",
-    "bad": "def go(): ...\nraise RuntimeError('no')",
-}
-
-
-def test_only_the_module_that_is_asked_for_is_loaded(written, make, tmp_path):
-    for name in ("good", "bad"):
-        written.write(f"plug_{name}", SOURCES[name])
-        dist(tmp_path, name, "commands.acme_app.kubed.io", {name: f"plug_{name}:go"})
-    app, _ = make()
-    assert app.container.names(Command) == ["schema", "serve", "bad", "good"]
-    assert not {"plug_good", "plug_bad"} & set(sys.modules)
-    assert app.run("good") == 0
-    assert "plug_bad" not in sys.modules
-    with pytest.raises(ImportError, match=r"'bad' \(registered by bad\) failed"):
-        app.run("bad")
-
-
 def test_two_modules_with_one_command_trouble_only_whoever_asks_for_it(
-    written, make, tmp_path
+    written, make, capsys
 ):
-    written.write("plug", "def go(): ...")
-    for name, more in (("one", {"fine": "plug:go"}), ("two", {})):
-        points = {"sync": "plug:go", **more}
-        dist(tmp_path, name, "commands.acme_app.kubed.io", points)
+    source = MODULE + "@command\ndef sync(): return 'theirs'\n"
+    one = written.load("one", source + "@command\ndef fine(): ...")
+    two = written.load("two", source)
     app, _ = make()
+    app.load(one.Plug)
+    app.load(two.Plug)
     assert app.run("fine") == 0
-    with pytest.raises(LookupError, match=r"more than one module has .*: one and two"):
+    both = r"more than one module fills .*one\.sync.*two\.sync"
+    with pytest.raises(LookupError, match=both):
         app.run("sync")
+    written.load("acme_app.own", "from kubed.core import command\n" + SYNC)
+    assert app.run("sync") == 0
+    assert capsys.readouterr().out == "ours\n"
 
 
 async def test_get_is_by_type_and_by_name(make):
@@ -343,15 +335,16 @@ def test_an_installed_server_is_served_and_several_need_a_name(written, make, tm
     for name in ("http", "stdio"):
         written.write(
             f"serve_{name}",
-            f"""
-            from kubed.core import Server
-            SEEN = []
-            class Mine(Server):
-                async def serve(self): SEEN.append({name!r})
-                async def stop(self): ...
-            """,
+            MODULE
+            + f"""
+SEEN = []
+@provide(symbol=Annotated[Server, Label({name!r})])
+class Mine(Server):
+    async def serve(self): SEEN.append({name!r})
+    async def stop(self): ...
+""",
         )
-        dist(tmp_path, name, "servers.kubed.io", {name: f"serve_{name}:Mine"})
+        dist(tmp_path, name, "modules.kubed.io", {name: f"serve_{name}:Plug"})
         app, _ = make()
         if name == "http":
             app.run("serve")
@@ -360,7 +353,8 @@ def test_an_installed_server_is_served_and_several_need_a_name(written, make, tm
         match=r"Server alone could be any of several: the labels are 'http', 'stdio'",
     ):
         app.run("serve")
-    assert "serve_stdio" not in sys.modules
+    assert sys.modules["serve_http"].SEEN == ["http"]
+    assert sys.modules["serve_stdio"].SEEN == []
 
 
 def test_with_nothing_to_serve_it_says_so(make):

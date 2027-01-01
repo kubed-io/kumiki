@@ -45,7 +45,6 @@ from .registry.running import (
     CommandEnded,
     CommandStarting,
     Worker,
-    classified,
     implied,
 )
 from .run import Run
@@ -107,10 +106,9 @@ class App:
         self.container.provide(Modules, self.modules)
         self.autoload = autoload
         self._version = version
-        group = f"commands.{name.replace('-', '_')}.kubed.io"
-        self.container.open_to(Command, group, classified, implied)
-        self.container.open_to(Worker, None, classified)  # a module's start nothing
-        self.container.open_to(Server, "servers.kubed.io", classified)
+        self.container.restrict(Command, implies=implied)
+        self.container.restrict(Worker, modules=False)  # a module's start nothing
+        self.container.restrict(Server)
         self.stop_within = stop_within
         self._run: Run | None = None
         self._serves = False
@@ -135,9 +133,9 @@ class App:
 
         ``words`` are the command's name and its arguments, as a person types them:
         ``app.run(*sys.argv[1:])``. What the container has of type ``Command`` with that
-        name is called: the app's, one that a module names in the app's group, or the
-        core's, as ``serve`` is. What is ``given`` goes before the command line, an env
-        var and a default.
+        name is called: the app's, one of a module that is loaded, or the core's, as
+        ``serve`` is. What is ``given`` goes before the command line, an env var and a
+        default.
 
         With ``--help`` anywhere in it, nothing is run, and what the words lead to is
         explained. ``--version`` in place of a command prints the app's version alone.

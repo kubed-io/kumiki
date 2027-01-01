@@ -9,7 +9,6 @@ import sys
 from typing import Annotated
 
 import pytest
-from entrypoint_dists import dist
 
 from kubed.core import (
     SESSION,
@@ -633,22 +632,20 @@ def test_with_no_loop(sdk):
 # -- extension points ------------------------------------------------------------------
 
 
-async def test_a_server_of_several(make, written, tmp_path):
-    written.write(
-        "srv",
-        "from kubed.core import Server\nclass One(Server):\n"
+async def test_a_server_of_several(make):
+    srv = (
+        "from kubed.core import Server\nclass Plug(KubedModule): ...\n"
+        "@provide(symbol=Annotated[Server, Label('one')])\nclass One(Server):\n"
         "    async def serve(self): ...\n    async def stop(self): ...\n"
-        "class Two(One): ...",
+        "@provide(symbol=Annotated[Server, Label('two')])\nclass Two(One): ..."
     )
-    points = {"one": "srv:One", "two": "srv:Two"}
-    dist(tmp_path, "srv", "servers.kubed.io", points)
-    app = make("from kubed.core import Server\nmove(Server, 'one', None)")
+    app = make("from kubed.core import Server\nmove(Server, 'one', None)", srv=srv)
     one = await app.container.get(Server)
     assert type(one).__name__ == "One"
     assert await app.container.get(Server, "one") is one
-    app = make("from kubed.core import Server\nremove(Server, 'one')", name="two")
+    app = make("from kubed.core import Server\nremove(Server, 'one')", "two", srv=srv)
     assert "one" not in app.container.names(Server)
-    with pytest.raises(Missing, match=r"removed it.*It was srv:One of srv"):
+    with pytest.raises(Missing, match=r"removed it.*It was srv\.One"):
         await app.container.get(Server, "one")
 
 
@@ -671,16 +668,9 @@ class Ecs:
     @command
     def scale(self): return "scaled"
 """
+THEIRS = "class Plug(KubedModule): ...\n"
+BAD = THEIRS + "@command\ndef bad(): raise RuntimeError('it ran')\n"
 LINE = "@command\ndef hi(): return 'hi'\n"
-
-
-@pytest.fixture
-def ecs(written, tmp_path):
-    """A package that names its commands, whose files fail when they are imported."""
-    written.write("ecs_plug", ECS)
-    written.write("bad_plug", "raise RuntimeError('it was loaded')")
-    points = {"ecs": "ecs_plug:Ecs", "bad": "bad_plug:bad"}
-    dist(tmp_path, "ecs", "commands.acme.kubed.io", points)
 
 
 def test_an_app_without_serve(make, capsys):
@@ -715,15 +705,11 @@ def test_an_own_one_around_the_one_that_was_moved(make, capsys):
     assert capsys.readouterr().out == "before\nCommand\n"
 
 
-@pytest.mark.usefixtures("ecs")
-def test_commands_stay_unloaded(make, capsys):
-    app = make(
-        "remove(Command, 'bad')\nmove(Command, 'ecs', 'aws')\n" + LINE,
-    )
-    assert sorted(app.container.names(Command)) == ["aws", "hi", "schema", "serve"]
+def test_the_commands_of_modules(make, capsys):
+    changes = "remove(Command, 'bad')\nmove(Command, 'ecs', 'aws')\n"
+    app = make(changes + LINE, ecs_plug=THEIRS + ECS, bad_plug=BAD)
     app.container.remove(Command, "serve")
     assert app.run("hi") == 0
-    assert "ecs_plug" not in sys.modules and "bad_plug" not in sys.modules
     with pytest.raises(Missing, match="no command 'bad'"):
         app.run("bad")
     assert app.run("aws", "find") == 0
@@ -738,17 +724,15 @@ def test_commands_stay_unloaded(make, capsys):
     assert capsys.readouterr().out == "hi\nfound\nscaled\n"
 
 
-@pytest.mark.usefixtures("ecs")
 def test_what_a_word_leads_to_goes_with_it(make, capsys):
-    """Whether it was loaded before or not."""
-    app = make("remove(Command, 'ecs scale')\n" + LINE)
+    app = make("remove(Command, 'ecs scale')\n" + LINE, ecs_plug=THEIRS + ECS)
     assert app.run("ecs", "find") == 0
     assert "ecs scale" not in app.container.names(Command)
     with pytest.raises(Missing, match=r"no command 'ecs scale': it has find$"):
         app.run("ecs", "scale")
     app.container.meanings.built.clear()
     app.container.remove(Command, "ecs")
-    assert sorted(app.container.names(Command)) == ["bad", "hi", "schema", "serve"]
+    assert sorted(app.container.names(Command)) == ["hi", "schema", "serve"]
 
 
 def test_the_commands_of_a_class(make, capsys):

@@ -212,8 +212,9 @@ def test_only_who_asks_for_the_arguments_leaves_the_line_open(make, extra):
 
 
 def test_names_of_more_words_are_reached_from_anywhere(written, make, tmp_path, capsys):
-    written.write("plug", HEAD + "def extra(): return 'extra'")
-    dist(tmp_path, "plug", "commands.acme.kubed.io", {"cloud ecs extra": "plug:extra"})
+    source = "@command('cloud ecs extra')\ndef extra(): return 'extra'"
+    written.write("plug", HEAD + MODULE + source)
+    dist(tmp_path, "plug", "modules.kubed.io", {"plug": "plug:Plug"})
     app, _ = make("""
         @commands("cloud")
         class Cloud:
@@ -242,6 +243,7 @@ def test_names_of_more_words_are_reached_from_anywhere(written, make, tmp_path, 
     assert capsys.readouterr().out.split() == ["y", "pong", "Ecs", "extra", "word"]
 
 
+MODULE = "from kubed.core import KubedModule\nclass Plug(KubedModule): ...\n"
 GROUP = """
 class Group:
     def __init__(self, name: Annotated[str, Field(arg="--group", env="ACME_GROUP")] = "main"): self.name = name
@@ -346,15 +348,17 @@ def test_what_an_input_allows_is_checked(make):
         app.run("one", "-n", "3")
 
 
-def test_only_the_module_that_the_words_name_is_loaded(written, make, tmp_path):
+def test_several_modules_and_the_app_share_a_word(written, make, capsys):
+    app, _ = make(ECS.partition("@commands")[0])
     for name in ("service", "taskdef"):
         body = f"class It:\n    @command\n    def find(self): return {name!r}\n"
-        written.write(f"plug_{name}", HEAD + body)
-    points = {f"ecs {n}": f"plug_{n}:It" for n in ("service", "taskdef")}
-    dist(tmp_path, "plug", "commands.acme.kubed.io", points)
-    app, _ = make(ECS.partition("@commands")[0])
-    assert app.run("ecs", "service", "find") == 0
-    assert "plug_taskdef" not in sys.modules
+        source = f"{HEAD}{MODULE}@commands('ecs {name}')\n{body}"
+        app.load(written.load(f"plug_{name}", source).Plug)
+    for name in ("service", "taskdef"):  # by the app's own ``ecs``
+        assert app.run("ecs", name, "find") == 0
+    assert capsys.readouterr().out == "service\ntaskdef\n"
+    with pytest.raises(LookupError, match="'ecs taskdef finds': it has find"):
+        app.run("ecs", "taskdef", "finds")
 
 
 def test_a_command_can_get_others_along_the_way(make, capsys):

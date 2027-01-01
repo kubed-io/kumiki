@@ -53,7 +53,6 @@ from ..registry.hooks import Hook, check_called_once, check_moment
 from ..registry.inputs import Arguments, input_of, inputs_of
 from ..registry.keys import KeyFile
 from ..registry.module import BRINGING
-from ..registry.named import Named
 from ..registry.symbols import (
     SESSION,
     SINGLETON,
@@ -75,6 +74,7 @@ from .each import NoSuchName, One, all_names, settings_of
 from .hooks import Found, Hooks, Stopping
 from .limit import limited
 from .meanings import Meaning, Meanings
+from .strict import Strict
 
 if TYPE_CHECKING:
     from typing_extensions import TypeForm
@@ -409,8 +409,8 @@ class Container(_Keeper):
 
     def knows(self, key: Any, asker: Any = None) -> bool:
         """Whether ``key`` is there for ``asker``, the function or class that needs it:
-        something provides its type, a module's metadata names it, or it is a class that
-        can be built as it is. With no ``asker``, the app asks."""
+        something provides its type, or it is a class that can be built as it is. With
+        no ``asker``, the app asks."""
         key = symbol_of(key)
         return self.meanings.knows(key) or self.meanings.plain(key, asker) is not None
 
@@ -507,18 +507,18 @@ class Container(_Keeper):
         # What stands for one of them may not have the trait.
         return [trait_of(t, trait) for t in found.values() if has_trait(type(t), trait)]
 
-    def open_to(
+    def restrict(
         self,
         kind: type,
-        group: str | None,
-        make: Callable[[str, Any], Any],
+        *,
+        modules: bool = True,
         implies: Callable[[str], Any] | None = None,
     ) -> None:
-        """Has modules bring things of type ``kind`` by naming each in the entry-point
-        ``group``: its name is the label, and ``make(name, loaded)`` classifies it. With
-        no group, nothing that a module brings counts. ``implies(prefix)`` classifies
+        """Has things of type ``kind`` count only when they are the app's or the core's,
+        and with ``modules`` those of a module that is loaded too. Of another type, what
+        belongs to no module counts once it is imported. ``implies(prefix)`` classifies
         what is there because labels begin with that word."""
-        self.meanings.named[kind] = Named(kind, group, make, implies)
+        self.meanings.strict[kind] = Strict(modules, implies)
         self.meanings.changed()
 
     async def resolve(
