@@ -66,6 +66,9 @@ class Hooks:
         return left[-1 if getattr(moment, "last_first", False) else 0]
 
     def _of(self, moment: Any, things: Iterable[Any]) -> Iterator[Found]:
+        def counts(each: hooks.Hook) -> bool:
+            return meant(each.moment, each.names) and (not each.when or each.when())
+
         def meant(kind: type, names: hooks.Names) -> bool:
             if kind is not type(moment) or names is None:
                 return kind is type(moment)
@@ -74,10 +77,10 @@ class Hooks:
             return moment.command in now
 
         for each in self.run:
-            if meant(each.moment, each.names):
+            if counts(each):
                 yield Found((-1, "", each.number), each.function, each)
         for plugin, each in self.brought:
-            if meant(each.moment, each.names):
+            if counts(each):
                 place = self.meanings.place(plugin.__module__)
                 yield Found((*place, each.number), each.function, each)
         for each in list(hooks.HOOKS):

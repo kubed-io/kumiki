@@ -4,7 +4,8 @@
 ``Inject[T]`` hands it to them. The rest of this namespace is the FastMCP a tool author
 touches, re-exported as the same objects, so ``isinstance`` and pydantic keep working.
 ``@tool``, ``@resource`` and ``@prompt`` register a function with the container of
-``kubed.core``, and ``put_in`` puts what counts there in any FastMCP server.
+``kubed.core``, whose command ``serve`` answers with them once ``plugin.py`` is loaded,
+and ``put_in`` puts what counts there in any FastMCP server.
 Protocol plumbing is in ``kubed.mcp.protocol``, auth in ``kubed.mcp.auth`` and the
 request's headers and query in ``kubed.mcp.request``.
 
@@ -58,6 +59,11 @@ if TYPE_CHECKING:
     from .delivery.delivery import Delivery
     from .logs import LoggingSettings, Logs
     from .redis import RedisSettings
+    from .serving.assembling import Assembling as Assembling
+    from .serving.parts import McpInstructions as McpInstructions
+    from .serving.parts import McpMiddleware as McpMiddleware
+    from .serving.parts import instructions as instructions
+    from .serving.parts import middleware as middleware
     from .settings.config import LoadedConfig, config_schema, load_config
     from .telemetry import TelemetrySettings
     from .tools.records import McpPrompt as McpPrompt
@@ -123,6 +129,7 @@ __all__ = [
 # The module each name is imported from. What is for an app on ``kubed.core`` isn't in
 # ``__all__``, so that ``import *`` gives an app on ``QuickMCP`` what it always gave.
 _LAZY: dict[str, str] = {
+    "Assembling": ".serving.assembling",
     "Cli": ".cli",
     "Command": ".cli",
     "Component": ".components.components",
@@ -142,6 +149,8 @@ _LAZY: dict[str, str] = {
     "LoadedConfig": ".settings.config",
     "LoggingSettings": ".logs",
     "Logs": ".logs",
+    "McpInstructions": ".serving.parts",
+    "McpMiddleware": ".serving.parts",
     "McpPrompt": ".tools",
     "McpResource": ".tools",
     "McpTool": ".tools",
@@ -171,8 +180,10 @@ _LAZY: dict[str, str] = {
     "ValidationError": "fastmcp.exceptions",
     "config": "kubed.config",
     "config_schema": ".settings.config",
+    "instructions": ".serving.parts",
     "load_config": ".settings.config",
     "lookup": ".inject",
+    "middleware": ".serving.parts",
     "prompt": ".tools",
     "put_in": ".tools.server",
     "resource": ".tools",

@@ -124,12 +124,16 @@ class Edge(Middleware):
             raise asyncio.CancelledError
 
     def _asked(self, context: MiddlewareContext[Any]) -> str:
-        """What the log calls it. Any name can be sent, so only one that is there."""
-        what, kind = _NAMED.get(context.method, ("", None))
         name = getattr(context.message, "name", None)
-        if kind is not None and name in self.container.names(kind):
-            return f"the {what} {name}"
-        return str(context.method)
+        return called(self.container, context.method, name)
+
+
+def called(container: Container, method: str | None, name: Any) -> str:
+    """What the log calls a request. Any name can be sent, so only one that is there."""
+    what, kind = _NAMED.get(method, ("", None))
+    if kind is not None and name in container.names(kind):
+        return f"the {what} {name}"
+    return str(method)
 
 
 def _first(error: Exception) -> Exception:

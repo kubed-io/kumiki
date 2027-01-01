@@ -17,8 +17,8 @@ import pytest
 from kubed.config import Key
 from kubed.core import App, KubedError, Plugin, Server, Unavailable
 from kubed.http.plugin import HttpPlugin
+from kubed.http.serving.section import HttpSettings
 from kubed.http.serving.settings import SETTINGS
-from kubed.server import ServerSettings
 
 pytestmark = pytest.mark.unit
 
@@ -157,7 +157,7 @@ def test_an_apps_own_server_goes_before_it(make):
 
 
 def test_the_settings_are_those_of_the_class():
-    its = [each._replace(doc=None) for each in Key("server", ServerSettings).settings]
+    its = [each._replace(doc=None) for each in Key("server", HttpSettings).settings]
     assert [each._replace(doc=None)._asdict() for each in SETTINGS] == [
         each._asdict() for each in its
     ]

@@ -28,7 +28,8 @@ if TYPE_CHECKING:
     from fastapi import FastAPI
 
     from kubed.core import Container
-    from kubed.server import ServerSettings
+
+    from .section import HttpSettings
 
 log = logging.getLogger("kubed.http")
 requests = logging.getLogger("kubed.http.requests")
@@ -40,7 +41,7 @@ _BACKLOG = 2048  # uvicorn's own
 
 @asynccontextmanager
 async def opened(
-    container: Container, settings: ServerSettings, run: Run
+    container: Container, settings: HttpSettings, run: Run
 ) -> AsyncIterator[HttpServer | None]:
     """The server of an app, with its port taken, or None when nobody put anything in
     it. It answers once it serves."""

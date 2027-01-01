@@ -1,4 +1,4 @@
-"""The settings of the key ``server``, those of ``kubed.server``'s ``ServerSettings``.
+"""The settings of the key ``server``, those of ``HttpSettings`` in ``section.py``.
 
 They are said again because that class takes pydantic, which an app with no use for the
 server would load for each command. A test holds the two together.
@@ -30,5 +30,11 @@ SETTINGS = (
         "Whether the server has its OpenAPI document, and the pages that show it.",
         True,
         kind="switch",
+    ),
+    Setting(
+        *("server.public_url", str | None, "PUBLIC_URL", "--public-url"),
+        "The app's own address behind a proxy, such as https://weather.example.com. "
+        "MCP is answered only when it is asked for by this name or a local one.",
+        None,
     ),
 )

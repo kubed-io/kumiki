@@ -999,7 +999,11 @@ def test_kubed_mcp_defines_no_filesystem_interface_and_no_exporter_group():  # E
         for name in ("kubed-mcp", "kubed-store")
         for p in metadata.distribution(name).entry_points
     }
-    assert groups == {"stores.mcp.kubed.io", "loaders.mcp.kubed.io"}
+    assert groups == {
+        "stores.mcp.kubed.io",
+        "loaders.mcp.kubed.io",
+        "plugins.kubed.io",
+    }
 
 
 # ---- a broken sibling, and a loader the container builds (ENT-1, ENT-4, ENT-5) -----

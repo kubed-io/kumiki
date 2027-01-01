@@ -42,7 +42,7 @@ class _Key:
     def _key(self) -> Key:
         from kubed.config import Key
 
-        return Key(self.name, self._later.type)
+        return Key(self.name, self._later.type, **self._later.alone)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._key, name)
@@ -50,13 +50,13 @@ class _Key:
 
 class Later(Declared):
     """The key ``name``, declared in the module that makes this. ``load`` gives its
-    class, whose settings have to be these."""
+    class, whose settings have to be these. A key that is one value has none."""
 
     def __init__(
         self,
         name: str,
         settings: Sequence[Setting],
-        load: Callable[[], type],
+        load: Callable[[], type] | None,
         caller: Any = None,
     ) -> None:
         self.settings, self._load_type = settings, load
@@ -68,15 +68,29 @@ class Later(Declared):
 
     @cached_property
     def type(self) -> Any:  # type: ignore[override]
-        return self._load_type()
+        return self._load_type() if self._load_type else self.settings[0].type
+
+    @property
+    def alone(self) -> dict[str, Any]:
+        """What the ``Key`` of one value has beside its type."""
+        if self._load_type:
+            return {}
+        (one,) = self.settings
+        given = {} if one.required else {"default": one.default}
+        return {**given, "doc": one.doc, "env": one.env, "arg": one.arg}
 
 
-def later(name: str, settings: Sequence[Setting], load: Callable[[], type]) -> None:
+def later(
+    name: str, settings: Sequence[Setting], load: Callable[[], type] | None = None
+) -> None:
     """Declares a top-level key as ``@config(name)`` does, and loads its class when
     somebody asks for the key: ``load`` gives it. ``settings`` are those of the class,
     said here, so that the command line and ``--help`` have them without it.
 
         later("broker", (Setting("broker.url", str, "BROKER_URL", ...),), load)
+
+    With no ``load`` it is one value, as ``key(name, ...)`` declares, and ``settings``
+    has that alone: ``later("region", (Setting("region", str, "REGION", ...),))``.
     """
     caller = sys._getframe(1)
     check_the_top(caller, "later", name)

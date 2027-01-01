@@ -868,12 +868,16 @@ class Container(_Keeper):
                 f"{name_of(wanted)} is a {SESSION}: it resolves only inside a call"
             )
 
-    def hook(self, moment: type, function: Any) -> None:
+    def hook(
+        self, moment: type, function: Any, *, when: Callable[[], bool] | None = None
+    ) -> None:
         """Has ``function`` called at ``moment`` in this container alone, before what
-        ``@hook`` registers for all."""
+        ``@hook`` registers for all. With ``when`` it is there only while that is true,
+        so that whoever asks first whether there is a hook isn't told of one that has
+        nothing to do."""
         check_moment(moment, "container.hook")
         check_called_once(function, "container.hook")
-        self.hooks.add(Hook(moment, function), BRINGING.get())
+        self.hooks.add(Hook(moment, function, when=when), BRINGING.get())
 
     async def tell(self, moment: Any) -> None:
         """Calls every hook of ``moment``'s type, one after another, each with its needs

@@ -30,9 +30,9 @@ if TYPE_CHECKING:
 
 
 def _section() -> type:
-    from kubed.server import ServerSettings
+    from .serving.section import HttpSettings
 
-    return ServerSettings
+    return HttpSettings
 
 
 later("server", SETTINGS, _section)

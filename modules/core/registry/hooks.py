@@ -26,10 +26,17 @@ _NUMBERS = itertools.count()  # within a module, the order that it is written in
 class Hook(Recorded):
     """A function that is called at ``moment``, as it was written or put on a run."""
 
-    def __init__(self, moment: type, function: Any, names: Names = None) -> None:
+    def __init__(
+        self,
+        moment: type,
+        function: Any,
+        names: Names = None,
+        when: Callable[[], bool] | None = None,
+    ) -> None:
         super().__init__(function)
         self.moment = moment
         self.names = names
+        self.when = when
         self.number = next(_NUMBERS)
 
 
