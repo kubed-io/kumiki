@@ -101,8 +101,9 @@ def test_a_request_can_stop_it(process):
     asked.join()
     """
     said, code, _ = process(main)
-    assert (said.pop(0), said.pop(0), said.pop(0)) == ("start 0", "draining", "got 3")
-    assert (said, code) == (["nap 0", "nap 0", "stop 0"], 0)
+    # It tells the server and doesn't wait, so its answer can come before that drains.
+    assert (said[0], sorted(said[1:3])) == ("start 0", ["draining", "got 3"])
+    assert (said[3:], code) == (["nap 0", "nap 0", "stop 0"], 0)
     said, code, _ = process("""
     threading.Timer(1.5, ask, ("stop",), {"method": "POST"}).start()
     run("serve")
