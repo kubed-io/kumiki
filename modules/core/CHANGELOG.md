@@ -15,30 +15,30 @@ All notable changes to `kubed-core` are listed here, in the format of
 
 - Keep things of a type of your library's own, such as endpoints or tools, with `record(thing, label, function)`. They count, are replaced, removed and moved as anything else, and `container.records(Tool)` lists them, each with its label as it is now and whether it is the app's.
 - Hand a function to another framework and have its needs filled: `needs = container.needs_of(fn)` says which parameters the container fills, `needs.left` which are left, and `await needs.fill()` fills them for one call. `container.in_call()` opens that, such as a request, and with `join=True` it is a part of the one that is open.
-- Declare a key of one value in a plugin without loading pydantic: `later("region", (Setting("region", str, "REGION", "--region", "Where it is.", "north"),))`.
+- Declare a key of one value in a module without loading pydantic: `later("region", (Setting("region", str, "REGION", "--region", "Where it is.", "north"),))`.
 - Put a hook on a container that is there only while something is so: `container.hook(Moment, function, when=wanted)`.
 - Share out the time that is left to stop in, in a server of your own: `run.left()`, by needing `Run`.
-- Put `@command` or `@worker` on a method of any class that is in the container, whatever put it there: `@service`, `@provide`, `@client`, a function that gives one, or a `Plugin` that is loaded. The class is built when the method is called. A class of the app that has such a method and is in no container is named in `--help`, when a command isn't found, and when the app serves.
+- Put `@command` or `@worker` on a method of any class that is in the container, whatever put it there: `@service`, `@provide`, `@client`, a function that gives one, or a `KubedModule` that is loaded. The class is built when the method is called. A class of the app that has such a method and is in no container is named in `--help`, when a command isn't found, and when the app serves.
 - Put a plain class of your app in the container with `@service`. One is shared by all, and one that takes a flag is built for each call.
 - Let a method be what your library records: `record(thing, label, method)` works for a dataclass that holds the method, and the thing is handed out with a function that needs the object. `container.needs_of` fills that like any other need, and `self` is never an argument.
 - Write your own `serve`, or a command of any other name that serves: need `Serving`, and write what comes before and after `await serving.until_stopped()`. What is being answered is finished, the workers run, and what comes after has the time that is left. Then the next `app.run(...)` goes on.
-- Build what you ask for, and what it needs, with `Container` (singleton, session and transient lifetimes), and load installed plugins with `Group`.
+- Build what you ask for, and what it needs, with `Container` (singleton, session and transient lifetimes), and load installed extensions with `Group`.
 - Register backends by URL prefix and read from them with `Connections`, through providers installed beside your code.
 - Have several of one type, and ask for one by its label: `Annotated[Redis, Label("cache")]`. `Container.set_default` says which one the type alone means.
 - Register a class or a function where it is defined, with `@provide`. Every container then builds it when it is asked for.
-- Replace what a plugin registers with your app's own, whichever is loaded first: `Container(app="my_app")`.
-- Do without what a plugin or the core brings, or call it something else: `remove(Redis)`, `remove(Command, "serve")`, `move(Command, "serve", "run")`. It holds whenever the plugin is loaded, and whoever asks by the old label gets the same thing. `container.remove` and `container.move` are for one app alone.
-- Load plugins with your app. A package lists its `Plugin` in `plugins.kubed.io`, and `App` loads all that are installed before the first command. Nothing is built for it. With `App(autoload=False)`, load one by name or by class: `app.load("broker")`, `app.load(OurPlugin)`. Anything can decide, by needing `Plugins`.
-- Declare a key of your app's config with `key("description", str, "nothing yet")`, or a class of them with `@config("rabbitmq")`. Each is set by the config file, an env var or a flag, and a plugin's are there once it is loaded.
+- Replace what a module registers with your app's own, whichever is loaded first: `Container(app="my_app")`.
+- Do without what a module or the core brings, or call it something else: `remove(Redis)`, `remove(Command, "serve")`, `move(Command, "serve", "run")`. It holds whenever the module is loaded, and whoever asks by the old label gets the same thing. `container.remove` and `container.move` are for one app alone.
+- Load modules with your app. A package lists its `KubedModule` in `modules.kubed.io`, and `App` loads all that are installed before the first command. Nothing is built for it. With `App(autoload=False)`, load one by name or by class: `app.load("broker")`, `app.load(OurModule)`. Anything can decide, by needing `Modules`.
+- Declare a key of your app's config with `key("description", str, "nothing yet")`, or a class of them with `@config("rabbitmq")`. Each is set by the config file, an env var or a flag, and a module's are there once it is loaded.
 - Ask for a key by the parameter's name: `description: Property[str]`, which a type checker sees as a `str`. It is read and checked when it is asked for, once in a run. `container.names(Property)` lists them all and reads none.
 - Put the flag of a key anywhere in the line: `app --description x show` and `app show --description x`. Name the config file with `--config-file` or `CONFIG_FILE`. A name in it that no key has is a warning.
-- Set a key from code, over every source, with `container.provide(Annotated[Property, Label("description")], "x")`, and take away or rename a plugin's with `remove(Property, "rabbitmq")` and `move(Property, "rabbitmq", "broker")`.
-- Keep a secret where it belongs, and write `op://vault/item/field` in its place. A plugin says who answers a scheme with `@reference("op")` on a function of a URI, which can be async and need a client. The client is built when a key with such a value is asked for, and not before. A scheme that nobody answers is an error that names the plugins that aren't loaded.
+- Set a key from code, over every source, with `container.provide(Annotated[Property, Label("description")], "x")`, and take away or rename a module's with `remove(Property, "rabbitmq")` and `move(Property, "rabbitmq", "broker")`.
+- Keep a secret where it belongs, and write `op://vault/item/field` in its place. A module says who answers a scheme with `@reference("op")` on a function of a URI, which can be async and need a client. The client is built when a key with such a value is asked for, and not before. A scheme that nobody answers is an error that names the modules that aren't loaded.
 - Ask a secret again when it may have changed, with `await references.again(db.password)`, by needing `References`. Nothing reloads by itself. `await references.get("op://vault/item/field")` finds what is at a URI that only code knows.
-- Print the JSON Schema of your whole config file with the command `schema`, for an editor to check the file by. It has every key of the app and its plugins, and nothing is read or opened for it. `remove(Command, "schema")` takes it away.
-- Have many of what a plugin makes once: `@each(Connection)` on a function that gives settings by name. `Annotated[Connection, Label("orders")]` is then made by the plugin's own function when it is first asked for, and `@each(Connection, default="orders")` says which one the type alone means. `await container.all_names(Connection)` lists them.
+- Print the JSON Schema of your whole config file with the command `schema`, for an editor to check the file by. It has every key of the app and its modules, and nothing is read or opened for it. `remove(Command, "schema")` takes it away.
+- Have many of what a module makes once: `@each(Connection)` on a function that gives settings by name. `Annotated[Connection, Label("orders")]` is then made by the module's own function when it is first asked for, and `@each(Connection, default="orders")` says which one the type alone means. `await container.all_names(Connection)` lists them.
 - List what your app talks to: `@client` is `@provide`, and `container.names(Client)` has it by name. `await check_clients(container)` asks each that is connected whether it is well, by its `ping=`, and connects none.
-- Declare a plugin's key with `later`, and a command that doesn't ask for it loads no pydantic for it.
+- Declare a module's key with `later`, and a command that doesn't ask for it loads no pydantic for it.
 - See which value of the config is wrong and where it came from, in one line that never shows the value. It is a `SetupError`, so the app ends with 2.
 - See the keys' flags under "global flags" in every `--help`, with their docs, env vars and defaults, and never the default of a secret.
 - Count on a stop signal being heard: one that comes in the moment before the event loop begins to wait wakes it, and isn't left until something else does.
@@ -47,13 +47,13 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Log an error with `exc_info=error`: what was foreseen is a part of the line, with its `log_fields()`, and a bug has its traceback. In JSON both are fields.
 - Find no secret of the config in a line, a traceback or another handler's: each is written `***`, and so is a password in a URL.
 - See in the log when an app that serves has started and with what, why it is stopping, and when it has stopped.
-- Import a plugin's modules without loading it. What they register counts once the plugin is loaded, and only in the app that loaded it.
-- Give a plugin a lifecycle: `on_load()`, and methods with `@before("serve")`, `@after()` or `@hook(Stopping)`. Its methods with `@provide` make things for the app that loaded it.
+- Import a module's files without loading it. What they register counts once the module is loaded, and only in the app that loaded it.
+- Give a module a lifecycle: `on_load()`, and methods with `@before("serve")`, `@after()` or `@hook(Stopping)`. Its methods with `@provide` make things for the app that loaded it.
 - Do something before or after a command, whoever wrote it: `@before("serve")`, `@after(deploy)`, or `@before()` for every one. An app that wants phases makes them of commands: `app.run("init")`, then `app.run("start")`.
 - Explain a command with `--help`, anywhere on the line: its docstring, its arguments and flags, and those that it shares with others. Short of a command it lists the next words. Nothing is run or opened for it.
 - Print the version of the app alone with `--version`. It comes from `App(version=...)`, from the package's `__version__` or from its metadata.
 - Mistype a command or a flag and nothing is opened: the line is checked before anything that the command needs is built.
-- Keep an app in files beside its script: `python main.py` has the commands of the modules in its folder too.
+- Keep an app in files beside its script: `python main.py` has the commands of the files in its folder too.
 - Learn when work that a request left behind asks for something of that request, instead of getting one that nobody closes.
 - Start a worker while what it needs is down: say `Unavailable`, and the next round tries again.
 - Leave a class of your own unregistered when all it needs is typed, and the container builds it for whoever asks in its package. When it can't, the error says why.
@@ -64,10 +64,10 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Run your app with `App("my-app")` and `app.run(*sys.argv[1:])`: the first word names the command, which it gets from the container and calls. It gives the exit code, by the names in `Exit`. The core brings `serve`: the server and every `@worker`, until it is told to stop. An app's own `serve` replaces it. `app.stop()` ends whatever runs.
 - Make a command of a function, or of a class with `__call__`, with `@command`, and of each method of a class with `@commands` on the class. Whoever gets one calls it, `await cmd()`, and doesn't know which it is.
 - Give a parameter a flag, an env var or a place on the line with `Annotated[str, Field(arg="--group", env="GROUP")]`, in a command or in the constructor of a class. A class that owns a flag brings it to every command that needs the class, and to no other.
-- Give a class what it also is without extending anything: `@traits(Readable)`. A trait names what it needs of its class, `of: Host[Resource]`, and has needs and flags of its own. A plugin can give one to somebody else's class.
+- Give a class what it also is without extending anything: `@traits(Readable)`. A trait names what it needs of its class, `of: Host[Resource]`, and has needs and flags of its own. A module can give one to somebody else's class.
 - Work on everything that has a trait and know none of the classes: `await container.having(Pasta)`, or `trait_of(thing, Pasta)` for one.
 - Go down word by word, as in `cloud ecs service find`: a command that needs `Arguments` takes a word, gets the command of that name and calls it. Any other command ends the line, so a mistake in it is an error.
-- Get a thing by hand with `await container.get(Redis)`, or by a name that is known only then: `container.get(Command, "check")`. `container.names(Command)` lists them and imports no plugin.
+- Get a thing by hand with `await container.get(Redis)`, or by a name that is known only then: `container.get(Command, "check")`. `container.names(Command)` lists them and imports no module.
 - Catch what was foreseen in your main function, and let `app.report(error)` say it and give the exit code. A bug keeps its traceback.
 - Have a function called round after round with `@worker(every=30)`, or `every=` a function that reads it from your settings. A round that fails is logged, and the next one comes. A `KubedError` is one line, once until a round works again, and a bug has its traceback.
 - Stop on SIGTERM or Ctrl+C with what was begun finished and everything closed, within 25 seconds whatever hangs: `App(..., stop_within=...)`. A second signal ends it at once.
@@ -81,7 +81,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Everyone who asks for something while it is being built gets that build's result or its error, and an asker that gives up doesn't end the build.
 - What is asked for while the container closes, and isn't built yet, is refused with a `RuntimeError`.
 - Registering something else for what a container has built is a `RuntimeError`. It was ignored, or gave whoever asked next another one.
-- What nothing provides, a loop, a label that nothing has and a plugin that can't be imported are `SetupError`s now. Each is still the `LookupError`, `TypeError`, `RuntimeError` or `ImportError` that it was.
+- What nothing provides, a loop, a label that nothing has and a module that can't be imported are `SetupError`s now. Each is still the `LookupError`, `TypeError`, `RuntimeError` or `ImportError` that it was.
 
 ### Fixed
 

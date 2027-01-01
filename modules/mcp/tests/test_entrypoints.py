@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 
 import pytest
-from entrypoint_dists import dist, fake_modules, installed  # noqa: F401
+from entrypoint_dists import dist, fake_files, installed  # noqa: F401
 from fastmcp import Client
 
 from kubed.mcp import Inject, QuickMCP
@@ -17,7 +17,7 @@ GROUP = "backends.demo.kubed.io"
 
 
 @pytest.fixture(autouse=True)
-def _forget(fake_modules):  # noqa: F811
+def _forget(fake_files):  # noqa: F811
     yield
 
 

@@ -403,7 +403,7 @@ async def test_a_package_is_the_topmost_that_no_namespace_is(written, asker, thi
 
 
 def asking_of(module: Any, wanted: Any) -> Any:
-    """A function of ``module`` that asks for ``wanted``."""
+    """A function of the file ``module`` that asks for ``wanted``."""
     space = module.__dict__ | {"wanted": wanted}
     exec("def ask(it: wanted): return it", space)
     return space["ask"]
@@ -536,7 +536,7 @@ async def test_what_is_registered_is_never_built_this_way(written):
     assert (await Container().call(module.ask)).registered
 
 
-@pytest.mark.parametrize("on", ["module", "container"])
+@pytest.mark.parametrize("on", ["file", "container"])
 async def test_one_that_stands_for_something_else_is_not_built_twice(written, on):
     module = written.load(
         "acme_app",
@@ -545,7 +545,7 @@ async def test_one_that_stands_for_something_else_is_not_built_twice(written, on
 
         class Store: ...
 
-        {"@provide(symbol=Store)" if on == "module" else ""}
+        {"@provide(symbol=Store)" if on == "file" else ""}
         class Files(Store): ...
 
         def ask(files: Files): return files
@@ -659,8 +659,8 @@ class Filter:
     tracer: Tracer | None = None
 
 
-async def test_it_is_built_with_an_optional_plugin_and_without():
-    """Taking a plugin away must not break an app that can do without it (RULE-24)."""
+async def test_it_is_built_with_an_optional_module_and_without():
+    """Taking a module away must not break an app that can do without it (RULE-24)."""
     without = await Container().call(asking(Traced))
     assert isinstance(without[0].hub, Hub) and without[0].tracer is None
     c = Container()
@@ -668,7 +668,7 @@ async def test_it_is_built_with_an_optional_plugin_and_without():
     assert (await c.call(asking(Traced)))[0].tracer == "a tracer"
 
 
-async def test_a_value_that_may_be_left_out_is_no_plugin():
+async def test_a_value_that_may_be_left_out_is_no_module():
     assert "nothing fills 'since: " in await refused(asking(Dated))
 
 

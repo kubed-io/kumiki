@@ -3,7 +3,7 @@
 ## Run the tests
 
 You need [git][] and [uv][], which fetches a Python if you have none that fits. Clone the repository
-with its wiki, install every module with its extras, and run every module's tests:
+with its wiki, install every library with its extras, and run every library's tests:
 
 ```sh
 git clone --recurse-submodules --branch alpha https://github.com/kubed-io/kumiki.git
@@ -12,7 +12,7 @@ uv sync --all-packages --all-extras
 uv run pytest -n 4 --dist loadfile
 ```
 
-One module's tests run alone:
+One library's tests run alone:
 
 ```sh
 uv run pytest modules/core
@@ -33,7 +33,7 @@ uv run ruff format .
 
 [`examples/`](examples) holds three hello-world apps built on kubed-mcp, for [MCP](examples/mcp),
 [HTTP](examples/http) and the [command line](examples/cli). They are there to copy from, and their
-tests show that the modules still work together. None is published.
+tests show that the libraries still work together. None is published.
 
 Their tests run with everything else, or alone:
 
@@ -59,33 +59,33 @@ Their READMEs show the rest.
 | [`examples/`](examples) | the example apps |
 | [`scripts/`](scripts) | what CI and contributors run |
 | [`.github/`](.github) | the workflows, [Dependabot][], [zizmor][] and the review instructions |
-| [`.links/`](.links) | a symlink to each module, so that an editor can follow `kubed.<module>` |
+| [`.links/`](.links) | a symlink to each library, so that an editor can follow `kubed.<library>` |
 
-A module's folder is its package: `modules/core/container/` is imported as `kubed.core.container`.
-`kubed` is a [namespace package][] that every module adds to, so no `kubed/__init__.py` exists.
+A library's folder is its package: `modules/core/container/` is imported as `kubed.core.container`.
+`kubed` is a [namespace package][] that every library adds to, so no `kubed/__init__.py` exists.
 
-A module's top level holds its readme, its `pyproject.toml`, its changelog and license,
-`__init__.py` with the public names, `plugin.py` with what it registers (`app.py` in an app), and
-folders. Everything else is in a folder, one for each job. `modules/mcp` has one more kind of file
-there: `queue.py`, `skills.py` and others only re-export code that moved, so that the apps' imports
-still work.
+A library's top level holds its readme, its `pyproject.toml`, its changelog and license,
+`__init__.py` with the public names, `module.py` with the module that an app loads (`app.py` in an
+app), and folders. Everything else is in a folder, one for each job. `modules/mcp` has one more kind
+of file there: `queue.py`, `skills.py` and others only re-export code that moved, so that the apps'
+imports still work.
 
 This layout has two costs:
 
-- Test files need names that are unique across modules, so a new one has its module's name in it.
-- Python isn't started from inside `modules/` or a module's folder, where `http/` or a file such as
+- Test files need names that are unique across libraries, so a new one has its library's name in it.
+- Python isn't started from inside `modules/` or a library's folder, where `http/` or a file such as
   `mcp/queue.py` hides the standard library's.
 
-## Add a module
+## Add a library
 
-1. Copy the shape of `modules/core`, and replace `core` with the module's name wherever it appears,
+1. Copy the shape of `modules/core`, and replace `core` with the library's name wherever it appears,
    in file names too. In `pyproject.toml`, write its own description, keywords, dependencies and
    `packages`.
 2. Add `.links/kubed/<name>`, a symlink to `../../modules/<name>`.
-3. If another module depends on it, add it to `[tool.uv.sources]` in the root `pyproject.toml` as
+3. If another library depends on it, add it to `[tool.uv.sources]` in the root `pyproject.toml` as
    `{ workspace = true }`.
 
-When you add a folder of code to a module, list it in that module's `packages`: a folder that isn't
+When you add a folder of code to a library, list it in that library's `packages`: a folder that isn't
 listed works in your clone and is missing from the wheel. No workflow changes in either case.
 
 ## The plugin and devtools
@@ -204,7 +204,7 @@ draft runs no checks.
 
 ## The changelog
 
-A change to a module's source adds one short line under `[Unreleased]` in that module's
+A change to a library's source adds one short line under `[Unreleased]` in that library's
 `CHANGELOG.md`, saying what someone who uses it can now do. If there is nothing to tell them, give
 the pull request the `no changelog` label. Never edit a released section.
 

@@ -1,4 +1,4 @@
-"""The interfaces: the contracts that every app and plugin is written against."""
+"""The interfaces: the contracts that every app and module is written against."""
 
 from __future__ import annotations
 

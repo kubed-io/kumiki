@@ -1,7 +1,7 @@
 """The methods that count, since their class is in the container.
 
 A class is in it when something registers it, whatever that is: ``@service``,
-``@provide`` or ``@client``, on the class or on a function that gives one, a plugin that
+``@provide`` or ``@client``, on the class or on a function that gives one, a module that
 was loaded, ``@commands``, or the container's own ``provide``. What a method becomes is
 in the layer of whoever put its class there. Nothing is built or imported to find them.
 """
@@ -55,7 +55,7 @@ class Methods:
 
     def _classes(self) -> tuple[dict[type, dict[Any, str]], set[type]]:
         """The classes that have such a method: for each the symbols that stand for it,
-        with the module that says so, and which of them have ``@commands``."""
+        with the file that says so, and which of them have ``@commands``."""
         meanings = self.meanings
         places: dict[type, dict[Any, str]] = {}
         by_commands: set[type] = set()
@@ -66,7 +66,7 @@ class Methods:
                 continue
             if (owner := getattr(each, "owner", None)) is not None:
                 if _has_any(owner):
-                    alone[owner] = each.module
+                    alone[owner] = each.file
                     if getattr(each, "attribute", "") != "__call__":
                         by_commands.add(owner)
             elif each.stands_for and not each.wraps:
@@ -77,11 +77,11 @@ class Methods:
             if _has_any(made):
                 types[type_of(symbol)] = None
         for bare in types:
-            for cls, symbol, module in self._standing(bare):
+            for cls, symbol, file in self._standing(bare):
                 if _has_any(cls):
-                    places.setdefault(cls, {})[symbol] = module
-        for cls, module in alone.items():
-            places.setdefault(cls, {cls: module})
+                    places.setdefault(cls, {})[symbol] = file
+        for cls, file in alone.items():
+            places.setdefault(cls, {cls: file})
         return places, by_commands
 
     def _own(self) -> Iterator[tuple[Any, Any]]:
@@ -94,12 +94,12 @@ class Methods:
 
     def _standing(self, bare: Any) -> Iterator[tuple[Any, Any, str]]:
         """What each symbol of the type ``bare`` stands for: its class, the symbol, and
-        the module of whoever registered it."""
+        the file of whoever registered it."""
         meanings = self.meanings
         own, found = meanings.there_are(bare)
         for symbol, cls in self._own():
             if symbol in own:
-                theirs = getattr(cls, "__kubed_plugin__", False)
+                theirs = getattr(cls, "__kubed_module__", False)
                 yield cls, symbol, cls.__module__ if theirs else meanings.app or ""
         for symbol, traces in found.items():
             top = max(map(meanings._rank, traces))
@@ -109,7 +109,7 @@ class Methods:
                     continue
                 if isinstance(made, Classifier):
                     cls = made.made if inspect.isclass(made.made) else type_of(symbol)
-                    yield cls, symbol, made.module
+                    yield cls, symbol, made.file
 
     def _meant(self, cls: type, symbols: dict[Any, str]) -> list[Any]:
         """The symbol whose object the methods of ``cls`` are called on. Of several it
@@ -127,12 +127,12 @@ class Methods:
         return list(symbols)
 
     def _one(
-        self, cls: type, name: str, symbol: Any, module: str, mark: Mark
+        self, cls: type, name: str, symbol: Any, file: str, mark: Mark
     ) -> Classifier:
-        key = cls, name, symbol, module, mark
+        key = cls, name, symbol, file, mark
         if key not in self._made:
             made = self._made[key] = mark.make(cls, name, symbol)
-            made.module, made._load = module, load_of(module)
+            made.file, made._load = file, load_of(file)
         return self._made[key]
 
 

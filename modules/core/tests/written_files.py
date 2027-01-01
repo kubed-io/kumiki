@@ -1,4 +1,4 @@
-"""Modules that a test writes, installs and imports, and that are gone when it ends."""
+"""Files that a test writes, installs and imports, and that are gone when it ends."""
 
 from __future__ import annotations
 
@@ -11,11 +11,12 @@ from types import ModuleType
 
 import pytest
 
-from kubed.core.registry import changes, hooks, plugin, registry
+from kubed.core.registry import changes, hooks, registry
+from kubed.core.registry import module as modules
 
 
 class Written:
-    """Writes modules into a folder that is on ``sys.path`` for this test alone."""
+    """Writes files into a folder that is on ``sys.path`` for this test alone."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -38,12 +39,12 @@ class Written:
 
 @pytest.fixture
 def written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Written]:
-    """The modules go, and what they registered goes with the copy it was put in. So
+    """The files go, and what they registered goes with the copy it was put in. So
     does the logging of an app that ran."""
     monkeypatch.setattr(registry, "CLASSIFIERS", list(registry.CLASSIFIERS))
     monkeypatch.setattr(changes, "CHANGES", list(changes.CHANGES))
     monkeypatch.setattr(registry, "APPS", set(registry.APPS))
-    monkeypatch.setattr(plugin, "PLUGINS", list(plugin.PLUGINS))
+    monkeypatch.setattr(modules, "MODULES", list(modules.MODULES))
     monkeypatch.setattr(hooks, "HOOKS", list(hooks.HOOKS))
     monkeypatch.setattr(registry, "TRAITED", list(registry.TRAITED))
     monkeypatch.setattr(registry, "MARKED", list(registry.MARKED))

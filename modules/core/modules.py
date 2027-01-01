@@ -1,4 +1,4 @@
-"""``Plugins``: loads plugins into one app, all that are installed or one by one."""
+"""``Modules``: loads modules into one app, all that are installed or one by one."""
 
 from __future__ import annotations
 
@@ -9,24 +9,24 @@ from importlib import metadata
 from typing import Any, TypeVar
 
 from .container import Container
-from .errors import BrokenPlugin, Missing, Miswired
+from .errors import BrokenExtension, Missing, Miswired
 from .extensions.groups import _dist
-from .registry.plugin import BRINGING, Plugin
+from .registry.module import BRINGING, KubedModule
 from .registry.registry import provided_by
 from .registry.symbols import name_of, place_of
 
-GROUP = "plugins.kubed.io"
+GROUP = "modules.kubed.io"
 
-P = TypeVar("P", bound=Plugin)
+M = TypeVar("M", bound=KubedModule)
 
 
-class Plugins:
+class Modules:
     """The loader. It is in the container, so whatever decides what is loaded can need
     it: a hook before a command, a command, or a client while it is built."""
 
     def __init__(self, container: Container) -> None:
         self.container = container
-        self.loaded: dict[type[Plugin], Plugin] = {}
+        self.loaded: dict[type[KubedModule], KubedModule] = {}
         self._lock = threading.RLock()
         self._making: set[type] = set()
         self._points: dict[str, list[metadata.EntryPoint]] | None = None
@@ -43,18 +43,18 @@ class Plugins:
         for name in self.installed:
             self.load(name)
 
-    def load(self, plugin: str | type[P]) -> P:
+    def load(self, module: str | type[M]) -> M:
         """Loads one, once, and gives it: by the name that its package lists it under,
         or the class itself, which somebody imported."""
-        cls: Any = self._named(plugin) if isinstance(plugin, str) else plugin
-        if not (inspect.isclass(cls) and issubclass(cls, Plugin)):
-            raise Miswired(f"{name_of(cls)} is no Plugin, so it can't be loaded")
+        cls: Any = self._named(module) if isinstance(module, str) else module
+        if not (inspect.isclass(cls) and issubclass(cls, KubedModule)):
+            raise Miswired(f"{name_of(cls)} is no KubedModule, so it can't be loaded")
         with self._lock:  # so nobody gets one that isn't loaded to the end
             if cls not in self.loaded:
                 self._load(cls)
             return self.loaded[cls]  # type: ignore[return-value]
 
-    def _load(self, cls: type[Plugin]) -> None:
+    def _load(self, cls: type[KubedModule]) -> None:
         _check(cls)
         if cls in self._making:
             raise Miswired(
@@ -98,28 +98,28 @@ class Plugins:
     def _named(self, name: str) -> Any:
         if name not in self._listed():
             there = ", ".join(self.installed) or "none"
-            raise Missing(f"no plugin {name!r} is installed. There is: {there}")
+            raise Missing(f"no module {name!r} is installed. There is: {there}")
         point, *others = self._listed()[name]
         if others:
             by = " and ".join(_dist(each) for each in (point, *others))
-            raise Miswired(f"more than one package lists a plugin {name!r}: {by}")
+            raise Miswired(f"more than one package lists a module {name!r}: {by}")
         try:
             return point.load()
         except Exception as error:
-            raise BrokenPlugin(
-                f"the plugin {name!r} (listed by {_dist(point)}) failed to import"
+            raise BrokenExtension(
+                f"the module {name!r} (listed by {_dist(point)}) failed to import"
             ) from error
 
 
 def _there(point: metadata.EntryPoint) -> Any:
-    """What ``point`` leads to, or None while its module isn't imported."""
+    """What ``point`` leads to, or None while its file isn't imported."""
     found: Any = sys.modules.get(point.module)
     for part in point.attr.split("."):
         found = getattr(found, part, None)
     return found
 
 
-def _check(cls: type[Plugin]) -> None:
+def _check(cls: type[KubedModule]) -> None:
     try:
         inspect.signature(cls).bind(None)
     except TypeError:
@@ -129,6 +129,6 @@ def _check(cls: type[Plugin]) -> None:
         ) from None
     if inspect.iscoroutinefunction(cls.on_load):
         raise Miswired(
-            f"on_load of {place_of(cls)} is async, and nothing waits when a plugin is "
+            f"on_load of {place_of(cls)} is async, and nothing waits when a module is "
             "loaded. A method with @before() can be"
         )

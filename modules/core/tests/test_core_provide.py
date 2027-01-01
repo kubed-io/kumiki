@@ -66,7 +66,7 @@ async def test_the_order_in_a_file_does_not_matter(written, order, future):
     assert five.BUILT == ["Config", "Db", "Cache", "Users", "App"]
 
 
-async def test_a_module_that_fails_to_import_leaves_nothing_behind(written):
+async def test_a_file_that_fails_to_import_leaves_nothing_behind(written):
     source = """
         from acme_type import Client
         from kubed.core import provide

@@ -1,8 +1,8 @@
 """What was removed and moved in one container, and what became of each thing by that.
 
 A change goes by layers, as registering does: each layer changes what those below it
-brought, and a plugin what another plugin did too. Within a layer it goes by module, and
-in a module as it is written.
+brought, and a module what another module did too. Within a layer it goes by file, and
+in a file as it is written.
 """
 
 from __future__ import annotations
@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING, Annotated, Any, NamedTuple
 from ..errors import KubedError, Miswired, TooLate
 from ..registry import changes
 from ..registry.changes import Change
+from ..registry.module import BRINGING
 from ..registry.named import Entry
-from ..registry.plugin import BRINGING
 from ..registry.registry import Classifier, read_of
 from ..registry.symbols import Label, label_of, name_of, place_of, same, type_of
 from .plain import is_candidate
@@ -22,7 +22,7 @@ from .plain import is_candidate
 if TYPE_CHECKING:
     from .meanings import Meaning, Meanings
 
-CORE, PLUGIN, APP, OWN = range(4)  # the layers. The last is what was done to it alone
+CORE, MODULE, APP, OWN = range(4)  # the layers. The last is what was done to it alone
 
 
 class Step(NamedTuple):
@@ -46,7 +46,7 @@ class Step(NamedTuple):
         return symbol if new in self.taken else new
 
     def __str__(self) -> str:
-        who = "a plugin" if self.rank == PLUGIN else "the app"
+        who = "a module" if self.rank == MODULE else "the app"
         did = "removed" if self.change.new is None else "moved"
         return f"{who} {did} it, in {self.change.place}"
 
@@ -72,8 +72,8 @@ class Changes:
         self._steps: dict[Any, list[Step]] = {}
         self._state: Any = None
 
-    def forget(self, plugin: type) -> None:
-        self.own = [each for each in self.own if each.plugin is not plugin]
+    def forget(self, module: type) -> None:
+        self.own = [each for each in self.own if each.module is not module]
 
     def changed(self) -> None:
         self._steps, self._state = {}, None
@@ -99,7 +99,7 @@ class Changes:
         there = [
             each
             for each in list(changes.CHANGES)
-            if type_of(each.old) == bare and each.live and meanings.counts(each.module)
+            if type_of(each.old) == bare and each.live and meanings.counts(each.file)
         ]
         there += [each for each in self.own if type_of(each.old) == bare]
         if not there:
@@ -112,19 +112,19 @@ class Changes:
                     f"{name_of(each.old)} is moved to no label in {each.place}, and a "
                     f"{name_of(bare)} is only ever asked for by its name"
                 )
-            done_here = each.own and each.plugin is None
-            rank = OWN if done_here else meanings.layer(each.module)
-            # The app wins, so a plugin moves nothing to where the app has its own.
-            taken = apps if rank <= PLUGIN else frozenset()
+            done_here = each.own and each.module is None
+            rank = OWN if done_here else meanings.layer(each.file)
+            # The app wins, so a module moves nothing to where the app has its own.
+            taken = apps if rank <= MODULE else frozenset()
             found.append(Step(each, rank, words, taken))
         # What was done to the container goes as it was done, from wherever that was.
-        return sorted(found, key=lambda s: (s.rank, s.rank != OWN and s.change.module))
+        return sorted(found, key=lambda s: (s.rank, s.rank != OWN and s.change.file))
 
     def trace(self, made: Classifier | Entry) -> Traced:
         """What became of ``made``."""
         traced = Traced(made, (read_of(made),))
         for step in self.of(type_of(traced.symbol)):
-            if not self._reaches(step, made.module):
+            if not self._reaches(step, made.file):
                 continue
             if (symbol := step.of(traced.symbol)) is None:
                 return traced._replace(gone=step)
@@ -132,14 +132,14 @@ class Changes:
                 traced = traced._replace(had=(*traced.had, symbol), moved=step)
         return traced
 
-    def _reaches(self, step: Step, module: str) -> bool:
-        """Whether ``step`` is about what ``module`` registers: what is in a layer below
-        it, or another plugin's."""
-        layer = self.meanings.layer(module)
-        if step.rank != layer or layer != PLUGIN:
+    def _reaches(self, step: Step, file: str) -> bool:
+        """Whether ``step`` is about what ``file`` registers: what is in a layer below
+        it, or another module's."""
+        layer = self.meanings.layer(file)
+        if step.rank != layer or layer != MODULE:
             return step.rank > layer
         owner = self.meanings.owner
-        return owner(step.change.module) != owner(module)
+        return owner(step.change.file) != owner(file)
 
     # -- what they do to whoever asks --------------------------------------------------
 
@@ -173,7 +173,7 @@ class Changes:
         for step in self.of(type_of(key)):
             if (after := step.of(now)) is not None:
                 now = after
-            elif step.rank > PLUGIN or self._keeps_from(step, key):
+            elif step.rank > MODULE or self._keeps_from(step, key):
                 steps.append(step)
         if not steps:
             return ""
@@ -244,21 +244,21 @@ class Changes:
         return found and found[1]
 
     def do(self, change: Change, building: Iterable[Any]) -> None:
-        """Removes or moves something in this container alone, or for the plugin that is
+        """Removes or moves something in this container alone, or for the module that is
         being loaded. An error when the app would change what was built, or is
         ``building``, and then nothing is changed."""
-        meanings, bare, plugin = self.meanings, type_of(change.old), BRINGING.get()
-        if plugin is not None:
-            change.plugin, change.module = plugin, plugin.__module__
+        meanings, bare, module = self.meanings, type_of(change.old), BRINGING.get()
+        if module is not None:
+            change.module, change.file = module, module.__module__
         busy: list[Any] = []
-        if plugin is None or meanings.layer(change.module) > PLUGIN:
+        if module is None or meanings.layer(change.file) > MODULE:
             busy = [k for k in (*meanings.built, *building) if type_of(k) == bare]
         before = {key: self._stands_for(key) for key in busy}
         its_own = meanings.values, meanings.recipes
         kept = [dict(things) for things in its_own]
         step = Step(change, OWN, meanings.in_words(bare))
         own, found = meanings.there_are(bare)
-        after = {} if plugin else {s: step.of(s) for s in (*own, *found)}
+        after = {} if module else {s: step.of(s) for s in (*own, *found)}
         moves = {symbol: new for symbol, new in after.items() if new != symbol}
         self.own.append(change)
         try:

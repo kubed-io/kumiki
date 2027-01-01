@@ -1,4 +1,4 @@
-"""An app has many of what a plugin makes once (``@each``)."""
+"""An app has many of what a module makes once (``@each``)."""
 
 from __future__ import annotations
 
@@ -27,13 +27,13 @@ from collections.abc import AsyncIterator, Iterator
 from typing import Annotated
 from rabbit_sdk import SEEN, Connection, Tracer
 from kubed.core import (
-    SESSION, TRANSIENT, Config, Container, Label, Plugin, Property, client, command,
+    SESSION, TRANSIENT, Config, Container, Label, KubedModule, Property, client, command,
     config, each, key, move, provide, remove, wrap,
 )
 def called(name): return Annotated[Connection, Label(name)]
 """
 RABBIT = """
-class Plug(Plugin): ...
+class Plug(KubedModule): ...
 @config("rabbitmq")
 class RabbitConfig(Config):
     url: str = "amqp://localhost"
@@ -69,7 +69,7 @@ def sdk(written):
 
 @pytest.fixture
 def make(written, sdk):
-    """An app whose file has ``source``, with the plugins loaded before it is."""
+    """An app whose file has ``source``, with the modules loaded before it is."""
 
     def make(source: str = MANY, rabbit: str = RABBIT, **more: str) -> App:
         plugs = [
@@ -114,7 +114,7 @@ async def test_only_those_that_are_asked_for_are_opened_each_once(make, sdk):
     assert sdk.SEEN[3:] == ["close amqp://logs", "close amqp://orders"]
 
 
-async def test_the_plugins_own_is_there_beside_them(make, sdk):
+async def test_the_modules_own_is_there_beside_them(make, sdk):
     box = make().container
     assert (await box.get(sdk.Connection)).url == "amqp://localhost"
     assert sdk.SEEN == ["open amqp://localhost"]  # nothing is listed for it
@@ -201,10 +201,10 @@ def many(): return {given}
 # -- how the settings find their parameter ----------------------------------------------
 
 
-def plugin(parameters: str) -> str:
+def module(parameters: str) -> str:
     return f"""
 from typing import Protocol
-class Plug(Plugin): ...
+class Plug(KubedModule): ...
 class Base(Config):
     url: str = "base"
 class RabbitConfig(Base): ...
@@ -233,7 +233,7 @@ def connection({parameters}) -> Connection:
     ],
 )
 async def test_by_its_type_and_the_nearest_wins(make, sdk, parameters):
-    box = make(rabbit=plugin(parameters)).container
+    box = make(rabbit=module(parameters)).container
     made = await box.get(sdk.Connection, "orders")
     assert made.url == "amqp://orders"
     assert all(value is not None for value in made.more.values())
@@ -248,7 +248,7 @@ async def test_by_its_type_and_the_nearest_wins(make, sdk, parameters):
     ],
 )  # fmt: skip
 async def test_when_two_fit_or_none(make, sdk, parameters, said):
-    box = make(rabbit=plugin(parameters)).container
+    box = make(rabbit=module(parameters)).container
     with pytest.raises(Miswired) as failed:
         await box.get(sdk.Connection, "orders")
     assert said in str(failed.value)
@@ -457,13 +457,13 @@ async def test_the_default_is_one_of_them(make, sdk, how, gone):
     assert "open amqp://localhost" not in sdk.SEEN
 
 
-async def test_a_plugins_default_is_below_the_apps_own(make, sdk):
+async def test_a_modules_default_is_below_the_apps_own(make, sdk):
     plug = MANY.replace("@each(Connection)", '@each(Connection, default="logs")')
     rabbit = RABBIT + plug.replace("from rabbit_plug import RabbitConfig", "")
     assert (await make("", rabbit).container.get(sdk.Connection)).url == "amqp://logs"
 
 
-async def test_the_app_goes_before_a_plugins_default(make, sdk):
+async def test_the_app_goes_before_a_modules_default(make, sdk):
     plug = MANY.replace("@each(Connection)", '@each(Connection, default="logs")')
     rabbit = RABBIT + plug.replace("from rabbit_plug import RabbitConfig", "")
     own = "@provide\ndef mine() -> Connection: return Connection('mine')"
@@ -485,7 +485,7 @@ async def test_two_defaults_of_one_layer(make, sdk):
 
 
 MORE = """
-class Plug(Plugin): ...
+class Plug(KubedModule): ...
 @each(Connection)
 def theirs():
     from rabbit_plug import RabbitConfig
@@ -494,7 +494,7 @@ def theirs():
 """
 
 
-async def test_the_apps_names_go_before_a_plugins(make, sdk):
+async def test_the_apps_names_go_before_a_modules(make, sdk):
     box = make(more_plug=MORE).container
     assert (await box.get(sdk.Connection, "orders")).url == "amqp://orders"
     assert "theirs" not in sdk.SEEN  # nothing asked for it
@@ -503,7 +503,7 @@ async def test_the_apps_names_go_before_a_plugins(make, sdk):
     assert await box.all_names(sdk.Connection) == names
 
 
-async def test_two_plugins_with_one_name(make, sdk):
+async def test_two_modules_with_one_name(make, sdk):
     other = MORE.replace('"spare"', '"other"')
     box = make("", more_plug=MORE, other_plug=other).container
     assert (await box.get(sdk.Connection, "spare")).url == "theirs spare"
@@ -537,7 +537,7 @@ async def test_listing_reads_nothing_unless_it_is_asked_to(make, sdk):
 THEIRS = {"more_plug": MORE}
 
 
-async def test_a_plugins_name_is_removed(make, sdk):
+async def test_a_modules_name_is_removed(make, sdk):
     box = make('remove(Connection, "spare")', **THEIRS).container
     with pytest.raises(Missing, match=r"'spare': the app removed it, in acme.main"):
         await box.get(sdk.Connection, "spare")
@@ -551,7 +551,7 @@ async def test_the_apps_own_takes_the_place_of_a_removed_one(make, sdk):
 
 
 @pytest.mark.parametrize("first", ["spare", "main"])
-async def test_a_plugins_name_is_moved(make, sdk, first):
+async def test_a_modules_name_is_moved(make, sdk, first):
     box = make('move(Connection, "spare", "main")', **THEIRS).container
     made = await box.get(sdk.Connection, first)
     assert made.url == "theirs spare"
@@ -603,7 +603,7 @@ async def test_a_module_that_changes_it_too_late(make, written, sdk, caplog, cha
     change = change.replace("C,", "Connection,")
     app = make(**THEIRS)
     spare = await app.container.get(sdk.Connection, "spare")
-    plug = f"class Plug(Plugin): ...\n{change}"
+    plug = f"class Plug(KubedModule): ...\n{change}"
     app.load(written.load("late_plug", HEAD + plug).Plug)
     assert await app.container.get(sdk.Connection, "spare") is spare
     assert "Connection labelled 'spare' goes on" in caplog.text
@@ -618,7 +618,7 @@ async def test_an_apps_module_that_changes_it_too_late(make, written, sdk, chang
         await app.container.get(sdk.Connection, "spare")
 
 
-async def test_a_plugin_that_loads_while_a_wrapped_one_is_built(make, written, sdk):
+async def test_a_module_that_loads_while_a_wrapped_one_is_built(make, written, sdk):
     rabbit = (
         RABBIT.replace("@provide\ndef", "@provide\nasync def")
         .replace("Iterator[C", "AsyncIterator[C")
@@ -634,23 +634,23 @@ def traced(connection: Connection) -> Connection:
     app = make(MANY + wrapped, rabbit)
     first = asyncio.create_task(app.container.get(sdk.Connection, "orders"))
     await asyncio.sleep(0.02)
-    app.load(written.load("more_plug", HEAD + "class Plug(Plugin): ...").Plug)
+    app.load(written.load("more_plug", HEAD + "class Plug(KubedModule): ...").Plug)
     second = await app.container.get(sdk.Connection, "orders")
     assert await first is second
     assert sdk.SEEN.count("open amqp://orders") == 1
 
 
-async def test_a_plugin_that_failed_to_load_leaves_no_names(make, written, sdk):
+async def test_a_module_that_failed_to_load_leaves_no_names(make, written, sdk):
     app = make("")
     broken = MORE.replace(
-        "class Plug(Plugin): ...",
-        "class Plug(Plugin):\n    def on_load(self):\n"
+        "class Plug(KubedModule): ...",
+        "class Plug(KubedModule):\n    def on_load(self):\n"
         "        self.container.names(Connection)\n"
         "        self.container.knows(called('spare'))\n        raise OSError",
     )
     with pytest.raises(OSError):
         app.load(written.load("broken_plug", HEAD + broken).Plug)
-    app.load(written.load("fine_plug", HEAD + "class Plug(Plugin): ...").Plug)
+    app.load(written.load("fine_plug", HEAD + "class Plug(KubedModule): ...").Plug)
     assert await app.container.all_names(sdk.Connection) == []
 
 
@@ -678,7 +678,7 @@ def tenants(): return {"a": "its"}
 async def test_two_containers_have_their_own(make, sdk):
     app = make()
     other = App("acme", file="acme.main", autoload=False)
-    for plug in app.plugins.loaded:
+    for plug in app.modules.loaded:
         other.load(plug)
     ours, theirs = [
         await box.get(sdk.Connection, "orders")

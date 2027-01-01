@@ -1,7 +1,7 @@
 """``record``: how a library keeps a thing of a type of its own, such as an endpoint.
 
 A decorator of the library calls it with what it made of a function. The thing is in the
-container under its type and a label, so plugins, layers, ``remove`` and ``move`` are
+container under its type and a label, so modules, layers, ``remove`` and ``move`` are
 what they are for everything else. ``container.records`` lists them.
 """
 

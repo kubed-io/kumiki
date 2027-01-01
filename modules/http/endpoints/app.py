@@ -55,7 +55,7 @@ def put_together(container: Container, **options: Any) -> Assembling:
 def _in_order(container: Container) -> list[Endpoint]:
     """The endpoints as they are tried: a more exact path first, since who writes
     ``/users/{id}`` may not know of a ``/users/me`` in another file. The app's own goes
-    before a plugin's, also when the two name a part of the path differently."""
+    before a module's, also when the two name a part of the path differently."""
     there = []
     for label, each, apps in container.records(Endpoint, use=True):
         # By the name that it has there: it may have been moved.

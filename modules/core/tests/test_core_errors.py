@@ -24,7 +24,7 @@ from kubed.core import (
     Unavailable,
     known,
 )
-from kubed.core.errors import BrokenPlugin, Missing, Miswired, TooLate
+from kubed.core.errors import BrokenExtension, Missing, Miswired, TooLate
 
 pytestmark = pytest.mark.unit
 
@@ -80,7 +80,7 @@ def test_it_says_its_message_and_never_its_detail():
         NoSuchKey("no key"),
         Careless(1, 2),
         Missing("gone", detail="here"),
-        BrokenPlugin("no"),
+        BrokenExtension("no"),
     ],
     ids=lambda error: type(error).__name__,
 )
@@ -101,7 +101,7 @@ def test_the_cores_own_are_still_the_builtins_that_they_were():
         Missing: LookupError,
         Miswired: TypeError,
         TooLate: RuntimeError,
-        BrokenPlugin: ImportError,
+        BrokenExtension: ImportError,
     }.items():
         assert issubclass(ours, SetupError)
         assert issubclass(ours, builtin)

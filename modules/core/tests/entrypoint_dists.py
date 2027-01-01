@@ -21,13 +21,13 @@ _FAKE = re.compile(r"^m[0-9a-f]{8}_")
 
 
 def dist(
-    root: Path, name: str, group: str, points: dict[str, str], **modules: str
+    root: Path, name: str, group: str, points: dict[str, str], **files: str
 ) -> str:
-    """Writes ``<name>-1.0.dist-info`` and the modules it names into ``root``.
+    """Writes ``<name>-1.0.dist-info`` and the files it names into ``root``.
 
-    ``points`` maps an entry's name to ``"module:attr"``, where a leading ``@`` in the module
-    stands for this call's prefix; ``modules`` maps a module name to its source. Returns that
-    prefix, which makes each module's name unique to this call.
+    ``points`` maps an entry's name to ``"file:attr"``, where a leading ``@`` in the file
+    stands for this call's prefix; ``files`` maps a file's name to its source. Returns that
+    prefix, which makes each file's name unique to this call.
     """
     tag = uuid.uuid4().hex[:8]
     info = root / f"{name.replace('-', '_')}-1.0.dist-info"
@@ -41,8 +41,8 @@ def dist(
     existing = info / "entry_points.txt"
     prior = existing.read_text() if existing.exists() else ""
     existing.write_text(prior + "\n".join(lines) + "\n")
-    for module, source in modules.items():
-        (root / f"m{tag}_{module}.py").write_text(textwrap.dedent(source))
+    for file, source in files.items():
+        (root / f"m{tag}_{file}.py").write_text(textwrap.dedent(source))
     return f"m{tag}_"
 
 
@@ -53,8 +53,8 @@ def installed(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
 
 
 @pytest.fixture
-def fake_modules() -> Iterator[None]:
-    """Forgets every fake module a test imported, so none leaks into the next."""
+def fake_files() -> Iterator[None]:
+    """Forgets every fake file a test imported, so none leaks into the next."""
     yield
     for name in [n for n in sys.modules if _FAKE.match(n)]:
         del sys.modules[name]

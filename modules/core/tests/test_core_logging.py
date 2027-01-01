@@ -22,7 +22,7 @@ HEAD = """
 import logging
 from typing import Annotated
 from kubed.core import (
-    App, Config, Field, Label, Logging, Plugin, Property, Server, Unavailable, before,
+    App, Config, Field, Label, Logging, KubedModule, Property, Server, Unavailable, before,
     command, config, hold, key, provide, quiet, remove, worker,
 )
 log = logging.getLogger("acme.poll")
@@ -40,11 +40,11 @@ def nothing_set(monkeypatch):
 
 @pytest.fixture
 def make(written):
-    def make(source: str, **plugins: str) -> App:
+    def make(source: str, **modules: str) -> App:
         sys.modules.pop("acme.main", None)
         written.load("acme.main", HEAD + source)
         app = App("acme", file="acme.main", autoload=False, version="1.2")
-        for each, its in plugins.items():
+        for each, its in modules.items():
             app.load(written.load(each, HEAD + its).Plug)
         return app
 
@@ -55,8 +55,8 @@ def make(written):
 def said(make, capsys):
     """The lines that a command ``go`` with this body logs, without their times."""
 
-    def said(body: str, *words: str, before: str = "", **plugins: str) -> list[str]:
-        app = make(f"{before}\n@command\ndef go():\n    {body}\n", **plugins)
+    def said(body: str, *words: str, before: str = "", **modules: str) -> list[str]:
+        app = make(f"{before}\n@command\ndef go():\n    {body}\n", **modules)
         assert app.run("go", *words) == 0
         lines = capsys.readouterr().err.splitlines()
         return [re.sub(f"^{TIME} ", "", line) for line in lines]
@@ -331,7 +331,7 @@ def test_a_class_raises_what_the_place_says_and_never_lowers_it():
 # --- Whose it is ------------------------------------------------------------------------
 
 
-def test_an_apps_own_section_and_a_plugins(said):
+def test_an_apps_own_section_and_a_modules(said):
     own = """
 @config("logging")
 class Own(Logging):
@@ -339,12 +339,14 @@ class Own(Logging):
 """
     assert "DEBUG acme.poll: d" in said(THREE, before=own)
     assert "DEBUG acme.poll: d" not in said(THREE, "--log-level", "INFO", before=own)
-    assert "DEBUG acme.poll: d" in said(THREE, plug=own + "class Plug(Plugin): ...")
+    assert "DEBUG acme.poll: d" in said(
+        THREE, plug=own + "class Plug(KubedModule): ..."
+    )
 
 
 def test_one_that_is_no_key_but_made(said):
     plug = """
-class Plug(Plugin):
+class Plug(KubedModule):
     @provide(symbol=Annotated[Property, Label("logging")])
     def quieter(self): return Logging(level="warning")
 """
@@ -353,9 +355,9 @@ class Plug(Plugin):
     ]
 
 
-def test_what_a_plugin_logs_while_it_is_loaded(written, capsys, make):
+def test_what_a_module_logs_while_it_is_loaded(written, capsys, make):
     source = """
-class Plug(Plugin):
+class Plug(KubedModule):
     def on_load(self): log.info("loading"); quiet("noisy")
 @config("logging")
 class Own(Logging):
@@ -365,7 +367,7 @@ class Own(Logging):
         "@command\ndef go(): log.info('ran'); logging.getLogger('noisy').info('x')"
     )
     written.load("plug", HEAD + source)
-    app.plugins.load_all = lambda: app.load(sys.modules["plug"].Plug)
+    app.modules.load_all = lambda: app.load(sys.modules["plug"].Plug)
     app.autoload = True
     app.run("go")
     first, second = capsys.readouterr().err.splitlines()

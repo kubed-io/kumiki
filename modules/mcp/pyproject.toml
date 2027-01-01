@@ -86,8 +86,8 @@ Repository = "https://github.com/kubed-io/kumiki"
 Issues = "https://github.com/kubed-io/kumiki/issues"
 Changelog = "https://github.com/kubed-io/kumiki/blob/main/modules/mcp/CHANGELOG.md"
 
-[project.entry-points."plugins.kubed.io"]
-mcp = "kubed.mcp.plugin:McpPlugin"
+[project.entry-points."modules.kubed.io"]
+mcp = "kubed.mcp.module:McpModule"
 
 [project.entry-points."loaders.mcp.kubed.io"]
 file = "kubed.mcp.plugins.loaders:LocalLoader"

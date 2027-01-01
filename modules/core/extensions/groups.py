@@ -21,7 +21,7 @@ from typing import (
     get_origin,
 )
 
-from ..errors import BrokenPlugin, Missing, Miswired
+from ..errors import BrokenExtension, Missing, Miswired
 
 if TYPE_CHECKING:
     from ..container import Container
@@ -111,7 +111,7 @@ class Group:
             obj = point.load()
         except Exception as error:  # noqa: BLE001 - reported with its cause
             self._fail(
-                BrokenPlugin, name, _dist(point), "failed to import", cause=error
+                BrokenExtension, name, _dist(point), "failed to import", cause=error
             )
         self._loaded[name] = self._check(name, obj, _dist(point))
         return self._loaded[name]

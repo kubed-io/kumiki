@@ -46,11 +46,12 @@ def test_it_is_a_key_like_any_other(written, capsys, monkeypatch):
 
 def test_the_apps_own_replaces_it(written, capsys):
     written.load(
-        "plug.plugin", MAIN + "from kubed.core import Plugin\nclass P(Plugin): ..."
+        "plug.module",
+        MAIN + "from kubed.core import KubedModule\nclass P(KubedModule): ...",
     )
     own = """
-        from kubed.core import Config, Field, Plugin, Property, command, config
-        from plug.plugin import P
+        from kubed.core import Config, Field, KubedModule, Property, command, config
+        from plug.module import P
         @config("broker")
         class Mine(Config):
             url: str = Field("mine", env="BROKER_URL", arg="--broker-url")

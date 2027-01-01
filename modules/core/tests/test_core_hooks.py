@@ -232,7 +232,7 @@ async def test_the_layer_gives_the_order_and_not_the_loading(
     assert (expected[::-1] if moment == "Stopping" else expected) == sdk.SEEN
 
 
-async def test_a_plugin_that_a_hook_loads_still_comes_before_the_app(written, sdk):
+async def test_a_module_that_a_hook_loads_still_comes_before_the_app(written, sdk):
     written.write("plug", HEAD + says("plug"))
     written.load("acme_app.main", HEAD + says("app"))
     container = Container(app="acme_app")
@@ -245,7 +245,7 @@ async def test_a_plugin_that_a_hook_loads_still_comes_before_the_app(written, sd
     assert sdk.SEEN == ["plug", "app"]
 
 
-async def test_a_module_that_is_loaded_again_hooks_once(written, sdk):
+async def test_a_file_that_is_loaded_again_hooks_once(written, sdk):
     importlib.reload(written.load("plug", HEAD + says("plug")))
     await Container().tell(sdk.Listening(1))
     assert sdk.SEEN == ["plug"]

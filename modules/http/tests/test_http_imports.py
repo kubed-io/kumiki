@@ -18,7 +18,7 @@ def _run(code: str) -> None:
     assert done.returncode == 0, done.stderr
 
 
-def test_no_file_of_the_module_loads_mcp() -> None:
+def test_no_file_of_the_library_loads_mcp() -> None:
     _run(
         "import importlib, pkgutil, sys\n"
         "import kubed.http\n"

@@ -16,20 +16,20 @@ from kubed.mcp import McpPrompt, McpResource, McpTool, put_in
 
 pytestmark = pytest.mark.unit
 
-PLUGIN = """
+MODULE = """
 from kubed import mcp
-from kubed.core import Plugin
+from kubed.core import KubedModule
 @mcp.tool
-def shared() -> str: return "the plugin's"
+def shared() -> str: return "the module's"
 @mcp.tool
 async def alone() -> str: return "alone"
 @mcp.resource("user://{name}")
-def user(name: str) -> str: return f"the plugin's {name}"
+def user(name: str) -> str: return f"the module's {name}"
 @mcp.resource("user://me/{part}")
 def me(part: str) -> str: return f"my {part}"
 @mcp.prompt
-def plan() -> str: return "the plugin's"
-class Plug(Plugin): ...
+def plan() -> str: return "the module's"
+class Plug(KubedModule): ...
 """
 APP = """
 from kubed import mcp
@@ -47,8 +47,8 @@ def registered(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def make(written):
-    """The container of an app of ``source``, with the plugin if it is loaded."""
-    plug = written.load("plug.plugin", PLUGIN).Plug
+    """The container of an app of ``source``, with the module if it is loaded."""
+    plug = written.load("plug.module", MODULE).Plug
 
     def make(source: str = "", *, loaded: bool = True) -> Container:
         written.load("acme.main", APP + source)
@@ -67,7 +67,7 @@ async def tools(container: Container) -> dict[str, str]:
         return {name: (await client.call_tool(name)).data for name in names}
 
 
-async def test_a_plugins_count_where_it_is_loaded_and_the_apps_go_first(make):
+async def test_a_modules_count_where_it_is_loaded_and_the_apps_go_first(make):
     assert await tools(make(loaded=False)) == {"shared": "the app's"}
     assert await tools(make()) == {"alone": "alone", "shared": "the app's"}
 
@@ -83,18 +83,18 @@ async def test_one_is_removed_and_one_is_moved(make):
         assert (await client.call_tool("moved")).data == "alone"
         assert await client.list_prompts() == []
         (read,) = await client.read_resource("person://bob")
-    assert read.text == "the plugin's bob"
+    assert read.text == "the module's bob"
 
 
 async def test_what_is_in_a_server_can_not_be_removed_any_more(make):
     container = make()
     put_in(container, FastMCP("t"))
-    with pytest.raises(KubedError, match=r"built already, from plug\.plugin\.alone"):
+    with pytest.raises(KubedError, match=r"built already, from plug\.module\.alone"):
         container.remove(McpTool, "alone")
 
 
 async def test_a_more_exact_uri_goes_first_in_whatever_file_it_is(make):
-    """The app's is ``user://{who}/{part}``, and the plugin's ``user://me/{part}``."""
+    """The app's is ``user://{who}/{part}``, and the module's ``user://me/{part}``."""
     async with Client(put_in(make(), FastMCP("t"))) as client:
         (mine,) = await client.read_resource("user://me/card")
         (bobs,) = await client.read_resource("user://bob/card")

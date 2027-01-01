@@ -70,7 +70,7 @@ def reference(scheme: str) -> Callable[[F], F]:
         check_called_once(function, "@reference")
         if "." in getattr(function, "__qualname__", "."):
             raise TypeError(
-                f"{place_of(function)} isn't a function of a module, and @reference is "
+                f"{place_of(function)} isn't a function of a file, and @reference is "
                 "for one: what it works on is a parameter of it"
             )
         first = next(iter(signature_of(function).parameters.values()), None)

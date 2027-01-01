@@ -106,7 +106,7 @@ async def test_an_error_in_building_it_is_still_an_error():
         c.build_now(asking(Redis | None, None))
 
 
-async def test_two_plugins_that_clash_over_it_are_still_an_error(written):
+async def test_two_modules_that_clash_over_it_are_still_an_error(written):
     sdk = written.load("acme_sdk", "class Client: ...")
     for name in ("acme_one", "acme_two"):
         written.load(
@@ -119,11 +119,11 @@ async def test_two_plugins_that_clash_over_it_are_still_an_error(written):
             def client() -> Client: return Client()
             """,
         )
-    with pytest.raises(LookupError, match=r"more than one plugin.*acme_one.*acme_two"):
+    with pytest.raises(LookupError, match=r"more than one module.*acme_one.*acme_two"):
         await Container().call(asking(sdk.Client | None, None))
 
 
-async def test_a_plugin_that_is_only_installed_fills_it(written):
+async def test_a_module_that_is_only_installed_fills_it(written):
     sdk = written.load("acme_sdk", "class Client: ...")
     written.load(
         "acme_plug",

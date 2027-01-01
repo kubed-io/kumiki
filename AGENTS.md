@@ -2,19 +2,19 @@
 
 Agent context for Kumiki. Read this before working in this repository.
 
-Kumiki is a Python framework for kubed-io apps. The modules began as a copy of quick-mcp, and are being
+Kumiki is a Python framework for kubed-io apps. Its libraries began as a copy of quick-mcp, and are being
 rebuilt part by part, in the order that [the plan](docs/superpowers/plans/2026-12-29-kumiki.md#the-order-of-the-rebuild)
 gives. Don't start on a part unless the maintainer asks.
 
-## The modules
+## The libraries
 
-[CONTRIBUTING.md](CONTRIBUTING.md) says how to run the tests, how a module is laid out and how to add
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to run the tests, how a library is laid out and how to add
 one.
 
-| Module | Import | Holds |
+| Library | Import | Holds |
 | --- | --- | --- |
 | `modules/config` | `kubed.config` | the config loader, from quick-mcp |
-| `modules/core` | `kubed.core` | the container, hooks, the extension points, and `App`, which runs an app and stops it |
+| `modules/core` | `kubed.core` | the container, hooks, the modules that an app loads, and `App`, which runs an app and stops it |
 | `modules/devtools` | `kubed.devtools` | the dev tools, and the MCP server that serves [`plugin/`](plugin) |
 | `modules/http` | `kubed.http` | endpoints on FastAPI, the server for them and the answers to errors; and from quick-mcp routes' records, their OpenAPI document and the probes |
 | `modules/server` | `kubed.server` | the server section and the record of a stop, from quick-mcp |
@@ -30,7 +30,7 @@ one.
 - [The plan](docs/superpowers/plans/2026-12-29-kumiki.md): why, what is open and what comes next.
 - [The questions](docs/superpowers/plans/questions.md): what waits for the maintainer. Put a question there,
   not only in a chat. When one is answered, follow the steps at the top of that page.
-- [What it looks like](docs/What-It-Looks-Like.md): a plugin and an app.
+- [What it looks like](docs/What-It-Looks-Like.md): a module and an app.
 
 ## The docs
 

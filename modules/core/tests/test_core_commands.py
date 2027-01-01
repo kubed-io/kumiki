@@ -346,7 +346,7 @@ def test_what_an_input_allows_is_checked(make):
         app.run("one", "-n", "3")
 
 
-def test_only_the_plugin_that_the_words_name_is_loaded(written, make, tmp_path):
+def test_only_the_module_that_the_words_name_is_loaded(written, make, tmp_path):
     for name in ("service", "taskdef"):
         body = f"class It:\n    @command\n    def find(self): return {name!r}\n"
         written.write(f"plug_{name}", HEAD + body)

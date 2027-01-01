@@ -15,7 +15,7 @@ from typing import Annotated
 from kubed.config import Field
 from kubed.core import (
     App, Arguments, Command, CommandEnded, CommandStarting, Container, KubedError, Label,
-    Plugin, Plugins, after, before, command, commands, provide,
+    KubedModule, Modules, after, before, command, commands, provide,
 )
 SEEN = []
 NAME = Annotated[str, Field(arg="name")]
@@ -125,29 +125,29 @@ from kubed.core import known
 
 def test_an_app_makes_its_own_phases(make):
     app, module = make("""
-class Extra(Plugin):
+class Extra(KubedModule):
     def on_load(self): SEEN.append("loaded")
 @command
-def init(plugins: Plugins): plugins.load(Extra)
+def init(modules: Modules): modules.load(Extra)
 @before("init")
 def early(): SEEN.append("before init")
 """)
     assert app.run("init") == 0
     assert app.run("start") == 0
-    assert module.Extra in app.plugins.loaded  # what is loaded stays from run to run
+    assert module.Extra in app.modules.loaded  # what is loaded stays from run to run
     assert module.SEEN == ["before init", "loaded", "opened", "start", "closed"]
 
 
 def test_one_before_can_bring_what_the_command_needs(make, written):
     app, module = make("""
 class Tool: ...
-class Brings(Plugin):
+class Brings(KubedModule):
     @provide
     def tool(self) -> Tool: return Tool()
 @command
 def use(tool: Tool): SEEN.append(type(tool).__name__)
 @before(use)
-def bring(plugins: Plugins): plugins.load(Brings)
+def bring(modules: Modules): modules.load(Brings)
 """)
     assert app.run("use") == 0
     assert module.SEEN == ["Tool"]
@@ -167,9 +167,9 @@ def told(at: CommandStarting): SEEN.append(at.command)
     assert [each for each in module.SEEN if each in names] == names
 
 
-def test_the_methods_of_a_plugin_can_be_hooks(make):
+def test_the_methods_of_a_module_can_be_hooks(make):
     app, module = make("""
-class Watch(Plugin):
+class Watch(KubedModule):
     @before("start")
     def one(self): SEEN.append("before")
     @after()

@@ -114,7 +114,7 @@ def test_without_a_key_there_are_no_global_flags(make, capsys):
     assert capsys.readouterr().out == "usage: acme idle\n"
 
 
-def test_the_keys_of_plugins_and_of_what_the_words_lead_to(make, tmp_path, capsys):
+def test_the_keys_of_modules_and_of_what_the_words_lead_to(make, tmp_path, capsys):
     dist(
         tmp_path,
         "tools",

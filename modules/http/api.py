@@ -1,6 +1,6 @@
 """``@api.get`` and the others: they record a function, and load no FastAPI.
 
-A command that never serves imports the same modules as the server does, so FastAPI is
+A command that never serves imports the same files as the server does, so FastAPI is
 loaded when an app is made and not here.
 """
 

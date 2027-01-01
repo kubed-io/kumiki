@@ -1,7 +1,7 @@
 """``key`` and ``@config``: what declares a top-level key of the config.
 
 A key is a thing in the container like any other. It is of the type ``Property``, and
-its name is the label, so layers, plugins, ``remove`` and ``move`` are what they are for
+its name is the label, so layers, modules, ``remove`` and ``move`` are what they are for
 everything else. It is read when it is first asked for. ``kubed.config`` does that, and
 is only imported once a key is declared.
 """
@@ -95,7 +95,7 @@ def check_the_top(caller: Any, said: str, name: str) -> None:
     if caller.f_code.co_name != "<module>":
         # It would stay for every app in the process, each time the function runs.
         raise TypeError(
-            f"{said} is for the top of a module, and the config key {name!r} is "
+            f"{said} is for the top of a file, and the config key {name!r} is "
             f"declared in {caller.f_code.co_name}"
         )
 
@@ -194,7 +194,7 @@ class KeyFile:
         self._said = False
 
     def warn(self, known: Iterable[str], moved: Callable[[str], str]) -> None:
-        """Says once which of its names are no key. A key that a plugin brings is known
+        """Says once which of its names are no key. A key that a module brings is known
         when that is loaded, so it is said when what loads any has had its turn."""
         from kubed.config import ConfigError, unknown_keys
 

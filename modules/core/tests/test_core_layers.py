@@ -1,4 +1,4 @@
-"""The app before a plugin before the core, and too late (RULE-29, 30, 35)."""
+"""The app before a module before the core, and too late (RULE-29, 30, 35)."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def Client(written):
 
 @pytest.fixture
 def fill(written, Client):
-    """Loads a module of that name which fills ``Client``."""
+    """Loads a file of that name which fills ``Client``."""
     return lambda name, source=FILLS: written.load(name, source)
 
 
@@ -42,7 +42,7 @@ async def of(c: Container, key) -> str:
 
 
 @pytest.mark.parametrize("app_first", [True, False])
-async def test_the_app_replaces_a_plugin(fill, Client, app_first):
+async def test_the_app_replaces_a_module(fill, Client, app_first):
     names = ["acme_app.clients", "acme_plug"]
     for name in names if app_first else names[::-1]:
         fill(name)
@@ -62,23 +62,23 @@ async def test_main_is_the_apps(fill, Client, monkeypatch):
     code = "from acme_sdk import Client\n@provide\ndef c() -> Client: return Client('main')"
     exec(code, main.__dict__ | {"__name__": "__main__"})
     assert await of(Container(app="acme_app"), Client) == "main"
-    with pytest.raises(LookupError, match="more than one plugin"):
+    with pytest.raises(LookupError, match="more than one module"):
         await Container().resolve(Client)
 
 
-async def test_a_plugin_replaces_the_cores(fill, Client, monkeypatch):
+async def test_a_module_replaces_the_cores(fill, Client, monkeypatch):
     core = fill("acme_core")
     code = "@provide\ndef c() -> Client: return Client('core')"
-    exec(code, core.__dict__ | {"__name__": "kubed.core.plugin"})
+    exec(code, core.__dict__ | {"__name__": "kubed.core.module"})
     assert await of(Container(), Client) == "acme_core"
 
 
-async def test_the_cores_own_is_there_without_a_plugin(fill, Client):
+async def test_the_cores_own_is_there_without_a_module(fill, Client):
     core = fill(
         "acme_core", "from acme_sdk import Client\nfrom kubed.core import provide"
     )
     code = "@provide\ndef c() -> Client: return Client('core')"
-    exec(code, core.__dict__ | {"__name__": "kubed.core.plugin"})
+    exec(code, core.__dict__ | {"__name__": "kubed.core.module"})
     assert await of(Container(app="acme_app"), Client) == "core"
 
 
@@ -93,7 +93,7 @@ async def test_the_containers_own_replaces_the_apps(fill, Client):
 
 
 async def test_a_layer_is_looked_at_for_each_symbol(fill, Client):
-    """The app's labelled one doesn't replace the plugin's default."""
+    """The app's labelled one doesn't replace the module's default."""
     fill("acme_plug")
     fill(
         "acme_app",
@@ -112,14 +112,14 @@ async def test_a_layer_is_looked_at_for_each_symbol(fill, Client):
     assert await of(c, Annotated[Client, Label("cache")]) == "cache"
 
 
-async def test_two_plugins_are_refused_when_asked_for(fill, Client):
+async def test_two_modules_are_refused_when_asked_for(fill, Client):
     fill("acme_one")
     fill("acme_two")
     c = Container(app="acme_app")
     with pytest.raises(LookupError) as failed:
         await c.resolve(Client)
     said = str(failed.value)
-    assert "more than one plugin" in said
+    assert "more than one module" in said
     for name in ("acme_one", "acme_two"):
         assert f"{name}.client (" in said and f"{name}.py:5)" in said
     fill("acme_app")
@@ -166,7 +166,7 @@ async def test_an_app_that_comes_late_is_found_when_it_is_asked_for_again(
     assert "acme_plug.client (" in said and "acme_app.client (" in said
 
 
-async def test_a_second_plugin_that_comes_late_breaks_nobody(fill, Client, caplog):
+async def test_a_second_module_that_comes_late_breaks_nobody(fill, Client, caplog):
     """What is in use goes on, and says so once. A new container is refused."""
     fill("acme_one")
     c = Container()
@@ -175,12 +175,12 @@ async def test_a_second_plugin_that_comes_late_breaks_nobody(fill, Client, caplo
     assert await c.resolve(Client) is first
     assert await c.resolve(Client) is first
     (said,) = [r.getMessage() for r in caplog.records if r.name == "kubed.core"]
-    assert "Client goes on" in said and "more than one plugin" in said
-    with pytest.raises(LookupError, match="more than one plugin"):
+    assert "Client goes on" in said and "more than one module" in said
+    with pytest.raises(LookupError, match="more than one module"):
         await Container().resolve(Client)
 
 
-async def test_a_late_plugin_that_loses_changes_nothing(fill, Client):
+async def test_a_late_module_that_loses_changes_nothing(fill, Client):
     fill("acme_app")
     c = Container(app="acme_app")
     first = await c.resolve(Client)

@@ -1,4 +1,4 @@
-"""A value of the config that stands for another one, which a plugin's client finds."""
+"""A value of the config that stands for another one, which a module's client finds."""
 
 # ruff: noqa: F401, F811 - the fixtures are those of test_core_keys
 
@@ -47,7 +47,7 @@ OP = (
     + """
 import asyncio
 from collections.abc import AsyncIterator
-class Plug(Plugin): ...
+class Plug(KubedModule): ...
 VAULT = {"op://v/a": "s3cret-a", "op://v/b": "s3cret-b"}
 @config("onepassword")
 class OpConfig(Config):
@@ -90,7 +90,7 @@ def in_full(error: KubedError) -> str:
 
 @pytest.fixture
 def op(make, monkeypatch):
-    """An app with a database, and the plugin that answers ``op://``."""
+    """An app with a database, and the module that answers ``op://``."""
 
     def op(more: str = "", plug: str = OP, **env: str) -> Any:
         for name, text in env.items():
@@ -162,7 +162,7 @@ async def test_each_reference_is_asked_for_once_and_the_client_is_shared(op):
 )
 async def test_what_can_answer(op, answer):
     app, _ = op(
-        plug=MORE + "class Plug(Plugin): ...\n@reference('op')\n" + answer,
+        plug=MORE + "class Plug(KubedModule): ...\n@reference('op')\n" + answer,
         DB_PASSWORD="op://v/a",
     )
     assert (await value(app, "db")).password.get_secret_value() == "xa"
@@ -232,7 +232,7 @@ async def test_a_scheme_that_nobody_answers(op):
     assert plug.SEEN == []  # and nobody signed in for the other one
 
 
-async def test_it_names_the_plugins_that_are_not_loaded(make, written, monkeypatch):
+async def test_it_names_the_modules_that_are_not_loaded(make, written, monkeypatch):
     monkeypatch.setenv("DB_PASSWORD", "op://v/a")
     app, _ = make(DB)
     app.container.meanings.unloaded = lambda: ["onepassword", "vault"]
@@ -262,10 +262,10 @@ async def test_one_that_was_removed_says_so(op):
         await value(app, "db")
 
 
-async def test_two_plugins_for_one_scheme(op, written):
+async def test_two_modules_for_one_scheme(op, written):
     app, _ = op(DB_PASSWORD="op://v/a")
     app.load(written.load("second", HEAD + OP).Plug)
-    with pytest.raises(Missing, match="more than one plugin fills") as failed:
+    with pytest.raises(Missing, match="more than one module fills") as failed:
         await value(app, "db")
     assert "for db.password (env DB_PASSWORD): op://v/a" in in_full(failed.value)
 
@@ -305,7 +305,7 @@ def vault(uri, vault: Property[VaultConfig]): return "x"
 
 async def test_who_answers_asks_by_hand_for_the_key_itself(op):
     plug = (
-        "class Plug(Plugin): ...\n@reference('op')\nasync def op(uri, box: Container):\n"
+        "class Plug(KubedModule): ...\n@reference('op')\nasync def op(uri, box: Container):\n"
         "    return (await box.get(Property, 'db')).user"
     )
     app, _ = op(plug=MORE + plug, DB_PASSWORD="op://v/a")
@@ -499,7 +499,7 @@ async def test_code_asks_for_a_uri(op, tmp_path):
         ("@reference('op')\ndef f(*, uri): ...", "no first parameter"),
         ("@reference('op')\nclass A: ...", "takes a function"),
         ("@reference('op')\ndef f(uri): yield", "yields"),
-        ("class A:\n    @reference('op')\n    def f(self, uri): ...", "of a module"),
+        ("class A:\n    @reference('op')\n    def f(self, uri): ...", "of a file"),
     ],
 )
 def test_a_wrong_one_is_said_at_import(written, line, said):

@@ -18,7 +18,7 @@ pytestmark = pytest.mark.unit
 OP = """
 from kubed.core import reference
 from pydantic import SecretStr
-class Plug(Plugin): ...
+class Plug(KubedModule): ...
 key("token", SecretStr)
 class Client: ...
 @provide
@@ -30,8 +30,8 @@ def op(uri, client: Client): raise RuntimeError("it was asked")
 
 @pytest.fixture
 def schema(make, capsys):
-    def schema(source: str = "", *words: str, **plugins: str):
-        app, _ = make(source, **plugins)
+    def schema(source: str = "", *words: str, **modules: str):
+        app, _ = make(source, **modules)
         assert app.run("schema", *words) == 0
         read = [str(each) for each in app.container.built]
         assert not [each for each in read if "Property" in each]
@@ -68,7 +68,7 @@ def test_it_is_of_what_counts(schema):
         "key('name', int, 1)",
         plug=RABBIT,
         op=OP,
-        other="class Plug(Plugin): ...\nkey('name', str, 'x')",
+        other="class Plug(KubedModule): ...\nkey('name', str, 'x')",
     )["properties"]
     assert set(keys) == {"$schema", "broker", "name"}
     assert keys["broker"]["properties"]["url"]["env"] == "BROKER_URL"
@@ -80,9 +80,9 @@ def test_an_app_without_a_key(schema):
 
 
 def test_what_cannot_be_one_schema(make):
-    plug = "class Plug(Plugin): ...\nkey('name', str, 'x')\n"
+    plug = "class Plug(KubedModule): ...\nkey('name', str, 'x')\n"
     app, _ = make(one=plug, two=plug)
-    with pytest.raises(Missing, match="more than one plugin"):
+    with pytest.raises(Missing, match="more than one module"):
         app.run("schema")
     app, _ = make("key('a', str, '', env='X')\nkey('b', str, '', env='X')", name="b")
     with pytest.raises(Miswired, match="env var X"):

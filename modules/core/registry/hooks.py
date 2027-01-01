@@ -20,7 +20,7 @@ Names = frozenset[str] | None
 
 MARK = "__kubed_hooks__"  # on a method: its moments, each with its number and commands
 
-_NUMBERS = itertools.count()  # within a module, the order that it is written in
+_NUMBERS = itertools.count()  # within a file, the order that it is written in
 
 
 class Hook(Recorded):
@@ -66,7 +66,7 @@ def hooked(moment: type, names: Names, said: str) -> Callable[[T], T]:
         if not hasattr(inner, "__qualname__") or outer.endswith("<locals>"):
             raise TypeError(
                 f"{name_of(inner)} is defined inside a function, and {said} is for "
-                "what a module or a class defines: use container.hook(...) for it"
+                "what a file or a class defines: use container.hook(...) for it"
             )
         if outer:
             marks = (*vars(inner).get(MARK, ()), (moment, next(_NUMBERS), names))

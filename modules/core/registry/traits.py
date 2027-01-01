@@ -3,7 +3,7 @@
 A trait is a class that is handed its host's object, and says by an interface what it
 needs of it: ``def __init__(self, of: Host[Resource])``. ``@traits`` gives its public
 methods to a class, commands and others, so that the class has them as its own. An app
-and a plugin define their own traits. The core has none.
+and a module define their own traits. The core has none.
 """
 
 from __future__ import annotations
@@ -133,7 +133,7 @@ def _found(cls: type, trait: type) -> type | None:
 
 
 def with_traits() -> list[type]:
-    """The classes that have any, and what extends them, each as its module has it now:
+    """The classes that have any, and what extends them, each as its file has it now:
     ``@dataclass(slots=True)`` makes another class of the one that it is given."""
     left = [each.function for each in list(registry.TRAITED) if each.live]
     found: dict[type, None] = {}

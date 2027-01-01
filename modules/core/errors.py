@@ -1,6 +1,6 @@
 """The errors that somebody foresaw. Whatever else is raised is a bug.
 
-An app and a plugin extend a kind, and raise and catch it as any other error. Nothing is
+An app and a module extend a kind, and raise and catch it as any other error. Nothing is
 registered. Each edge has a table of its own, from a kind to its answer.
 """
 
@@ -123,8 +123,9 @@ class TooLate(SetupError, RuntimeError):
     """It is in use already, and can't become something else."""
 
 
-class BrokenPlugin(SetupError, ImportError):
-    """A plugin is installed, and can't be imported."""
+class BrokenExtension(SetupError, ImportError):
+    """A module, or what an installed package names in a ``Group``, can't be
+    imported."""
 
 
 def known(error: BaseException) -> list[KubedError]:

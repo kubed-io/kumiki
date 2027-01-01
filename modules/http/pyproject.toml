@@ -43,8 +43,8 @@ dependencies = [
   "anyio>=4.9,<4.17",
 ]
 
-[project.entry-points."plugins.kubed.io"]
-http = "kubed.http.plugin:HttpPlugin"
+[project.entry-points."modules.kubed.io"]
+http = "kubed.http.module:HttpModule"
 
 [build-system]
 requires = ["setuptools>=77.0.3", "setuptools_scm[toml]>=8"]

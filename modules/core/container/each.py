@@ -32,7 +32,7 @@ from ..registry.symbols import (
     type_of,
 )
 from ..registry.traits import make
-from .changes import APP, PLUGIN, Traced
+from .changes import APP, MODULE, Traced
 
 if TYPE_CHECKING:
     from .container import Container
@@ -58,7 +58,7 @@ class _Given:
 
     def __init__(self, each: Each, symbol: Any) -> None:
         self.each, self.symbol = each, symbol
-        self.made, self.module, self.place = each.made, each.module, each.place
+        self.made, self.file, self.place = each.made, each.file, each.place
 
     def read(self) -> Any:
         return self.symbol
@@ -127,7 +127,7 @@ class Eaches:
                 if isinstance(each, Each) and each.live:
                     there.setdefault(each.kind, []).append(each)
             for some in there.values():
-                some.sort(key=lambda each: self.meanings.place(each.module))
+                some.sort(key=lambda each: self.meanings.place(each.file))
             self._there = state, there
         there = self._there[1]
         return there.get(bare, []) if there else []
@@ -172,7 +172,7 @@ class Eaches:
     def _pattern(self, bare: Any) -> Recipe:
         """What makes the one without a label, or made it before that was moved. What
         takes nothing, or another of the type, only says which one the type alone stands
-        for. So an app can do that, and a plugin's still makes the others."""
+        for. So an app can do that, and a module's still makes the others."""
         meanings = self.meanings
         own = meanings.recipes.get(bare)
         if own is not None and _takes(own.factory, bare):
@@ -221,13 +221,13 @@ class Eaches:
         else:
             theirs = {kind: symbol for _, kind, symbol in meanings._theirs}
             ranked = {
-                (meanings.layer(each.module), each.default): each
+                (meanings.layer(each.file), each.default): each
                 for each in eaches
                 if each.default is not None
             }
             rank = max((rank for rank, _ in ranked), default=-1)
-            if bare in theirs and rank <= PLUGIN:
-                rank, named = PLUGIN, theirs[bare]
+            if bare in theirs and rank <= MODULE:
+                rank, named = MODULE, theirs[bare]
             elif not ranked:
                 return None
             else:
@@ -299,7 +299,7 @@ async def settings_of(
     container: Container, one: One, path: tuple[Any, ...]
 ) -> dict[str, Any]:
     """The parameter of the pattern that gets the settings of ``one``, and those. The
-    app's are looked at first, and a plugin's only when it has none of that name."""
+    app's are looked at first, and a module's only when it has none of that name."""
     meanings, kind = container.meanings, type_of(one.symbol)
     for _, layer in groupby(
         sorted(one.ways, key=meanings._rank, reverse=True), key=meanings._rank

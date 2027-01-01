@@ -22,14 +22,14 @@ def tool(function):
     record(Tool(function.__name__, function), function.__name__, function)
     return function
 """
-PLUGIN = """
-from kubed.core import Plugin
+MODULE = """
+from kubed.core import KubedModule
 from toolkit import tool
 @tool
-def shared(): return "the plugin's"
+def shared(): return "the module's"
 @tool
 async def alone(): ...
-class Plug(Plugin): ...
+class Plug(KubedModule): ...
 """
 APP = """
 from kubed.core import move, remove
@@ -43,9 +43,9 @@ def shared(needed: Needed): return "the app's"
 
 @pytest.fixture
 def make(written):
-    """An app of ``source``, with what ``Tool`` is, and the plugin if it is loaded."""
+    """An app of ``source``, with what ``Tool`` is, and the module if it is loaded."""
     tool = written.load("toolkit", LIBRARY).Tool
-    plug = written.load("plug.plugin", PLUGIN).Plug
+    plug = written.load("plug.module", MODULE).Plug
 
     def make(source: str = "", *, loaded: bool = True):
         written.load("acme.main", APP + source)
@@ -65,11 +65,11 @@ def test_they_are_listed_with_whose_they_are_and_nothing_is_built(make):
     container, tool = make()
     assert listed(container, tool) == [("alone", False), ("shared", True)]
     shared = container.records(tool)[1].thing
-    assert shared.function.__module__ == "acme.main"  # it goes before the plugin's
+    assert shared.function.__module__ == "acme.main"  # it goes before the module's
     assert not container.built
 
 
-def test_a_plugins_count_where_it_is_loaded(make):
+def test_a_modules_count_where_it_is_loaded(make):
     container, tool = make(loaded=False)
     assert listed(container, tool) == [("shared", True)]
 
@@ -82,7 +82,7 @@ async def test_it_is_got_as_anything_else_is(make):
 
 def test_what_is_removed_and_moved_is_listed_as_it_is_now(make):
     container, tool = make("remove(Tool, 'alone')\nmove(Tool, 'shared', 'ours')")
-    # The plugin's has another name by now, and so the app's own replaces nothing.
+    # The module's has another name by now, and so the app's own replaces nothing.
     assert listed(container, tool) == [("ours", True), ("shared", True)]
 
     container.move(tool, "shared", "again")  # to list them doesn't hold them
@@ -99,7 +99,7 @@ def test_what_the_app_moves_is_its_own_there(make):
 def test_whoever_uses_them_is_not_left_with_one_that_is_gone(make):
     container, tool = make()
     container.records(tool, use=True)
-    with pytest.raises(KubedError, match=r"built already, from plug\.plugin\.alone \("):
+    with pytest.raises(KubedError, match=r"built already, from plug\.module\.alone \("):
         container.remove(tool, "alone")
 
 
@@ -165,7 +165,7 @@ async def test_a_key_is_declared_later(written):
 
 def test_a_key_is_not_declared_in_a_function(written):
     source = LATER + "def declare(): later('broker', (IT,), load)\ndeclare()"
-    with pytest.raises(TypeError, match="later is for the top of a module"):
+    with pytest.raises(TypeError, match="later is for the top of a file"):
         written.load("acme.main", source)
     assert Setting("a", str, "A", "--a", "", None).required is False
 

@@ -18,9 +18,9 @@ All notable changes to `kubed-mcp` are listed here, in the format of
 - Serve them with `app.run("serve")`. Installing `kubed-mcp` is all it takes, and an app that has none of them doesn't serve MCP. With `kubed-http` it is the path `/mcp` of the app's one server, and without that it is standard input. `TRANSPORT`, `--transport` or the key `transport` says another, `http` or `stdio`. No other command loads FastMCP for it.
 - Stop while calls are running, over HTTP and on standard input: what has begun is answered, a stream that a client listens on ends, and what takes longer than the app has is cut off before anything that it uses is closed.
 - Print what you like on standard input's transport. It goes to standard error, and never into the protocol.
-- Register a middleware of FastMCP's with `@mcp.middleware` on its class, and the server's instructions with `@mcp.instructions` on a function. The container fills in what they need, and the app's own go before a plugin's.
+- Register a middleware of FastMCP's with `@mcp.middleware` on its class, and the server's instructions with `@mcp.instructions` on a function. The container fills in what they need, and the app's own go before a module's.
 - Put whatever else FastMCP can do in its own server before it answers, with `@hook(mcp.Assembling)`, which is the same for both transports.
-- Bring them with a plugin. They count in an app that loaded it, the app's own go before them, and `remove(McpTool, "forecast")` or `move` are as for anything else.
+- Bring them with a module. They count in an app that loaded it, the app's own go before them, and `remove(McpTool, "forecast")` or `move` are as for anything else.
 - Use what lives for one request, such as a connection: it is closed when the request ends, also when its client cancels it.
 - Raise `NotFound`, `Denied`, `Conflict`, `Invalid` or `Unavailable`, and a client reads its message, and never its detail. Nothing is said of a bug, a wrong setup or what failed while something shared was built, and the log has each once, without what was sent.
 

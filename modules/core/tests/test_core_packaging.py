@@ -1,4 +1,4 @@
-"""How the module is packaged: its version, its namespace, and every folder in the wheel."""
+"""How the library is packaged: its version, its namespace, and every folder in the wheel."""
 
 from __future__ import annotations
 

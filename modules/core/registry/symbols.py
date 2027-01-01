@@ -24,7 +24,7 @@ class Recipe:
 
 
 def same(one: Recipe | None, other: Recipe | None) -> bool:
-    """Whether two recipes make one thing. What a module defines is the same thing when
+    """Whether two recipes make one thing. What a file defines is the same thing when
     a reload registers it again."""
     if one == other:
         return True

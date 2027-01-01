@@ -69,10 +69,14 @@ def make(written):
 # -- making it -------------------------------------------------------------------------
 
 
-def test_what_only_the_apps_file_imports_replaces_the_plugins(written):
+def test_what_only_the_apps_file_imports_replaces_the_modules(written):
     written.write("sdk", "class Client: ...")
-    head = "from sdk import Client\nfrom kubed.core import Plugin, command, provide\n"
-    theirs = "class Plug(Plugin): ...\n@provide\ndef client() -> Client: return 'plug'"
+    head = (
+        "from sdk import Client\nfrom kubed.core import KubedModule, command, provide\n"
+    )
+    theirs = (
+        "class Plug(KubedModule): ...\n@provide\ndef client() -> Client: return 'plug'"
+    )
     plug = written.load("plug", head + theirs)
     written.write("acme_app.own", head + "@provide\ndef c() -> Client: return 'app'")
     ask = "@command\ndef ask(client: Client): SEEN.append(client)\n"
@@ -83,7 +87,7 @@ def test_what_only_the_apps_file_imports_replaces_the_plugins(written):
     assert sys.modules["acme_app.main"].SEEN == ["app"]
 
 
-def test_its_file_is_the_module_that_makes_it(written):
+def test_its_file_is_the_one_that_makes_it(written):
     module = written.load(
         "acme_app.main",
         """
@@ -143,7 +147,7 @@ def test_a_command_that_fails_still_closes_everything(make):
         app.run("bad")  # and it can be used again
 
 
-def test_what_a_plugin_decorates_is_not_the_apps_command(written, make):
+def test_what_a_module_decorates_is_not_the_apps_command(written, make):
     written.load("plug", "from kubed.core import command\n@command\ndef sync(): ...")
     app, _ = make("@command\ndef check(): ...")
     with pytest.raises(
@@ -152,7 +156,7 @@ def test_what_a_plugin_decorates_is_not_the_apps_command(written, make):
         app.run("sync")
 
 
-def test_a_plugins_command_is_in_the_apps_group(written, make, tmp_path):
+def test_a_modules_command_is_in_the_apps_group(written, make, tmp_path):
     written.write("plug", "def sync(): raise SystemExit(5)")
     dist(tmp_path, "plug", "commands.acme_app.kubed.io", {"sync": "plug:sync"})
     app, _ = make()
@@ -199,7 +203,7 @@ SOURCES = {
 }
 
 
-def test_only_the_plugin_that_is_asked_for_is_loaded(written, make, tmp_path):
+def test_only_the_module_that_is_asked_for_is_loaded(written, make, tmp_path):
     for name in ("good", "bad"):
         written.write(f"plug_{name}", SOURCES[name])
         dist(tmp_path, name, "commands.acme_app.kubed.io", {name: f"plug_{name}:go"})
@@ -212,7 +216,7 @@ def test_only_the_plugin_that_is_asked_for_is_loaded(written, make, tmp_path):
         app.run("bad")
 
 
-def test_two_plugins_with_one_command_trouble_only_whoever_asks_for_it(
+def test_two_modules_with_one_command_trouble_only_whoever_asks_for_it(
     written, make, tmp_path
 ):
     written.write("plug", "def go(): ...")
@@ -221,7 +225,7 @@ def test_two_plugins_with_one_command_trouble_only_whoever_asks_for_it(
         dist(tmp_path, name, "commands.acme_app.kubed.io", points)
     app, _ = make()
     assert app.run("fine") == 0
-    with pytest.raises(LookupError, match=r"more than one plugin has .*: one and two"):
+    with pytest.raises(LookupError, match=r"more than one module has .*: one and two"):
         app.run("sync")
 
 
@@ -441,7 +445,7 @@ def test_a_worker_waits_for_what_is_only_out_of_reach(make):
     assert module.SEEN == ["try", "try", "try", "round", "closed"]
 
 
-def test_a_plugins_worker_does_not_start(written, make):
+def test_a_modules_worker_does_not_start(written, make):
     written.load("plug", "from kubed.core import worker\n@worker\ndef spin(): ...")
     with pytest.raises(LookupError, match="nothing to serve"):
         make()[0].run("serve")
@@ -1099,8 +1103,8 @@ def test_a_script_has_what_lies_beside_it(tmp_path):
             def sell(): print("sold")
         """,
         "plug.py": """
-            from kubed.core import Plugin, command
-            class Plug(Plugin): ...
+            from kubed.core import KubedModule, command
+            class Plug(KubedModule): ...
             @command
             def theirs(): ...
         """,

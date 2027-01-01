@@ -29,8 +29,8 @@ def middleware(cls: C) -> C:
         class Audit(Middleware):
             def __init__(self, log: AuditLog): ...
 
-    The container makes one for the server and fills in what it needs. In a module the
-    first one is the outermost, as FastMCP has it, and a plugin's are inside the app's.
+    The container makes one for the server and fills in what it needs. In a file the
+    first one is the outermost, as FastMCP has it, and a module's are inside the app's.
     An error that it raises is answered as one of a tool is.
     """
     if not isinstance(cls, type):
@@ -47,7 +47,7 @@ def instructions(function: F) -> F:
             return f"Forecasts for {region}. Ask for one before you plan."
 
     It is called once, before the server answers, and the container fills in what it
-    needs. The app's own goes before a plugin's.
+    needs. The app's own goes before a module's.
     """
     if isinstance(function, type):
         raise TypeError(f"@instructions takes a function, and not {name_of(function)}")

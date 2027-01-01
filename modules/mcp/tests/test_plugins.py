@@ -1002,7 +1002,7 @@ def test_kubed_mcp_defines_no_filesystem_interface_and_no_exporter_group():  # E
     assert groups == {
         "stores.mcp.kubed.io",
         "loaders.mcp.kubed.io",
-        "plugins.kubed.io",
+        "modules.kubed.io",
     }
 
 

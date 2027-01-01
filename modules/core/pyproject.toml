@@ -1,10 +1,10 @@
 [project]
 name = "kubed-core"
-description = "A Python container that builds only what you ask for, and the interfaces plugins are written to."
+description = "A Python container that builds only what you ask for, and the interfaces that extensions fill."
 readme = "README.md"
 dynamic = ["version"]
 requires-python = ">=3.11"
-keywords = ["dependency-injection", "ioc-container", "plugins", "entry-points", "framework"]
+keywords = ["dependency-injection", "ioc-container", "extensions", "entry-points", "framework"]
 license = "MIT"
 license-files = ["LICENSE"]
 # One entry per interpreter .github/workflows/test.yml sweeps.

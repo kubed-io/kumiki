@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
-from entrypoint_dists import dist, fake_modules, installed  # noqa: F401
+from entrypoint_dists import dist, fake_files, installed  # noqa: F401
 from vault_provider import Vault
 
 from kubed.config import ConfigError
@@ -112,8 +112,8 @@ def test_add_connection_refuses(prefix, provider, text):
     assert found is None or found.settings != "x"
 
 
-def test_an_unknown_provider_lists_the_group(tmp_path, monkeypatch, fake_modules):  # noqa: F811
-    # A provider installed whose module would fail to import, read afresh (ENT-3).
+def test_an_unknown_provider_lists_the_group(tmp_path, monkeypatch, fake_files):  # noqa: F811
+    # A provider installed whose file would fail to import, read afresh (ENT-3).
     prefix = dist(
         tmp_path,
         "demo-broken",
@@ -238,7 +238,7 @@ def test_a_provider_takes_what_it_asks_for():
 def test_a_provider_that_wont_import_names_its_distribution(
     tmp_path,
     monkeypatch,
-    fake_modules,  # noqa: F811
+    fake_files,  # noqa: F811
 ):
     dist(
         tmp_path,
@@ -255,7 +255,7 @@ def test_a_provider_that_wont_import_names_its_distribution(
         connections.read("op://x", rule=None)
     assert str(caught.value) == (
         "op://x: providers.mcp.kubed.io: 'broken' can't be built "
-        "(registered by demo-broken): BrokenPlugin"
+        "(registered by demo-broken): BrokenExtension"
     )
 
 

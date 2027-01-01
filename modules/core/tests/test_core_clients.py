@@ -34,12 +34,12 @@ from collections.abc import AsyncIterator
 from typing import Annotated
 from broker_sdk import SEEN, Broker, Mail
 from kubed.core import (
-    Client, Command, Container, Label, Plugin, Property, before, client, command,
+    Client, Command, Container, Label, KubedModule, Property, before, client, command,
     each, key, move, provide, remove, wrap,
 )
 """
 PLUG = """
-class Plug(Plugin): ...
+class Plug(KubedModule): ...
 key("url", str, "broker")
 @client(ping="ping")
 async def broker(url: Property[str]) -> AsyncIterator[Broker]:
@@ -99,11 +99,11 @@ async def test_it_is_the_same_thing_as_by_its_type(make, sdk):
     assert sdk.SEEN[3:] == ["leave mail", "close broker"]
 
 
-async def test_a_plugins_count_once_it_is_loaded(make, written, sdk):
+async def test_a_modules_count_once_it_is_loaded(make, written, sdk):
     app = make()
     more = written.load(
         "more_plug",
-        HEAD + 'class Plug(Plugin): ...\n@client("cache")\ndef f() -> dict: ...',
+        HEAD + 'class Plug(KubedModule): ...\n@client("cache")\ndef f() -> dict: ...',
     )
     assert app.container.names(Client) == ["broker", "mail"]
     with pytest.raises(Missing, match="nothing provides Client labelled 'cache'"):
@@ -117,9 +117,9 @@ async def test_a_wrong_name_lists_those_there_are(make):
         await make().container.get(Client, "borker")
 
 
-async def test_a_method_of_a_plugin(make, sdk):
+async def test_a_method_of_a_module(make, sdk):
     plug = """
-class Plug(Plugin):
+class Plug(KubedModule):
     @client(ping="ping")
     async def broker(self) -> AsyncIterator[Broker]: yield Broker("mine")
 """

@@ -286,7 +286,7 @@ class Logs:
 """
 
 
-def test_a_plugin_gives_a_trait_to_a_class_of_the_app(written, make, tmp_path, capsys):
+def test_a_module_gives_a_trait_to_a_class_of_the_app(written, make, tmp_path, capsys):
     written.write("logs_plug", LOGS)
     dist(tmp_path, "logs", "commands.acme.kubed.io", {"service logs": "logs_plug:Logs"})
     app, _ = make(SERVICE)
@@ -332,8 +332,8 @@ async def test_what_works_on_a_trait_gets_everything_that_has_it(written, make):
         "penne_plug",
         """
         from acme.main import Pasta
-        from kubed.core import Plugin, traits
-        class Plug(Plugin): ...
+        from kubed.core import KubedModule, traits
+        class Plug(KubedModule): ...
         @traits(Pasta)
         class Penne:
             noodles = "tubes"
@@ -344,7 +344,7 @@ async def test_what_works_on_a_trait_gets_everything_that_has_it(written, make):
     box = app.container
     for pasta in await box.having(module.Pasta):
         pasta.cook_noodles()
-    assert module.SEEN == ["tubes", "wheat", "sheets"]  # a plugin's come first
+    assert module.SEEN == ["tubes", "wheat", "sheets"]  # a module's come first
     lasagna = await box.get(module.Lasagna)
     assert lasagna.eat() == "eaten"
     assert trait_of(lasagna, module.Pasta).cooked  # it is the one that was worked on
@@ -582,7 +582,7 @@ class Bad: ...
     ("label", "why"),
     [("logs", "doesn't say whose"), ("servce logs", "'servce' are no class's")],
 )
-async def test_a_plugins_trait_has_to_say_whose_it_is(
+async def test_a_modules_trait_has_to_say_whose_it_is(
     written, make, tmp_path, label, why
 ):
     written.write("logs_plug", LOGS)

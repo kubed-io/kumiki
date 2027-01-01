@@ -36,10 +36,10 @@ from .container.plain import package_of
 from .errors import Invalid, KubedError, Missing, SetupError, known, level_of, more_of
 from .interfaces import Server
 from .logs import key  # noqa: F401 - the core's own key
-from .plugins import Plugins
+from .modules import Modules
 from .registry import registry
 from .registry.inputs import Arguments, without_values
-from .registry.plugin import Plugin
+from .registry.module import KubedModule
 from .registry.running import (
     Command,
     CommandEnded,
@@ -51,7 +51,7 @@ from .registry.running import (
 from .run import Run
 from .usage import usage
 
-P = TypeVar("P", bound=Plugin)
+M = TypeVar("M", bound=KubedModule)
 
 __all__ = [
     "App",
@@ -74,14 +74,14 @@ class Exit(IntEnum):
 class App:
     """One app: its name, its file, and the ``container`` that they fill.
 
-    ``file`` is the module that imports whatever the app registers, and it is loaded
+    ``file`` is what imports whatever the app registers, and it is loaded
     before anything is built (RULE-34). It is the one that makes the app, unless it is
-    named here. What is registered in its package replaces a plugin's.
+    named here. What is registered in its package replaces a module's.
 
     ``stop_within`` is the seconds from being told to stop until the process ends,
     whatever hangs (RULE-46). It is less than the 30 that Kubernetes gives.
 
-    Before the first command it loads every plugin that is installed. With ``autoload``
+    Before the first command it loads every module that is installed. With ``autoload``
     off it loads none, and whatever decides calls ``load`` (RULE-91).
     """
 
@@ -103,13 +103,13 @@ class App:
         if file != "__main__":
             registry.APPS.add(_package_of(file))
         self.container.provide(Container, self.container)
-        self.plugins = Plugins(self.container)
-        self.container.provide(Plugins, self.plugins)
+        self.modules = Modules(self.container)
+        self.container.provide(Modules, self.modules)
         self.autoload = autoload
         self._version = version
         group = f"commands.{name.replace('-', '_')}.kubed.io"
         self.container.open_to(Command, group, classified, implied)
-        self.container.open_to(Worker, None, classified)  # a plugin's start nothing
+        self.container.open_to(Worker, None, classified)  # a module's start nothing
         self.container.open_to(Server, "servers.kubed.io", classified)
         self.stop_within = stop_within
         self._run: Run | None = None
@@ -118,13 +118,13 @@ class App:
             if issubclass(each, App):
                 self.container.provide(each, self)
 
-    def load(self, plugin: str | type[P]) -> P:
-        """Loads one plugin, by the name that its package lists it under or by its
-        class. Whatever has no app at hand needs the ``Plugins`` for it."""
-        return self.plugins.load(plugin)
+    def load(self, module: str | type[M]) -> M:
+        """Loads one module, by the name that its package lists it under or by its
+        class. Whatever has no app at hand needs the ``Modules`` for it."""
+        return self.modules.load(module)
 
     def _maker(self) -> str:
-        """The module that makes this, past the ``__init__`` of any subclass."""
+        """The file that makes this, past the ``__init__`` of any subclass."""
         frame = sys._getframe(1)
         while frame.f_back and frame.f_locals.get("self") is self:
             frame = frame.f_back
@@ -135,7 +135,7 @@ class App:
 
         ``words`` are the command's name and its arguments, as a person types them:
         ``app.run(*sys.argv[1:])``. What the container has of type ``Command`` with that
-        name is called: the app's, one that a plugin names in the app's group, or the
+        name is called: the app's, one that a module names in the app's group, or the
         core's, as ``serve`` is. What is ``given`` goes before the command line, an env
         var and a default.
 
@@ -147,19 +147,19 @@ class App:
             return Exit.OK
         flags = words[: words.index("--")] if "--" in words else words
         if "--help" in flags:
-            self._load_plugins()
+            self._load_modules()
             left = [each for each in flags if each != "--help"]
             return self._until_stopped(lambda: self._helping(left))
         from .logs.setup import set_up, set_up_again  # which the two above don't need
 
         set_up(self.container, flags)
-        self._load_plugins()
+        self._load_modules()
         set_up_again(self.container, flags)
         return self._until_stopped(lambda: self._running(words, given))
 
-    def _load_plugins(self) -> None:
+    def _load_modules(self) -> None:
         if self.autoload:
-            self.plugins.load_all()
+            self.modules.load_all()
 
     @property
     def version(self) -> str:

@@ -36,14 +36,14 @@ class Db: ...
 
 @pytest.fixture
 def make(written):
-    """An app of ``source``, and its module."""
+    """An app of ``source``, and its file."""
     written.load("toolkit", LIBRARY)
 
-    def made(source: str, *plugins, **options):
+    def made(source: str, *modules, **options):
         module = written.load("acme.main", HEAD + inspect.cleandoc(source))
         options = {"version": "1", "autoload": False, **options}
         app = App("acme", file="acme.main", **options)
-        for each in plugins:
+        for each in modules:
             app.load(each)
         return app, module
 
@@ -98,13 +98,13 @@ async def test_what_the_container_alone_has_counts(make):
     assert await call(app, "go") == "go on with Db"
 
 
-async def test_a_plugin_counts_once_it_is_loaded(make, written):
+async def test_a_module_counts_once_it_is_loaded(make, written):
     plug = written.load(
-        "plug.plugin",
+        "plug.module",
         """
-        from kubed.core import Plugin, command
+        from kubed.core import KubedModule, command
         from toolkit import tool
-        class Plug(Plugin):
+        class Plug(KubedModule):
             @command
             def sync(self): return type(self).__name__
             @tool
@@ -246,10 +246,10 @@ def test_a_worker_goes_round_on_its_object(make):
     assert module.SEEN == [(1, "Db"), (2, "Db")]
 
 
-def test_a_plugins_rounds_do_not_start(make, written):
+def test_a_modules_rounds_do_not_start(make, written):
     plug = written.load(
-        "plug.plugin",
-        "from kubed.core import Plugin, worker\nclass Plug(Plugin):\n"
+        "plug.module",
+        "from kubed.core import KubedModule, worker\nclass Plug(KubedModule):\n"
         "    @worker\n    async def spin(self): ...",
     )
     app, _ = make("", plug.Plug)
@@ -259,22 +259,22 @@ def test_a_plugins_rounds_do_not_start(make, written):
 
 # -- whose it is, and what it is called ------------------------------------------------
 
-PLUGIN = """
-from kubed.core import Plugin, command, provide
+MODULE = """
+from kubed.core import KubedModule, command, provide
 from toolkit import tool
-class Plug(Plugin): ...
+class Plug(KubedModule): ...
 @provide
 class Broker:
     @command
     @tool
-    def flush(self): return "the plugin's"
+    def flush(self): return "the module's"
     @command
     def ping(self): return type(self).__name__
 """
 
 
-async def test_the_apps_own_goes_before_a_plugins(make, written):
-    plug = written.load("plug.plugin", PLUGIN).Plug
+async def test_the_apps_own_goes_before_a_modules(make, written):
+    plug = written.load("plug.module", MODULE).Plug
     source = '@service\nclass Mine:\n    @command\n    def flush(self): return "ours"'
     app, _ = make(source, plug)
     assert await call(app, "flush") == "ours"
@@ -282,10 +282,10 @@ async def test_the_apps_own_goes_before_a_plugins(make, written):
 
 
 async def test_what_replaces_the_class_has_its_methods(make, written):
-    plug = written.load("plug.plugin", PLUGIN).Plug
+    plug = written.load("plug.module", MODULE).Plug
     app, module = make(
         """
-        from plug.plugin import Broker
+        from plug.module import Broker
         @provide(symbol=Broker)
         class Mine(Broker):
             flush = None
@@ -298,7 +298,7 @@ async def test_what_replaces_the_class_has_its_methods(make, written):
 
 
 async def test_it_is_removed_and_moved_as_anything_is(make, written):
-    plug = written.load("plug.plugin", PLUGIN).Plug
+    plug = written.load("plug.module", MODULE).Plug
     app, module = make('remove(Command, "flush")\nmove(Command, "ping", "pong")', plug)
     assert app.container.names(Command)[-1] == "pong"
     assert await call(app, "pong") == "Broker"
@@ -308,14 +308,14 @@ async def test_it_is_removed_and_moved_as_anything_is(make, written):
 
 
 def test_they_go_when_their_class_is_removed(make, written):
-    plug = written.load("plug.plugin", PLUGIN).Plug
-    app, module = make("from plug.plugin import Broker\nremove(Broker)", plug)
+    plug = written.load("plug.module", MODULE).Plug
+    app, module = make("from plug.module import Broker\nremove(Broker)", plug)
     assert app.container.names(Command) == ["schema", "serve"]
     assert app.container.records(module.Tool) == []
 
 
-def test_those_that_are_used_hold_when_a_plugin_comes_later(make, written):
-    plug = written.load("plug.plugin", PLUGIN).Plug
+def test_those_that_are_used_hold_when_a_module_comes_later(make, written):
+    plug = written.load("plug.module", MODULE).Plug
     app, module = make("@service\nclass Flow:\n    @tool\n    def go(self): ...")
     (was,) = app.container.records(module.Tool, use=True)
     app.load(plug)

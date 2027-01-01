@@ -157,11 +157,11 @@ def test_a_clashing_flag_is_an_error_when_it_is_used(make):
             app.run("idle", *line)
 
 
-def test_the_flag_of_a_key_that_two_plugins_have(make):
-    plug = "class Plug(Plugin): ...\nkey('name', str, 'x')\n"
+def test_the_flag_of_a_key_that_two_modules_have(make):
+    plug = "class Plug(KubedModule): ...\nkey('name', str, 'x')\n"
     app, _ = make(APP, one=plug, two=plug)
     assert app.run("idle") == 0
-    with pytest.raises(Missing, match="more than one plugin"):
+    with pytest.raises(Missing, match="more than one module"):
         app.run("idle", "--name", "x")
 
 
@@ -263,17 +263,17 @@ def test_a_key_that_a_hook_loads_is_known_to_the_file(
     caplog,
     monkeypatch,
 ):
-    """The config itself can say which plugins are loaded."""
+    """The config itself can say which modules are loaded."""
     written.write("plug", HEAD + RABBIT)
-    file.write_text("plugins: [plug]\nrabbitmq: {url: file}\n")
+    file.write_text("modules: [plug]\nrabbitmq: {url: file}\n")
     monkeypatch.setenv("CONFIG_FILE", str(file))
     app, _ = make(
         """
-key("plugins", list[str], [])
+key("modules", list[str], [])
 @before()
-def choose(plugins: Property[list[str]], loader: Plugins):
+def choose(modules: Property[list[str]], loader: Modules):
     import importlib
-    for name in plugins: loader.load(importlib.import_module(name).Plug)
+    for name in modules: loader.load(importlib.import_module(name).Plug)
 @command
 async def url(container: Container): return (await container.get(Property, "rabbitmq")).url
 @command
@@ -286,10 +286,10 @@ class Deep:
     )
     assert app.run(*words) == 0
     assert caplog.messages == []
-    file.write_text("plugin: [plug]\n")  # it loads nothing, and the command fails
+    file.write_text("module: [plug]\n")  # it loads nothing, and the command fails
     with pytest.raises(LookupError):
         app.run("fails")
-    assert len(caplog.messages) == 1 and "'plugin'" in caplog.messages[0]
+    assert len(caplog.messages) == 1 and "'module'" in caplog.messages[0]
 
 
 # --- Runs, and no run ----------------------------------------------------------------------
@@ -341,7 +341,7 @@ async def test_code_wins_over_the_flag(make):
     assert await value(app, "description") == "code"
 
 
-def test_a_plugin_that_is_loaded_while_the_line_is_open(make, written, capsys):
+def test_a_module_that_is_loaded_while_the_line_is_open(make, written, capsys):
     """What a command that takes a word loads has its flags for the next one."""
     written.write(
         "plug",
@@ -354,9 +354,9 @@ def test_a_plugin_that_is_loaded_while_the_line_is_open(make, written, capsys):
         + """
 from kubed.core import Arguments
 @command
-async def cloud(container: Container, plugins: Plugins, args: Arguments):
+async def cloud(container: Container, modules: Modules, args: Arguments):
     import plug
-    plugins.load(plug.Plug)
+    modules.load(plug.Plug)
     return await (await container.get(Command, f"cloud {args.word()}"))()
 """
     )
@@ -379,11 +379,11 @@ def test_a_command_from_a_group_brings_its_keys(make, tmp_path, capsys):
     assert capsys.readouterr().out == "x\n"
 
 
-def test_a_hook_loads_a_plugin_too_late_for_its_flags(make, written):
+def test_a_hook_loads_a_module_too_late_for_its_flags(make, written):
     written.write("plug", HEAD + RABBIT)
     app, _ = make(
         PAGE
-        + "@before()\ndef more(plugins: Plugins):\n    import plug\n    plugins.load(plug.Plug)\n"
+        + "@before()\ndef more(modules: Modules):\n    import plug\n    modules.load(plug.Plug)\n"
         + "@command\ndef idle(): ..."
     )
     with pytest.raises(Invalid, match="--rabbitmq-url"):

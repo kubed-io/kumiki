@@ -23,14 +23,14 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Annotated
 from kubed.core import (
-    App, Command, CommandStarting, Config, Container, Field, Host, Label, Plugin, Plugins,
+    App, Command, CommandStarting, Config, Container, Field, Host, Label, KubedModule, Modules,
     Property, after, before, command, commands, config, hook, key, move, provide,
     remove, traits, worker, wrap,
 )
 SEEN = []
 """
 RABBIT = """
-class Plug(Plugin): ...
+class Plug(KubedModule): ...
 @config("rabbitmq")
 class RabbitConfig(Config):
     url: str = "amqp://localhost"
@@ -59,12 +59,12 @@ def nothing_set(monkeypatch):
 
 @pytest.fixture
 def make(written):
-    """An app whose file has ``source``, with these plugins loaded after it."""
+    """An app whose file has ``source``, with these modules loaded after it."""
 
-    def make(source: str = "", name: str = "acme", **plugins: str) -> tuple[App, Any]:
+    def make(source: str = "", name: str = "acme", **modules: str) -> tuple[App, Any]:
         module = written.load(f"{name}.main", HEAD + source)
         app = App(name, file=f"{name}.main", autoload=False)
-        for each, its in plugins.items():
+        for each, its in modules.items():
             app.load(written.load(each, HEAD + its).Plug)
         return app, module
 
@@ -83,7 +83,7 @@ async def test_the_parameters_name_is_the_key(make):
     assert (await app.container.get(module.Page)).description == "nothing yet"
 
 
-async def test_a_plugins_class_is_a_key_with_keys_in_it(make, monkeypatch):
+async def test_a_modules_class_is_a_key_with_keys_in_it(make, monkeypatch):
     monkeypatch.setenv("RABBITMQ_URL", "amqp://example.com")
     app, _ = make(plug=RABBIT)
     import plug
@@ -190,7 +190,7 @@ def also(maybe: Property[str] | None): return maybe
 
 async def test_asking_by_the_class_says_how_to_ask(make):
     app, module = make(
-        RABBIT.replace("class Plug(Plugin): ...", "")
+        RABBIT.replace("class Plug(KubedModule): ...", "")
         + "class Old:\n    def __init__(self, settings: RabbitConfig): ...\n"
     )
     with pytest.raises(Missing, match=r"Ask for it as rabbitmq: Property\[RabbitC"):
@@ -284,7 +284,7 @@ def test_a_wrong_declaration_is_said_at_import(written, line, said):
 # --- Layers, and changing what is there -----------------------------------------------
 
 
-async def test_a_plugins_key_counts_once_it_is_loaded(make, written):
+async def test_a_modules_key_counts_once_it_is_loaded(make, written):
     app, module = make("def ask(rabbitmq: Property[object]): return rabbitmq")
     plug = written.load("plug", HEAD + RABBIT)
     with pytest.raises(Missing, match=r"plug.key\('rabbitmq'\).*and isn't loaded"):
@@ -293,20 +293,20 @@ async def test_a_plugins_key_counts_once_it_is_loaded(make, written):
     assert await app.container.call(module.ask) == plug.RabbitConfig()
 
 
-async def test_the_apps_goes_before_a_plugins(make):
+async def test_the_apps_goes_before_a_modules(make):
     app, _ = make(
         "key('name', str, 'app')",
-        plug="class Plug(Plugin): ...\nkey('name', str, 'plug')",
+        plug="class Plug(KubedModule): ...\nkey('name', str, 'plug')",
     )
     assert await value(app, "name") == "app"
     assert app.container.names(Property) == ["name"]
 
 
-async def test_two_plugins_with_one_key_trouble_only_who_asks(make):
-    plug = "class Plug(Plugin): ...\nkey('name', str, 'x')\n"
+async def test_two_modules_with_one_key_trouble_only_who_asks(make):
+    plug = "class Plug(KubedModule): ...\nkey('name', str, 'x')\n"
     app, _ = make(PAGE, one=plug, two=plug)
     assert await value(app, "description") == "nothing yet"
-    with pytest.raises(Missing, match=r"more than one plugin.*one.key.*two.key"):
+    with pytest.raises(Missing, match=r"more than one module.*one.key.*two.key"):
         await value(app, "name")
 
 
@@ -347,7 +347,7 @@ async def test_a_stated_name_stays_when_it_is_moved(make, monkeypatch):
     monkeypatch.setenv("OWN", "x")
     app, _ = make(
         "move(Property, 'a', 'b')",
-        plug="class Plug(Plugin): ...\nkey('a', str, '', env='OWN')",
+        plug="class Plug(KubedModule): ...\nkey('a', str, '', env='OWN')",
     )
     assert await value(app, "b") == "x"
 
@@ -460,11 +460,11 @@ class Site:
 """,
         plug="""
 from acme.main import SEEN
-class Plug(Plugin):
+class Plug(KubedModule):
     @provide
     def size(self, description: Property[str]) -> Annotated[int, Label("size")]: return len(description)
     @after()
-    def last(self, description: Property[str]): SEEN.append(("plugin", description))
+    def last(self, description: Property[str]): SEEN.append(("module", description))
 """,
     )
     assert app.run("show") == 0
@@ -472,9 +472,9 @@ class Plug(Plugin):
     assert capsys.readouterr().out == "NOTHING YET nothing yet\nxx\n"
     assert module.SEEN == [
         ("hook", "nothing yet"),
-        ("plugin", "nothing yet"),
+        ("module", "nothing yet"),
         ("hook", "x"),
-        ("plugin", "x"),
+        ("module", "x"),
     ]
     assert asyncio.run(app.container.get(int, "size")) == 11
 

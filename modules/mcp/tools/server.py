@@ -126,7 +126,7 @@ def _with_ui(options: dict[str, Any]) -> dict[str, Any]:
 def _in_order(container: Container) -> list[tuple[str, McpResource]]:
     """The resources as they are tried: a more exact URI first, since who writes
     ``user://{id}/card`` may not know of a ``user://me/card`` in another file. The app's
-    own goes before a plugin's, also when the two name a parameter differently."""
+    own goes before a module's, also when the two name a parameter differently."""
     there = [
         (uri, each, apps)
         for uri, each, apps in container.records(McpResource, use=True)

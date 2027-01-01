@@ -1,4 +1,4 @@
-"""``HttpPlugin``: what an app has once ``kubed-http`` is loaded into it.
+"""``HttpModule``: what an app has once ``kubed-http`` is loaded into it.
 
 Every command of an app loads this, so nothing here imports FastAPI, uvicorn or
 pydantic.
@@ -10,8 +10,8 @@ from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Annotated, Any
 
 from kubed.core import (
+    KubedModule,
     Label,
-    Plugin,
     Property,
     Run,
     Server,
@@ -38,7 +38,7 @@ def _section() -> type:
 later("server", SETTINGS, _section)
 
 
-class HttpPlugin(Plugin):
+class HttpModule(KubedModule):
     """Brings the key ``server`` of the config, and the ``Server`` called ``http``."""
 
     def on_load(self) -> None:
@@ -50,7 +50,7 @@ class HttpPlugin(Plugin):
     async def http(self) -> AsyncIterator[HttpServer | None]:
         """None when there is nothing to serve over HTTP, so that an app with workers
         alone opens no port because this is installed. It is known only now: a hook
-        before the command can still have loaded a plugin with endpoints."""
+        before the command can still have loaded a module with endpoints."""
         if not self._wanted():
             yield None
             return

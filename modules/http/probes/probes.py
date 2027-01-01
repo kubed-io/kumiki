@@ -17,7 +17,7 @@ from ..answers import Readiness
 
 __all__ = ["Part", "Probes", "keyed", "seconds"]
 
-# The name operators set levels by (LOG_LEVELS), so not this module's own.
+# The name operators set levels by (LOG_LEVELS), so not this file's own.
 log = logging.getLogger("kubed.mcp.health")
 
 clock = time.monotonic

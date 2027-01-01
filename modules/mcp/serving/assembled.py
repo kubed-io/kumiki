@@ -49,7 +49,7 @@ async def assembled(container: Container, server: FastMCP) -> bool:
 
 
 def _in_order(container: Container) -> list[str]:
-    """The middlewares, the outermost first: the app's, and then the plugins'."""
+    """The middlewares, the outermost first: the app's, and then the modules'."""
     own = container.meanings.apps_own(McpMiddleware)
     names = container.names(McpMiddleware)
     return sorted(names, key=lambda n: Annotated[McpMiddleware, Label(n)] not in own)

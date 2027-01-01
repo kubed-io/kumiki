@@ -1,7 +1,7 @@
 """Which hooks a moment has in one container, and in what order.
 
-First those of the run, then the core's, the plugins' and the app's (RULE-41). Within a
-layer the modules go by name, and in a module each goes as it is written, so the order
+First those of the run, then the core's, the modules' and the app's (RULE-41). Within a
+layer the files go by name, and in a file each goes as it is written, so the order
 doesn't depend on what was loaded first.
 """
 
@@ -43,22 +43,22 @@ class Hooks:
     def __init__(self, meanings: Meanings) -> None:
         self.meanings = meanings
         self.run: list[hooks.Hook] = []
-        self.brought: list[tuple[type, hooks.Hook]] = []  # by a plugin in on_load
+        self.brought: list[tuple[type, hooks.Hook]] = []  # by a module in on_load
 
-    def add(self, hook: hooks.Hook, plugin: type | None) -> None:
-        if plugin is None:
+    def add(self, hook: hooks.Hook, module: type | None) -> None:
+        if module is None:
             self.run.append(hook)
         else:
-            self.brought.append((plugin, hook))
+            self.brought.append((module, hook))
 
-    def forget(self, plugin: type) -> None:
-        self.brought = [each for each in self.brought if each[0] is not plugin]
+    def forget(self, module: type) -> None:
+        self.brought = [each for each in self.brought if each[0] is not module]
 
     def next(
         self, moment: Any, things: Iterable[Any], called: dict[tuple[int, str], Found]
     ) -> Found | None:
         """The one to call now, of those that aren't in ``called``. It is worked out for
-        each, since the one before may have loaded a plugin that brings more."""
+        each, since the one before may have loaded a module that brings more."""
         left = [f for f in self._of(moment, things) if f.key not in called]
         if not left:
             return None
@@ -79,21 +79,21 @@ class Hooks:
         for each in self.run:
             if counts(each):
                 yield Found((-1, "", each.number), each.function, each)
-        for plugin, each in self.brought:
+        for module, each in self.brought:
             if counts(each):
-                place = self.meanings.place(plugin.__module__)
+                place = self.meanings.place(module.__module__)
                 yield Found((*place, each.number), each.function, each)
         for each in list(hooks.HOOKS):
             if not meant(each.moment, each.names) or not each.live:
                 continue
-            if self.meanings.counts(each.module):
-                place = self.meanings.place(each.module)
+            if self.meanings.counts(each.file):
+                place = self.meanings.place(each.file)
                 yield Found((*place, each.number), each.function, each)
         for thing in things:
-            for name, module, marks in _methods(type(thing)):
+            for name, file, marks in _methods(type(thing)):
                 for kind, number, names in marks:
                     if meant(kind, names):
-                        order = (*self.meanings.place(module), number)
+                        order = (*self.meanings.place(file), number)
                         yield Found(order, getattr(thing, name), thing, name)
 
 
@@ -101,19 +101,19 @@ _METHODS: WeakKeyDictionary[type, list[tuple[str, str, Any]]] = WeakKeyDictionar
 
 
 def _methods(cls: type) -> list[tuple[str, str, Any]]:
-    """The hooks among the methods of ``cls``: the name, the module of the class that
+    """The hooks among the methods of ``cls``: the name, the file of the class that
     defines it last, and the moments that the nearest ``@hook`` names."""
     if cls not in _METHODS:
-        modules: dict[str, str] = {}
+        files: dict[str, str] = {}
         marks: dict[str, Any] = {}
         for base in cls.__mro__:
             for name, member in vars(base).items():
-                modules.setdefault(name, base.__module__)
+                files.setdefault(name, base.__module__)
                 if isinstance(member, (classmethod, staticmethod)):
                     member = member.__func__
                 # Not getattr, which some objects answer for any name.
                 marked = inspect.getattr_static(member, hooks.MARK, None)
                 if marked:
                     marks.setdefault(name, marked)
-        _METHODS[cls] = [(name, modules[name], marks[name]) for name in marks]
+        _METHODS[cls] = [(name, files[name], marks[name]) for name in marks]
     return _METHODS[cls]

@@ -1,4 +1,4 @@
-"""``McpPlugin``: what an app has once ``kubed-mcp`` is loaded into it.
+"""``McpModule``: what an app has once ``kubed-mcp`` is loaded into it.
 
 Every command of an app loads this, so nothing here imports FastMCP, FastAPI or
 pydantic.
@@ -11,7 +11,7 @@ from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any, Literal
 
 from kubed.core import (
-    Plugin,
+    KubedModule,
     Property,
     Run,
     Server,
@@ -46,7 +46,7 @@ later(
 )
 
 
-class McpPlugin(Plugin):
+class McpModule(KubedModule):
     """Brings the key ``transport`` of the config, MCP in the app of ``kubed-http``, and
     a ``Server`` on standard input where that is the transport."""
 

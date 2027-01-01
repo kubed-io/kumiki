@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 class There(NamedTuple):
     """The keys that count by now, and who has each env var and flag."""
 
-    keys: dict[str, list[Traced]]  # by name. Two plugins can have one of the same
+    keys: dict[str, list[Traced]]  # by name. Two modules can have one of the same
     envs: dict[str, dict[str, None]]  # the names of the keys that read each
     flags: dict[str, dict[str, None]]
     owned: dict[str, Owned]
@@ -53,7 +53,7 @@ class Keys:
     def _found(self) -> There:
         meanings, there = self.meanings, There({}, {}, {}, {})
         declared = [c for c in meanings._classifiers() if isinstance(c, Declared)]
-        for each in sorted(declared, key=lambda c: meanings.place(c.module)):
+        for each in sorted(declared, key=lambda c: meanings.place(c.file)):
             traced = meanings.changes.trace(each)
             if each.live and traced.gone is None:
                 there.keys.setdefault(label_of(traced.symbol) or "", []).append(traced)
@@ -145,7 +145,7 @@ class Keys:
 
     def take(self, line: Arguments) -> None:
         """Takes the flags of every key from ``line``, wherever they stand, for who is
-        to read them. It is done again when there are more, as after a plugin was
+        to read them. It is done again when there are more, as after a module was
         loaded."""
         there = self.there()
         for flag in self.lift(line):

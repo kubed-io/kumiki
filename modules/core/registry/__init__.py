@@ -8,7 +8,7 @@ from .each import each
 from .hooks import hook
 from .inputs import Arguments
 from .keys import config, key
-from .plugin import Plugin
+from .module import KubedModule
 from .records import record
 from .references import Reference, References, reference
 from .registry import Classifier, provide, wrap
@@ -36,8 +36,8 @@ __all__ = [
     "Client",
     "Command",
     "Host",
+    "KubedModule",
     "Label",
-    "Plugin",
     "Property",
     "Recipe",
     "Reference",

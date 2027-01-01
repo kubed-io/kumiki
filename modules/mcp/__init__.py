@@ -4,7 +4,7 @@
 ``Inject[T]`` hands it to them. The rest of this namespace is the FastMCP a tool author
 touches, re-exported as the same objects, so ``isinstance`` and pydantic keep working.
 ``@tool``, ``@resource`` and ``@prompt`` register a function with the container of
-``kubed.core``, whose command ``serve`` answers with them once ``plugin.py`` is loaded,
+``kubed.core``, whose command ``serve`` answers with them once ``module.py`` is loaded,
 and ``put_in`` puts what counts there in any FastMCP server.
 Protocol plumbing is in ``kubed.mcp.protocol``, auth in ``kubed.mcp.auth`` and the
 request's headers and query in ``kubed.mcp.request``.

@@ -44,8 +44,8 @@ def _globals_of(factory: Any) -> dict[str, Any]:
     return getattr(factory, "__globals__", {})
 
 
-def module_of(factory: Any) -> str:
-    """The module that ``factory``'s signature is written in: whoever asks for what it
+def file_of(factory: Any) -> str:
+    """The file that ``factory``'s signature is written in: whoever asks for what it
     names. A class that inherits its ``__init__`` asks from where that is written."""
     if home := getattr(factory, "__kubed_home__", None):  # one of the core's own
         return home
@@ -77,7 +77,7 @@ def kit_of(trait: type) -> type[Kit] | None:
             "__signature__": inspect.Signature(
                 [p.replace(kind=p.KEYWORD_ONLY) for p in needs if not takes_the_rest(p)]
             ),
-            "__kubed_home__": module_of(trait),
+            "__kubed_home__": file_of(trait),
             "trait": trait,
         }
         kit = type(trait.__name__, (Kit,), named) if needs else None

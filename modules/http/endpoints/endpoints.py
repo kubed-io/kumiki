@@ -12,7 +12,7 @@ class Endpoint:
     """What answers one method on one path.
 
     It is in the container under both, as in ``container.names(Endpoint)``. So a
-    plugin's counts where that is loaded, the app's own replaces it, and
+    module's counts where that is loaded, the app's own replaces it, and
     ``remove(Endpoint, "GET /metrics")`` or ``move`` are as for anything else.
     """
 

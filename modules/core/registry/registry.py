@@ -1,7 +1,7 @@
 """``@provide`` and ``@wrap``, and what they record: one classifier for each thing that
 is registered.
 
-The list belongs to the module, so every container sees what a plugin adds, however late
+There is one list in a process, so every container sees what a module adds, however late
 it is loaded. It holds nothing that was built, and nothing can be asked of it: what is
 built belongs to a container.
 """
@@ -38,18 +38,18 @@ _OPENS = (AbstractContextManager, AbstractAsyncContextManager)
 
 
 class Recorded:
-    """Something that a decorator recorded when its module was imported."""
+    """Something that a decorator recorded when its file was imported."""
 
-    def __init__(self, function: Any, module: str | None = None) -> None:
+    def __init__(self, function: Any, file: str | None = None) -> None:
         self.function = function
-        self.module: str = module or getattr(function, "__module__", None) or ""
-        self._load = load_of(self.module)
+        self.file: str = file or getattr(function, "__module__", None) or ""
+        self._load = load_of(self.file)
 
     @property
     def live(self) -> bool:
-        """Whether its module is still the one that was loaded then. A reload records
+        """Whether its file is still the one that was loaded then. A reload records
         everything in it again, and an import that failed records only a part."""
-        return self._load is load_of(self.module)
+        return self._load is load_of(self.file)
 
 
 class Classifier(Recorded):
@@ -129,9 +129,9 @@ def read_of(classifier: Any) -> Any:
         return Unreadable(error)
 
 
-def load_of(module: str) -> Any:
-    """The spec that ``module`` was loaded by, which is a new one for each load."""
-    return getattr(sys.modules.get(module), "__spec__", None)
+def load_of(file: str) -> Any:
+    """The spec that ``file`` was loaded by, which is a new one for each load."""
+    return getattr(sys.modules.get(file), "__spec__", None)
 
 
 def _entered(factory: Any) -> Any:
@@ -220,8 +220,8 @@ def wrap(made: Any = None, /, *, symbol: Any = None) -> Any:
     What it gives says the symbol, as with ``provide``, and a class says it by
     ``symbol``. Its parameter of that symbol gets the one below, whoever registered it,
     and everyone else gets what this gives (RULE-36). It lives as long as the one below,
-    and is closed before it. A plugin's go inside the app's. Within a layer the modules
-    go by name, and in a module each goes around those that are written before it.
+    and is closed before it. A module's go inside the app's. Within a layer the files
+    go by name, and in a file each goes around those that are written before it.
     """
 
     def record(made: T) -> T:
@@ -250,7 +250,7 @@ def _in_a_class_body(made: Any) -> bool:
     return found is not made
 
 
-_PROVIDES = "__kubed_provides__"  # on a method of a plugin: what @provide was given
+_PROVIDES = "__kubed_provides__"  # on a method of a module: what @provide was given
 
 
 class _Method:
@@ -266,24 +266,24 @@ class _Method:
         self.function, self.how = function, (how, also)
 
     def __set_name__(self, owner: type, name: str) -> None:
-        if not getattr(owner, "__kubed_plugin__", False):
+        if not getattr(owner, "__kubed_module__", False):
             raise TypeError(
                 f"{name_of(self.function)} has @provide, and {name_of(owner)} is no "
-                "Plugin: only a plugin's methods make things. Use a function"
+                "KubedModule: only a module's methods make things. Use a function"
             )
         setattr(self.function, _PROVIDES, self.how)
         setattr(owner, name, self.function)
 
 
-def provided_by(plugin: Any) -> Iterator[tuple[Any, Recipe]]:
-    """What the methods of ``plugin`` make. One that is written over another in a base
+def provided_by(module: Any) -> Iterator[tuple[Any, Recipe]]:
+    """What the methods of ``module`` make. One that is written over another in a base
     makes that too."""
-    cls = type(plugin)
+    cls = type(module)
     for name in dict.fromkeys(name for base in cls.__mro__ for name in vars(base)):
         marks = (getattr(vars(b).get(name), _PROVIDES, None) for b in cls.__mro__)
         if how := next(filter(None, marks), None):
             how, also = how
-            made = Classifier(getattr(plugin, name), *how)
+            made = Classifier(getattr(module, name), *how)
             try:
                 made.read()
             except TypeError as error:
@@ -295,13 +295,13 @@ def provided_by(plugin: Any) -> Iterator[tuple[Any, Recipe]]:
 
 
 class Brought(Classifier):
-    """What a plugin gave one container while it was loaded into it."""
+    """What a module gave one container while it was loaded into it."""
 
-    def __init__(self, symbol: Any, recipe: Recipe, plugin: type) -> None:
+    def __init__(self, symbol: Any, recipe: Recipe, module: type) -> None:
         super().__init__(recipe.factory, symbol)
-        self.symbol, self.recipe, self.plugin = symbol, recipe, plugin
-        self.module = plugin.__module__
-        self._load = load_of(self.module)
+        self.symbol, self.recipe, self.module = symbol, recipe, module
+        self.file = module.__module__
+        self._load = load_of(self.file)
 
 
 def _check(made: Any, decorator: str) -> None:
@@ -312,7 +312,7 @@ def _check(made: Any, decorator: str) -> None:
         instead = ": use container.register(...) for it"
         raise TypeError(
             f"{made.__qualname__} is defined inside a function, and {decorator} is for "
-            "what a module defines" + (instead if decorator == "@provide" else "")
+            "what a file defines" + (instead if decorator == "@provide" else "")
         )
     if inspect.isclass(made):
         found = vars(sys.modules.get(made.__module__, object)).get(made.__qualname__)

@@ -1,8 +1,8 @@
 """``@each``: many of what something makes once.
 
-A plugin has one function that makes its client, out of one key of the config. An app
+A module has one function that makes its client, out of one key of the config. An app
 that needs several has settings for each of them, by name. This says which settings
-there are, and the plugin's own function makes each (``container/each.py``).
+there are, and the module's own function makes each (``container/each.py``).
 """
 
 from __future__ import annotations

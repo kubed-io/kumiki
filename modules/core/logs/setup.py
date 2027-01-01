@@ -143,7 +143,7 @@ LOGS = Logs()
 
 
 def set_up(container: Container, words: Sequence[str]) -> None:
-    """For a run with ``words``, before the plugins are loaded: they can log too."""
+    """For a run with ``words``, before the modules are loaded: they can log too."""
     source = source_of(container)
     if source is None:
         LOGS.undo()

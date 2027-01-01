@@ -17,7 +17,7 @@ class McpTool:
     """What a client calls by ``name``.
 
     It is in the container under that name, as in ``container.names(McpTool)``. So a
-    plugin's counts where that is loaded, the app's own replaces it, and
+    module's counts where that is loaded, the app's own replaces it, and
     ``remove(McpTool, "forecast")`` or ``move`` are as for anything else.
     """
 

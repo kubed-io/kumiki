@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 
 import pytest
-from entrypoint_dists import dist, fake_modules, installed  # noqa: F401
+from entrypoint_dists import dist, fake_files, installed  # noqa: F401
 
 from kubed.mcp import QuickMCP, load_config
 from kubed.mcp.resources import LibraryError
@@ -33,7 +33,7 @@ NOTES = """
 
 
 @pytest.fixture(autouse=True)
-def _forget(fake_modules):  # noqa: F811
+def _forget(fake_files):  # noqa: F811
     yield
 
 

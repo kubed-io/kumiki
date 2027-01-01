@@ -59,7 +59,7 @@ registry.CLASSIFIERS.append(OURS)
 
 def source_of(container: Container) -> Any:
     """What the section comes from by now: a value or a recipe, or None when the app or
-    a plugin took it away."""
+    a module took it away."""
     if not container.meanings.has(SYMBOL):
         return None
     for given in (container.overrides, container.values):
@@ -72,7 +72,7 @@ def source_of(container: Container) -> Any:
 def section_of(container: Container, source: Any, words: Sequence[str]) -> Any:
     """What ``source`` gives for a run with ``words``.
 
-    It is read beside the container, which would keep it: a plugin that is loaded later
+    It is read beside the container, which would keep it: a module that is loaded later
     can still bring another.
     """
     if not isinstance(source, Recipe):

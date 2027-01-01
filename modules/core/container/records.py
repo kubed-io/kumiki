@@ -16,7 +16,7 @@ T = TypeVar("T")
 
 class Record(NamedTuple, Generic[T]):
     """One thing of a type. ``label`` is the one that it has by now, and ``apps`` is
-    whether the app registered it or moved it there, and so goes before a plugin."""
+    whether the app registered it or moved it there, and so goes before a module."""
 
     label: str
     thing: T

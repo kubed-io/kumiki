@@ -231,11 +231,11 @@ def go(router: Property[Router]):
     assert a.endswith("a ***") and b.endswith("b ***")
 
 
-# --- One that a plugin's client finds ---------------------------------------------------
+# --- One that a module's client finds ---------------------------------------------------
 
 OP = """
 from kubed.core import reference
-class Plug(Plugin): ...
+class Plug(KubedModule): ...
 @reference("op")
 async def op(uri: str) -> str: return "s3cret-found"
 """

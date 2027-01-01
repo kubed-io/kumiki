@@ -2,7 +2,7 @@ import sys
 from typing import Literal
 
 import pytest
-from entrypoint_dists import dist, fake_modules, installed  # noqa: F401
+from entrypoint_dists import dist, fake_files, installed  # noqa: F401
 from pydantic import BaseModel, TypeAdapter
 
 from kubed.core import Group
@@ -13,7 +13,7 @@ GROUP = "backends.demo.kubed.io"
 
 
 @pytest.fixture(autouse=True)
-def _forget(fake_modules):  # noqa: F811
+def _forget(fake_files):  # noqa: F811
     yield
 
 
@@ -367,7 +367,7 @@ class Fake(Backend):
 
 
 def _configs(tmp_path, monkeypatch, **extra):
-    """Two installed entries whose modules hold config models."""
+    """Two installed entries whose files hold config models."""
     dist(
         tmp_path,
         "demo-x",

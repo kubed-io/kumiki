@@ -1,4 +1,4 @@
-"""An app loads plugins. That builds nothing, and only what is loaded counts."""
+"""An app loads modules. That builds nothing, and only what is loaded counts."""
 
 from __future__ import annotations
 
@@ -7,12 +7,12 @@ import importlib
 import pytest
 from entrypoint_dists import dist
 
-from kubed.core import App, Command, Container, KubedError, Plugin, Plugins
-from kubed.core.errors import BrokenPlugin, Missing, Miswired
+from kubed.core import App, Command, Container, KubedError, KubedModule, Modules
+from kubed.core.errors import BrokenExtension, Missing, Miswired
 
 pytestmark = pytest.mark.unit
 
-GROUP = "plugins.kubed.io"
+GROUP = "modules.kubed.io"
 SEEN: list[str] = []
 
 SDK = """
@@ -21,13 +21,13 @@ class Client:
 class Orm: ...
 class Extra: ...
 """
-# A package with its plugin in plugin.py, two files, and a sub-plugin that it doesn't list.
+# A package with its module in module.py, two files, and a sub-module that it doesn't list.
 BROKER = {
-    "broker.plugin": """
-        from kubed.core import Plugin, Stopping, before, hook
-        from test_core_plugins import SEEN
+    "broker.module": """
+        from kubed.core import KubedModule, Stopping, before, hook
+        from test_core_modules import SEEN
         from . import client, orm, extra
-        class Broker(Plugin):
+        class Broker(KubedModule):
             def on_load(self): SEEN.append("on_load")
             @before()
             async def start(self): SEEN.append("starting")
@@ -38,7 +38,7 @@ BROKER = {
         from collections.abc import AsyncIterator
         from kubed.core import provide
         from sdk import Client
-        from test_core_plugins import SEEN
+        from test_core_modules import SEEN
         @provide
         async def client() -> AsyncIterator[Client]:
             SEEN.append("opened")
@@ -54,15 +54,15 @@ BROKER = {
         def purge(client: Client): return f"purged {client.url}"
     """,
     "broker.extra": """
-        from kubed.core import Plugin, provide
+        from kubed.core import KubedModule, provide
         from sdk import Extra
-        class More(Plugin):
+        class More(KubedModule):
             @provide
             def extra(self) -> Extra: return Extra()
     """,
 }
 MAIN = """
-from kubed.core import App, Container, Plugins, before, command
+from kubed.core import App, Container, Modules, before, command
 from sdk import Client, Extra, Orm
 @command
 def idle(): return "idle"
@@ -73,12 +73,12 @@ def send(client: Client): return client.url
 
 @pytest.fixture
 def make(written, tmp_path):
-    """An app, beside a broker package that lists its main plugin."""
+    """An app, beside a broker package that lists its main module."""
     SEEN.clear()
     written.write("sdk", SDK)
     for name, source in BROKER.items():
         written.write(name, source)
-    dist(tmp_path, "broker", GROUP, {"broker": "broker.plugin:Broker"})
+    dist(tmp_path, "broker", GROUP, {"broker": "broker.module:Broker"})
 
     def make(source="", name="acme", **given):
         module = written.load(f"{name}.main", MAIN + source)
@@ -95,7 +95,7 @@ def test_what_is_installed_is_loaded_and_not_built(make, capsys):
     SEEN.clear()
     assert app.run("send") == 0  # and it isn't loaded again
     assert SEEN == ["starting", "opened", "stopping", "closed"]
-    assert app.run("purge") == 0  # a command of a plugin that is loaded
+    assert app.run("purge") == 0  # a command of a module that is loaded
     assert capsys.readouterr().out == "idle\nbroker\npurged broker\n"
 
 
@@ -107,18 +107,18 @@ def test_without_autoload_nothing_is_loaded_until_something_says_so(make):
     made = app.load("broker")
     assert app.load("broker") is made
     assert app.load(type(made)) is made  # by its class it is the same one
-    assert app.plugins.installed == ["broker"]
+    assert app.modules.installed == ["broker"]
     assert app.run("send") == 0
 
 
 async def test_importing_is_not_loading(make):
-    app, module = make("import broker.plugin", autoload=False)
+    app, module = make("import broker.module", autoload=False)
     for kind in (module.Client, module.Orm):
         with pytest.raises(Missing, match="and isn't loaded"):
             await app.container.get(kind)
     app.load("broker")
     assert (await app.container.get(module.Client)).url == "broker"
-    with pytest.raises(Missing, match="Extra"):  # the sub-plugin is its own business
+    with pytest.raises(Missing, match="Extra"):  # the sub-module is its own business
         await app.container.get(module.Extra)
     from broker.extra import More
 
@@ -156,13 +156,13 @@ async def test_two_apps_share_nothing_but_what_was_imported(make):
     [
         """
 @before("send")
-async def choose(plugins: Plugins): plugins.load("broker")
+async def choose(modules: Modules): modules.load("broker")
 """,
         """
 from kubed.core import provide
 class Chooser: ...
 @provide
-def chooser(plugins: Plugins) -> Chooser: plugins.load("broker"); return Chooser()
+def chooser(modules: Modules) -> Chooser: modules.load("broker"); return Chooser()
 @command("late")
 async def late(chooser: Chooser, container: Container):
     return (await container.get(Client)).url
@@ -178,11 +178,11 @@ def test_anything_can_decide(make, capsys, source):
     assert ("starting" in SEEN) is not late  # told of it too, unless that was over
 
 
-def test_what_the_app_has_goes_before_a_plugins_whatever_way_it_came(make):
+def test_what_the_app_has_goes_before_a_modules_whatever_way_it_came(make):
     app, module = make("""
-from kubed.core import Plugin, provide
+from kubed.core import KubedModule, provide
 from sdk import Client as C
-class Mine(Plugin):
+class Mine(KubedModule):
     @provide
     def orm(self) -> Orm: return "a method's"
     def on_load(self):
@@ -200,15 +200,15 @@ def client() -> C: return C("the app's")
     asyncio.run(check())
 
 
-async def test_a_plugin_gives_things_by_its_methods_and_while_it_is_loaded(
+async def test_a_module_gives_things_by_its_methods_and_while_it_is_loaded(
     make, written
 ):
     plug = written.load(
         "plug",
         """
-        from kubed.core import Plugin, provide
+        from kubed.core import KubedModule, provide
         from sdk import Extra, Orm
-        class Base(Plugin):
+        class Base(KubedModule):
             @provide
             def orm(self) -> Orm: return ("base", self)
         class Plug(Base):
@@ -237,12 +237,12 @@ def test_a_failed_load_takes_back_its_own_and_nothing_else(make, written):
         "plug",
         """
         from typing import Annotated
-        from kubed.core import CommandStarting, Label, Plugin, Plugins, before
+        from kubed.core import CommandStarting, Label, KubedModule, Modules, before
         from sdk import Extra
-        from test_core_plugins import SEEN
-        class Bad(Plugin):
+        from test_core_modules import SEEN
+        class Bad(KubedModule):
             def on_load(self):
-                self.container.values[Plugins].load("broker")
+                self.container.values[Modules].load("broker")
                 self.container.provide(Annotated[Extra, Label("a")], "a")
                 self.container.provide(Annotated[Extra, Label("b")], "b")
                 self.container.set_default(Extra, "a")
@@ -263,14 +263,14 @@ def test_a_failed_load_takes_back_its_own_and_nothing_else(make, written):
     assert "starting" in SEEN
 
 
-async def test_a_default_of_the_app_goes_before_a_plugins(make, written):
+async def test_a_default_of_the_app_goes_before_a_modules(make, written):
     plug = written.load(
         "plug",
         """
         from typing import Annotated
-        from kubed.core import Label, Plugin
+        from kubed.core import Label, KubedModule
         from sdk import Extra
-        class Plug(Plugin):
+        class Plug(KubedModule):
             def on_load(self):
                 for name in "ab":
                     self.container.provide(Annotated[Extra, Label(name)], name)
@@ -292,10 +292,12 @@ async def test_what_was_missing_before_a_load_is_there_after_it(
     written.write("ecs", "")
     source = "from kubed.core import provide\nfrom sdk import Extra\n@provide\ndef e() -> Extra: return 'ecs'"
     written.write("ecs.things", source)
-    written.write("ecs.plugin", "from kubed.core import Plugin\nclass E(Plugin): ...")
-    written.write("ecs.find", "from . import things, plugin\ndef find(): ...")
+    written.write(
+        "ecs.module", "from kubed.core import KubedModule\nclass E(KubedModule): ..."
+    )
+    written.write("ecs.find", "from . import things, module\ndef find(): ...")
     dist(tmp_path, "ecs", "commands.acme.kubed.io", {"ecs find": "ecs.find:find"})
-    for name in ("first", "second"):  # the modules are imported already for the second
+    for name in ("first", "second"):  # the files are imported already for the second
         app, module = make(name=name, autoload=False)
         app.name = "acme"
         app.container.meanings.named[Command].group = "commands.acme.kubed.io"
@@ -306,51 +308,51 @@ async def test_what_was_missing_before_a_load_is_there_after_it(
         await app.container.aclose()
 
 
-def test_a_plugin_listed_by_another_name_of_it_is_not_left(make, written, tmp_path):
+def test_a_module_listed_by_another_name_of_it_is_not_left(make, written, tmp_path):
     written.write("shop", "from .inner import Shop")
     written.write(
-        "shop.inner", "from kubed.core import Plugin\nclass Shop(Plugin): ..."
+        "shop.inner", "from kubed.core import KubedModule\nclass Shop(KubedModule): ..."
     )
     (written.root / "shop" / "__init__.py").write_text("from .inner import Shop")
     dist(tmp_path, "shop", GROUP, {"shop": "shop:Shop"})
     app, _ = make(autoload=False)
-    assert app.plugins.left() == ["broker", "shop"]
+    assert app.modules.left() == ["broker", "shop"]
     app.load("shop")
-    assert app.plugins.left() == ["broker"]
+    assert app.modules.left() == ["broker"]
 
 
-def test_a_plugin_that_loads_what_loads_it_back(make, written):
+def test_a_module_that_loads_what_loads_it_back(make, written):
     plug = written.load(
         "plug",
         """
-        from kubed.core import Plugin, Plugins
-        class One(Plugin):
-            def on_load(self): self.container.values[Plugins].load(Two)
-        class Two(Plugin):
-            def on_load(self): self.container.values[Plugins].load(One)
-        class Three(Plugin):
+        from kubed.core import KubedModule, Modules
+        class One(KubedModule):
+            def on_load(self): self.container.values[Modules].load(Two)
+        class Two(KubedModule):
+            def on_load(self): self.container.values[Modules].load(One)
+        class Three(KubedModule):
             def __init__(self, container):
                 super().__init__(container)
-                container.values[Plugins].load(Four)
-        class Four(Plugin):
-            def on_load(self): self.container.values[Plugins].load(Three)
+                container.values[Modules].load(Four)
+        class Four(KubedModule):
+            def on_load(self): self.container.values[Modules].load(Three)
         """,
     )
     app, _ = make(autoload=False)
     app.load(plug.One)
-    assert list(app.plugins.loaded) == [plug.One, plug.Two]
+    assert list(app.modules.loaded) == [plug.One, plug.Two]
     with pytest.raises(Miswired, match=r"(?s)Three .*belongs in on_load"):
         app.load(plug.Three)
-    assert list(app.plugins.loaded) == [plug.One, plug.Two]
+    assert list(app.modules.loaded) == [plug.One, plug.Two]
 
 
-def test_a_plugin_that_fails_to_load_leaves_nothing(make, written):
+def test_a_module_that_fails_to_load_leaves_nothing(make, written):
     plug = written.load(
         "plug",
         """
-        from kubed.core import Plugin
+        from kubed.core import KubedModule
         from sdk import Extra
-        class Plug(Plugin):
+        class Plug(KubedModule):
             def on_load(self):
                 self.container.provide(Extra, "given")
                 raise ValueError("no")
@@ -360,7 +362,7 @@ def test_a_plugin_that_fails_to_load_leaves_nothing(make, written):
     with pytest.raises(ValueError, match="no") as caught:
         app.load(plug.Plug)
     assert "While loading plug.Plug" in caught.value.__notes__[0]
-    assert app.plugins.loaded == {}
+    assert app.modules.loaded == {}
     assert not app.container.knows(module.Extra)
 
 
@@ -372,24 +374,25 @@ def test_a_plugin_that_fails_to_load_leaves_nothing(make, written):
         ("def __init__(self): ...", "the container alone"),
     ],
 )
-def test_what_can_be_no_plugin_is_said(make, written, body, why):
+def test_what_can_be_no_module_is_said(make, written, body, why):
     plug = written.load(
-        "plug", f"from kubed.core import Plugin\nclass Plug(Plugin):\n    {body}"
+        "plug",
+        f"from kubed.core import KubedModule\nclass Plug(KubedModule):\n    {body}",
     )
     app, module = make(autoload=False)
     with pytest.raises(Miswired, match=why):
         app.load(plug.Plug)
-    with pytest.raises(Miswired, match="Client is no Plugin"):
+    with pytest.raises(Miswired, match="Client is no KubedModule"):
         app.load(module.Client)
 
 
 def test_a_name_that_leads_nowhere(make, tmp_path):
     app, _ = make(autoload=False)
-    with pytest.raises(Missing, match="no plugin 'brokr' is installed"):
+    with pytest.raises(Missing, match="no module 'brokr' is installed"):
         app.load("brokr")
     dist(tmp_path, "bad", GROUP, {"bad": "nothing_there:Plug"})
     app, _ = make(name="again")
-    with pytest.raises(BrokenPlugin, match=r"'bad' .listed by bad"):
+    with pytest.raises(BrokenExtension, match=r"'bad' .listed by bad"):
         app.run("idle")
     dist(tmp_path, "second", GROUP, {"broker": "nothing_there:Plug"})
     app, _ = make(name="third", autoload=False)
@@ -397,13 +400,13 @@ def test_a_name_that_leads_nowhere(make, tmp_path):
         app.load("broker")
 
 
-def test_whose_a_module_is(written):
-    from kubed.core.registry.plugin import plugins_of
+def test_whose_a_file_is(written):
+    from kubed.core.registry.module import modules_of
 
-    plug = "from kubed.core import Plugin\nclass {}(Plugin): ..."
+    plug = "from kubed.core import KubedModule\nclass {}(KubedModule): ..."
     written.load("one.only", plug.format("Only"))
     written.load("one.deep.file", "")
-    written.load("one.sub.plugin", plug.format("Sub"))
+    written.load("one.sub.module", plug.format("Sub"))
     written.load("one.sub.testing", plug.format("Fake"))
     written.load("two.a", plug.format("A"))
     written.load("two.b", plug.format("B"))
@@ -411,18 +414,18 @@ def test_whose_a_module_is(written):
     (written.root / "one" / "bare" / "file.py").touch()
     importlib.import_module("one.bare.file")
 
-    def names(module, app=None):
-        return [each.__name__ for each in plugins_of(module, app)]
+    def names(file, app=None):
+        return [each.__name__ for each in modules_of(file, app)]
 
     assert names("one.deep.file") == names("one.bare.file") == ["Only"]
-    assert names("one.sub.other") == ["Sub"]  # plugin.py has the package
+    assert names("one.sub.other") == ["Sub"]  # module.py has the package
     assert names("one.sub.testing") == ["Fake"]
-    assert names("one.deep.file", app="one") == []  # the app's own is no plugin's
+    assert names("one.deep.file", app="one") == []  # the app's own is no module's
     assert names("two.a") == ["A"]
     assert names("two.c") == ["A", "B"]  # loading either is enough
 
 
-async def test_what_belongs_to_no_plugin_is_there_once_it_is_imported(make, written):
+async def test_what_belongs_to_no_module_is_there_once_it_is_imported(make, written):
     written.write(
         "helpers",
         "from kubed.core import provide\nfrom sdk import Extra\n"
@@ -433,12 +436,12 @@ async def test_what_belongs_to_no_plugin_is_there_once_it_is_imported(make, writ
     await app.container.aclose()
 
 
-def test_only_a_plugins_methods_make_things(written):
+def test_only_a_modules_methods_make_things(written):
     source = "from kubed.core import provide\nclass Service:\n    @provide\n    def a(self): ..."
     with pytest.raises((TypeError, RuntimeError)) as caught:  # 3.11 wraps it
         written.load("service", source)
     error = caught.value.__cause__ or caught.value
-    assert "Service is no Plugin" in str(error)
+    assert "Service is no KubedModule" in str(error)
 
 
 async def test_a_method_can_make_something_once_its_class_is_there(written, make):
@@ -468,7 +471,7 @@ provide(Token.spare)
     ],
 )
 def test_a_method_that_cannot_is_named(written, make, body, why):
-    source = f"from kubed.core import Plugin, provide\nclass Plug(Plugin):\n    {body}"
+    source = f"from kubed.core import KubedModule, provide\nclass Plug(KubedModule):\n    {body}"
     app, _ = make(autoload=False)
     with pytest.raises(TypeError, match=why):
         app.load(written.load("plug", source).Plug)
@@ -476,9 +479,9 @@ def test_a_method_that_cannot_is_named(written, make, body, why):
 
 def test_the_loader_is_a_need(make):
     app, _ = make(autoload=False)
-    assert app.container.values[Plugins] is app.plugins
+    assert app.container.values[Modules] is app.modules
     assert "purge" not in app.container.names(Command)
-    assert issubclass(app.load("broker").__class__, Plugin)
+    assert issubclass(app.load("broker").__class__, KubedModule)
     assert "purge" in app.container.names(Command)
     assert isinstance(app.container, Container)
 

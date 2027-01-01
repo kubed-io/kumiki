@@ -55,7 +55,7 @@ def forgotten(meanings: Meanings) -> str:
 
 def _with_methods() -> Iterator[type]:
     for method in registry.MARKED:
-        cls: Any = sys.modules.get(method.module) if method.live else None
+        cls: Any = sys.modules.get(method.file) if method.live else None
         for part in method.function.__qualname__.split(".")[:-1]:
             cls = getattr(cls, part, None)
         if inspect.isclass(cls):

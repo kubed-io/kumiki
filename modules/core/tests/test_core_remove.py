@@ -35,7 +35,7 @@ HEAD = """
 from __future__ import annotations
 from typing import Annotated
 from kubed.core import (
-    Command, Container, Label, Plugin, command, commands, move, provide, remove, wrap,
+    Command, Container, Label, KubedModule, command, commands, move, provide, remove, wrap,
 )
 from acme_sdk import A, B, BUILT, Client, Owner
 """
@@ -57,9 +57,9 @@ def gives(of: str, kind: str = "Client", name: str = "client") -> str:
     return f"@provide\ndef {name}() -> {kind}: return Client('{of}')\n"
 
 
-PLUG = "class Plug(Plugin): ...\n" + gives("plug")
+PLUG = "class Plug(KubedModule): ...\n" + gives("plug")
 AB = (
-    "class Plug(Plugin): ...\n"
+    "class Plug(KubedModule): ...\n"
     + gives("a", "A", "a")
     + gives("b", "B", "b")
     + "@provide\ndef owner(client: Client | None) -> Owner: return Owner(client)\n"
@@ -78,12 +78,12 @@ def load(written, sdk):
 
 @pytest.fixture
 def make(load):
-    """An app whose file has ``source``, with these plugins loaded after it."""
+    """An app whose file has ``source``, with these modules loaded after it."""
 
-    def make(source: str = "", name: str = "acme", **plugins: str) -> App:
+    def make(source: str = "", name: str = "acme", **modules: str) -> App:
         load(f"{name}.main", source)
         app = App(name, file=f"{name}.main", autoload=False)
-        for each, its in plugins.items():
+        for each, its in modules.items():
             app.load(load(each, its).Plug)
         return app
 
@@ -97,7 +97,7 @@ async def of(app: App, *key: object) -> str:
 # -- remove ----------------------------------------------------------------------------
 
 
-async def test_a_plugin_that_comes_later_does_not_bring_it_back(make, sdk):
+async def test_a_module_that_comes_later_does_not_bring_it_back(make, sdk):
     app = make("remove(Client)", plug=PLUG)
     with pytest.raises(Missing) as failed:
         await app.container.get(sdk.Client)
@@ -217,7 +217,7 @@ class Spaghetti(Base): ...
 @provide
 @traits(Pasta)
 class Penne: ...
-class Plug(Plugin): ...
+class Plug(KubedModule): ...
 """,
     )
     plug = importlib.import_module("plug")
@@ -254,28 +254,28 @@ async def test_what_wraps_it_has_nothing_to_wrap(make, sdk):
         await of(app, sdk.Client)
 
 
-# -- a plugin's ------------------------------------------------------------------------
+# -- a module's ------------------------------------------------------------------------
 
 
-async def test_a_plugins_counts_for_other_plugins_and_never_for_the_app(make, sdk):
+async def test_a_modules_counts_for_other_modules_and_never_for_the_app(make, sdk):
     first = "remove(Client)\n" + PLUG.replace("'plug'", "'first'")
     app = make(first=first, second=PLUG)
     assert await of(app, sdk.Client) == "first"  # and not two, so it takes its place
     app = make(gives("app"), name="two", third="remove(Client)\n" + PLUG)
     assert await of(app, sdk.Client) == "app"
-    app = make(name="four", fourth="remove(Client)\nclass Plug(Plugin): ...")
+    app = make(name="four", fourth="remove(Client)\nclass Plug(KubedModule): ...")
     app.load(importlib.import_module("second").Plug)
-    with pytest.raises(Missing, match="a plugin removed it, in fourth"):
+    with pytest.raises(Missing, match="a module removed it, in fourth"):
         await of(app, sdk.Client)
 
 
 @pytest.mark.parametrize("fails", [False, True])
-async def test_a_plugin_does_it_while_it_is_loaded(make, load, sdk, fails):
+async def test_a_module_does_it_while_it_is_loaded(make, load, sdk, fails):
     app = make(plug=PLUG)
     app.container.provide(sdk.A, "the app's")
     other = load(
         "other",
-        "class Plug(Plugin):\n    def on_load(self):\n"
+        "class Plug(KubedModule):\n    def on_load(self):\n"
         "        self.container.remove(Client)\n"
         "        self.container.remove(Client, 'a')\n" + "        1 / 0\n" * fails,
     )
@@ -288,11 +288,11 @@ async def test_a_plugin_does_it_while_it_is_loaded(make, load, sdk, fails):
     if fails:
         assert await of(app, sdk.Client) == "plug"
     else:
-        with pytest.raises(Missing, match="a plugin removed it, in other"):
+        with pytest.raises(Missing, match="a module removed it, in other"):
             await of(app, sdk.Client)
 
 
-async def test_a_plugin_moves_nothing_to_where_the_app_has_its_own(make, sdk):
+async def test_a_module_moves_nothing_to_where_the_app_has_its_own(make, sdk):
     app = make(
         gives("app", "B"),
         plug=PLUG + "move(Client, 'a', 'b')",
@@ -496,7 +496,7 @@ LATE = [("move(Client, 'a', 'c')", "moved"), ("remove(Client, 'a')", "removed")]
 
 
 @pytest.mark.parametrize(("what", "did"), LATE)
-async def test_a_module_of_the_app_that_comes_late(make, load, sdk, what, did):
+async def test_a_file_of_the_app_that_comes_late(make, load, sdk, what, did):
     app = make(plug=AB)
     await app.container.get(sdk.Client, "a")
     load("acme.late", what)
@@ -504,19 +504,21 @@ async def test_a_module_of_the_app_that_comes_late(make, load, sdk, what, did):
     with pytest.raises(TooLate, match=said):
         await app.container.get(sdk.Client, "a")
     assert await of(app, sdk.Client, "b") == "b"
-    await app.container.aclose()  # and from here on it is as the module says
+    await app.container.aclose()  # and from here on it is as the file says
     assert "a" not in app.container.names(sdk.Client)
 
 
-@pytest.mark.parametrize("where", ["module", "on_load"])
+@pytest.mark.parametrize("where", ["file", "on_load"])
 @pytest.mark.parametrize(("what", "did"), LATE)
-async def test_a_plugin_that_comes_late_breaks_nobody(
+async def test_a_module_that_comes_late_breaks_nobody(
     make, load, sdk, caplog, what, did, where
 ):
     """What is in use goes on, and that is said once. The next app has it otherwise."""
-    source = f"class Plug(Plugin): ...\n{what}"
+    source = f"class Plug(KubedModule): ...\n{what}"
     if where == "on_load":
-        source = f"class Plug(Plugin):\n    def on_load(self): self.container.{what}"
+        source = (
+            f"class Plug(KubedModule):\n    def on_load(self): self.container.{what}"
+        )
     app = make(plug=AB)
     app.container.set_default(sdk.Client, "a")
     a = await app.container.get(sdk.Client)
@@ -528,7 +530,7 @@ async def test_a_plugin_that_comes_late_breaks_nobody(
         assert await app.container.get(sdk.Client, "c") is a
     (said,) = [r.getMessage() for r in caplog.records if r.name == "kubed.core"]
     assert "Client labelled 'a' goes on as what was built from plug.a (" in said
-    assert f"a plugin {did} it, in late (" in said
+    assert f"a module {did} it, in late (" in said
     other = make(name="other")
     for each in (importlib.import_module("plug"), late):
         other.load(each.Plug)
@@ -536,13 +538,13 @@ async def test_a_plugin_that_comes_late_breaks_nobody(
     assert sdk.BUILT == ["a"]
 
 
-async def test_a_plugin_that_changes_what_the_type_alone_stood_for(
+async def test_a_module_that_changes_what_the_type_alone_stood_for(
     make, load, sdk, caplog
 ):
     app = make(plug=AB)
     app.container.set_default(sdk.Client, "b")
     assert await of(app, sdk.Client) == "b"
-    app.load(load("late", "class Plug(Plugin): ...\nmove(Client, 'a', None)").Plug)
+    app.load(load("late", "class Plug(KubedModule): ...\nmove(Client, 'a', None)").Plug)
     assert await of(app, sdk.Client) == "b"
     assert "Client goes on" in caplog.text and "moves another one there" in caplog.text
     assert sdk.BUILT == ["b"]
@@ -578,17 +580,17 @@ async def test_a_class_that_nothing_registers_and_that_is_built(make, sdk):
     assert await app.container.get(own) is built
 
 
-async def test_a_plugin_that_is_loaded_while_something_is_built(
+async def test_a_module_that_is_loaded_while_something_is_built(
     make, load, sdk, caplog
 ):
     load(
         "late",
-        "class Plug(Plugin):\n    def on_load(self): self.container.remove(Client, 'b')",
+        "class Plug(KubedModule):\n    def on_load(self): self.container.remove(Client, 'b')",
     )
     app = make(
-        "import late\nfrom kubed.core import Plugins\n"
-        "@provide\ndef owner(plugins: Plugins, b: B) -> Owner:\n"
-        "    return Owner(plugins.load(late.Plug))",
+        "import late\nfrom kubed.core import Modules\n"
+        "@provide\ndef owner(modules: Modules, b: B) -> Owner:\n"
+        "    return Owner(modules.load(late.Plug))",
         plug=PLUG + gives("b", "B", "b"),
     )
     await app.container.get(sdk.Owner)
@@ -600,7 +602,7 @@ async def test_by_two_labels_at_once_it_is_built_and_closed_once(make, sdk):
     source = """
 import asyncio
 from collections.abc import AsyncIterator
-class Plug(Plugin): ...
+class Plug(KubedModule): ...
 @provide
 async def a() -> AsyncIterator[A]:
     await asyncio.sleep(0.01)
@@ -674,7 +676,7 @@ LINE = "@command\ndef hi(): return 'hi'\n"
 
 @pytest.fixture
 def ecs(written, tmp_path):
-    """A package that names its commands, whose modules fail when they are imported."""
+    """A package that names its commands, whose files fail when they are imported."""
     written.write("ecs_plug", ECS)
     written.write("bad_plug", "raise RuntimeError('it was loaded')")
     points = {"ecs": "ecs_plug:Ecs", "bad": "bad_plug:bad"}
@@ -786,7 +788,7 @@ async def test_a_word_that_others_begin_with_is_one_thing(make, load):
     """What stands for ``ecs`` is made for the word, and stays when more is loaded."""
     app = make(ECS)
     await app.container.get(Command, "ecs")
-    source = "class Plug(Plugin): ...\n@command('ecs more')\ndef more(): ..."
+    source = "class Plug(KubedModule): ...\n@command('ecs more')\ndef more(): ..."
     app.load(load("late", source).Plug)
     app.container.remove(Command, "ecs more")
     await app.container.get(Command, "ecs")
@@ -803,12 +805,12 @@ def {where}_last(told: CommandEnded): BUILT.append(("{where}", told.command))
 
 @pytest.mark.parametrize("own", [False, True])
 def test_a_hook_is_for_a_command_by_either_name(make, sdk, own):
-    """A plugin says the name that it knew, and the app the one that it gave."""
+    """A module says the name that it knew, and the app the one that it gave."""
     app = make(
         "move(Command, 'hi', 'hello')\n"
         + HOOKED.format(name="hello", where="app")
         + "@command\ndef hi(): ...\n" * own,
-        plug="class Plug(Plugin): ...\n"
+        plug="class Plug(KubedModule): ...\n"
         + LINE
         + HOOKED.format(name="hi", where="plug"),
     )
@@ -827,7 +829,7 @@ def test_a_hook_is_for_a_command_by_either_name(make, sdk, own):
 def test_a_hook_on_a_command_of_a_group_that_was_moved(make, sdk):
     app = make(
         "move(Command, 'ecs', 'aws')",
-        plug="class Plug(Plugin): ...\n"
+        plug="class Plug(KubedModule): ...\n"
         + ECS
         + HOOKED.format(name="ecs find", where="plug"),
     )
@@ -842,7 +844,7 @@ def test_a_command_whose_class_was_removed(make, capsys):
     app = make(
         "from acme_sdk import Base\nremove(Base)",
         plug="from acme_sdk import Base\n"
-        "class Plug(Plugin): ...\n"
+        "class Plug(KubedModule): ...\n"
         + ECS.replace("class Ecs:", "@provide(symbol=Base)\nclass Ecs(Base):"),
     )
     for word in ("ecs find", "ecs scale"):
@@ -853,10 +855,10 @@ def test_a_command_whose_class_was_removed(make, capsys):
 
 
 def test_what_lies_beside_a_script_is_the_apps(tmp_path):
-    """So its remove counts for what a plugin brings, and not for its own."""
+    """So its remove counts for what a module brings, and not for its own."""
     (tmp_path / "plug.py").write_text(
-        "from kubed.core import Plugin, command\nclass Plug(Plugin): ...\n"
-        "@command\ndef hi(): return 'the plugin'\n@command\ndef bye(): ...\n"
+        "from kubed.core import KubedModule, command\nclass Plug(KubedModule): ...\n"
+        "@command\ndef hi(): return 'the module'\n@command\ndef bye(): ...\n"
     )
     (tmp_path / "changes.py").write_text(
         "from kubed.core import Command, command, remove\n"

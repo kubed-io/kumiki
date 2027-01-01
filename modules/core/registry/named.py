@@ -1,4 +1,4 @@
-"""A type whose things a plugin names one by one, in an entry-point group.
+"""A type whose things a module names one by one, in an entry-point group.
 
 An entry's name is the label. So what is installed can be listed, and one of it asked
 for, without importing the others.
@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterable
 from importlib import metadata
 from typing import Annotated, Any
 
-from ..errors import BrokenPlugin, Missing
+from ..errors import BrokenExtension, Missing
 from ..extensions.groups import _dist
 from .registry import Classifier
 from .symbols import Label, label_of, name_of
@@ -67,7 +67,7 @@ class Named:
         return self._implied[prefix]
 
     def get(self, label: str) -> Classifier | None:
-        """Loads the one plugin that has ``label``: the entry with the most words of
+        """Loads the one module that has ``label``: the entry with the most words of
         it, as ``ecs service`` has ``ecs service find``."""
         name = max(
             (n for n in self.entries if f"{label} ".startswith(f"{n} ")), key=len
@@ -77,14 +77,14 @@ class Named:
             if others:
                 by = " and ".join(_dist(each) for each in (point, *others))
                 raise Missing(
-                    f"more than one plugin has a {name_of(self.symbol(name))}: {by}. "
+                    f"more than one module has a {name_of(self.symbol(name))}: {by}. "
                     "What the app registers itself replaces them"
                 )
             self.used.append(name)  # what is beside it counts from here on
             try:
                 found = point.load()
             except Exception as error:
-                raise BrokenPlugin(
+                raise BrokenExtension(
                     f"{self.group}: {name!r} (registered by {_dist(point)}) failed to "
                     "import"
                 ) from error
@@ -95,7 +95,7 @@ class Named:
 
 
 class Entry:
-    """Something that is named in the metadata, whether its plugin is loaded or not."""
+    """Something that is named in the metadata, whether its module is loaded or not."""
 
     def __init__(
         self,
@@ -106,7 +106,7 @@ class Entry:
     ) -> None:
         self.label = label
         self.symbol = named.symbol(label)
-        self.module = point.module
+        self.file = point.module
         self.recipe = made.recipe if made else None
         self.loaded = made is not None
         self.place = f"{point.value} of {_dist(point)}"

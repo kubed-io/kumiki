@@ -1,4 +1,4 @@
-"""kubed-core: the container, and the interfaces that plugins fill.
+"""kubed-core: the container, and the interfaces that modules fill.
 
 Each public name but ``__version__`` is imported on first use, so importing
 ``kubed.core``, or a folder under it, loads only what is used.
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from .interfaces import Server
     from .logs.loggers import hold, quiet
     from .logs.section import Logging
-    from .plugins import Plugins
+    from .modules import Modules
     from .registry import (
         SESSION,
         SINGLETON,
@@ -43,8 +43,8 @@ if TYPE_CHECKING:
         Client,
         Command,
         Host,
+        KubedModule,
         Label,
-        Plugin,
         Property,
         Recipe,
         Reference,
@@ -103,11 +103,11 @@ __all__ = [
     "Implementations",
     "Invalid",
     "KubedError",
+    "KubedModule",
     "Label",
     "Logging",
+    "Modules",
     "NotFound",
-    "Plugin",
-    "Plugins",
     "Property",
     "Recipe",
     "Reference",
@@ -165,7 +165,7 @@ _HOMES = {
     **dict.fromkeys(__all__, "registry"),
     **dict.fromkeys(("App", "CommandEnded", "CommandStarting", "Exit"), "app"),
     **dict.fromkeys(("RoundEnded", "RoundStarting", "Serving"), "serving"),
-    "Plugins": "plugins",
+    "Modules": "modules",
     "Run": "run",
     **dict.fromkeys(("Setting", "later"), "registry.later"),
     "Server": "interfaces",

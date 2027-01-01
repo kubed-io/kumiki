@@ -1,7 +1,7 @@
 """A key of the config that is declared without loading what reads it.
 
 ``@config`` needs the class, and so pydantic, which takes longer to import than all of
-the core. A plugin that is loaded for every command says its settings here instead. The
+the core. A module that is loaded for every command says its settings here instead. The
 class is loaded once somebody asks for the key.
 """
 
@@ -49,7 +49,7 @@ class _Key:
 
 
 class Later(Declared):
-    """The key ``name``, declared in the module that makes this. ``load`` gives its
+    """The key ``name``, declared in the file that makes this. ``load`` gives its
     class, whose settings have to be these. A key that is one value has none."""
 
     def __init__(

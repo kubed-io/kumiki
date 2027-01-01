@@ -22,7 +22,7 @@ def registered(monkeypatch: pytest.MonkeyPatch) -> None:
 async def _from(path: str) -> str: ...
 
 
-def test_what_the_app_moved_goes_before_a_plugins_on_the_same_path():
+def test_what_the_app_moved_goes_before_a_modules_on_the_same_path():
     """As it does when both name the part of the path alike."""
     api.get("/a/{x}")(_from)
     api.get("/b/{y}")(_from)

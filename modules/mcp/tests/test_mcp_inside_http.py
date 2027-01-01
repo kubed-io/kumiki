@@ -14,9 +14,9 @@ import httpx2
 import pytest
 from fastmcp import Client
 
-from kubed.core import App, KubedError, Plugin
-from kubed.http.plugin import HttpPlugin
-from kubed.mcp.plugin import McpPlugin
+from kubed.core import App, KubedError, KubedModule
+from kubed.http.module import HttpModule
+from kubed.mcp.module import McpModule
 
 pytestmark = pytest.mark.unit
 
@@ -43,8 +43,8 @@ async def forecast(region: str, forecasts: Forecasts) -> str:
 
 @pytest.fixture
 def make(written):
-    """Both plugins are imported above, or ``written`` would forget them."""
-    assert issubclass(HttpPlugin, Plugin) and issubclass(McpPlugin, Plugin)
+    """Both modules are imported above, or ``written`` would forget them."""
+    assert issubclass(HttpModule, KubedModule) and issubclass(McpModule, KubedModule)
 
     def made(source, name="acme", **given):
         file = f"{name}_app.main"
@@ -223,10 +223,10 @@ class Around(Middleware):
         SEEN.append(type(self).__name__)
         return await call_next(context)
 """
-PLUGIN = f"""
+MODULE = f"""
 from fastmcp.server.middleware import Middleware
 from kubed import mcp
-from kubed.core import Plugin, hook
+from kubed.core import KubedModule, hook
 SEEN = []
 {AROUND}
 @mcp.middleware
@@ -234,8 +234,8 @@ class Theirs(Around): ...
 @mcp.middleware
 class Gone(Around): ...
 @mcp.instructions
-def about() -> str: return "The plugin's."
-class Plug(Plugin):
+def about() -> str: return "The module's."
+class Plug(KubedModule):
     @hook(mcp.Assembling)
     def more(self, it: mcp.Assembling):
         it.server.tool(lambda: "hi", name="plugs")
@@ -243,11 +243,11 @@ class Plug(Plugin):
 
 
 def test_middlewares_instructions_and_the_moment(make, serving, written):
-    plug = written.load("plug.plugin", PLUGIN)
+    plug = written.load("plug.module", MODULE)
     app, module = make(
         f"""
-        import plug.plugin
-        SEEN = plug.plugin.SEEN
+        import plug.module
+        SEEN = plug.module.SEEN
         {textwrap.indent(AROUND, " " * 8).strip()}
         class Hub: name = "hub"
         key("limit", int, 3)
@@ -318,19 +318,19 @@ def test_a_decorator_says_what_it_takes():
 
 
 def test_who_puts_nothing_in_opens_no_port(make, written):
-    """Such as a plugin that has something for every MCP server."""
+    """Such as a module that has something for every MCP server."""
     written.load(
-        "watch.plugin",
+        "watch.module",
         """
         from kubed import mcp
-        from kubed.core import Plugin, hook
-        class Watch(Plugin):
+        from kubed.core import KubedModule, hook
+        class Watch(KubedModule):
             @hook(mcp.Assembling)
             def watch(self, it: mcp.Assembling): ...
         """,
     )
     app, module = make(
-        "from watch.plugin import Watch\n@mcp.middleware\nclass M(Middleware): ..."
+        "from watch.module import Watch\n@mcp.middleware\nclass M(Middleware): ..."
     )
     app.load(module.Watch)
     with pytest.raises(KubedError, match="nothing to serve"):
@@ -373,7 +373,7 @@ def more(it: mcp.Assembling): ...
 def idle(): ...
 app = App("a", version="1")
 app.run({words})
-assert "mcp" in app.plugins.installed
+assert "mcp" in app.modules.installed
 heavy = {{"fastapi", "fastmcp", "mcp", "uvicorn", "pydantic", "anyio"}}
 assert not heavy & set(sys.modules), heavy & set(sys.modules)
 """

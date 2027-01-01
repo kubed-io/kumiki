@@ -15,8 +15,8 @@ it at teardown. Three lifetimes, longest first:
 A longer lifetime never depends on a shorter one, so a singleton that asks for a
 session or a transient is refused when it is built.
 
-What ``@provide`` registers is in the module's registry, for every container. What is
-registered on a container is that container's own and comes before all of it.
+What ``@provide`` registers is in the one registry of the process, for every container.
+What is registered on a container is that container's own and comes before all of it.
 
 What is kept for more than one asker, a singleton or a session, is built, held and
 closed in a task of its own (RULE-38).
@@ -52,8 +52,8 @@ from ..registry.clients import Client
 from ..registry.hooks import Hook, check_called_once, check_moment
 from ..registry.inputs import Arguments, input_of, inputs_of
 from ..registry.keys import KeyFile
+from ..registry.module import BRINGING
 from ..registry.named import Named
-from ..registry.plugin import BRINGING
 from ..registry.symbols import (
     SESSION,
     SINGLETON,
@@ -309,12 +309,12 @@ def _may_be_none(factory: Any, name: str) -> bool:
 
 
 class _Giving:
-    """Gives a value that a plugin brought, and says whose it is."""
+    """Gives a value that a module brought, and says whose it is."""
 
-    def __init__(self, value: Any, plugin: type) -> None:
+    def __init__(self, value: Any, module: type) -> None:
         self.value = value
-        self.__module__, self.__qualname__ = plugin.__module__, plugin.__qualname__
-        self.__firstlineno__ = getattr(plugin, "__firstlineno__", None)
+        self.__module__, self.__qualname__ = module.__module__, module.__qualname__
+        self.__firstlineno__ = getattr(module, "__firstlineno__", None)
 
     def __call__(self) -> Any:
         return self.value
@@ -335,7 +335,7 @@ class Container(_Keeper):
         resolver: str = "resolve()",
     ) -> None:
         """``app`` is the app's package: what comes from it, or from ``__main__``,
-        replaces a plugin's. ``name`` and ``resolver`` are what messages call this
+        replaces a module's. ``name`` and ``resolver`` are what messages call this
         container and its owner's way in from outside a call. ``hints`` is what an
         unregistered key's ``LookupError`` adds, keyed by "module.qualname", so that
         nothing is imported for the types it names."""
@@ -351,7 +351,7 @@ class Container(_Keeper):
         self.locks: dict[Any, threading.RLock] = {}  # build_now's, one for each key
 
     def register(self, key: Any, recipe: Recipe) -> None:
-        """This container's own, before what any module registers. An error once ``key``
+        """This container's own, before what any file registers. An error once ``key``
         is built (RULE-35)."""
         symbol = symbol_of(key)
         if self.meanings.bring(symbol, recipe):
@@ -367,9 +367,9 @@ class Container(_Keeper):
 
     def provide(self, key: Any, value: Any) -> None:
         """``key`` resolves to ``value``, built by its caller and never torn down."""
-        if (plugin := BRINGING.get()) is not None:
+        if (module := BRINGING.get()) is not None:
             self.meanings.bring(
-                symbol_of(key), Recipe(_Giving(value, plugin), SINGLETON)
+                symbol_of(key), Recipe(_Giving(value, module), SINGLETON)
             )
             return
         symbol = self._replaceable(key)
@@ -386,7 +386,7 @@ class Container(_Keeper):
 
     def remove(self, kind: Any, label: str | None = None) -> None:
         """Has nothing provide ``kind``, or the one of it with ``label``, in this
-        container. That is for all that is there and for what a plugin brings later.
+        container. That is for all that is there and for what a module brings later.
         What is registered here afterwards counts. An error once it is built
         (RULE-35)."""
         self._change(Change.removes(kind, label, own=True))
@@ -409,7 +409,7 @@ class Container(_Keeper):
 
     def knows(self, key: Any, asker: Any = None) -> bool:
         """Whether ``key`` is there for ``asker``, the function or class that needs it:
-        something provides its type, a plugin's metadata names it, or it is a class that
+        something provides its type, a module's metadata names it, or it is a class that
         can be built as it is. With no ``asker``, the app asks."""
         key = symbol_of(key)
         return self.meanings.knows(key) or self.meanings.plain(key, asker) is not None
@@ -514,9 +514,9 @@ class Container(_Keeper):
         make: Callable[[str, Any], Any],
         implies: Callable[[str], Any] | None = None,
     ) -> None:
-        """Has plugins bring things of type ``kind`` by naming each in the entry-point
+        """Has modules bring things of type ``kind`` by naming each in the entry-point
         ``group``: its name is the label, and ``make(name, loaded)`` classifies it. With
-        no group, nothing that a plugin brings counts. ``implies(prefix)`` classifies
+        no group, nothing that a module brings counts. ``implies(prefix)`` classifies
         what is there because labels begin with that word."""
         self.meanings.named[kind] = Named(kind, group, make, implies)
         self.meanings.changed()
@@ -765,7 +765,7 @@ class Container(_Keeper):
     def build_now(self, factory: Any, path: tuple[Any, ...] = ()) -> Any:
         """``factory`` called with its registered-type parameters, with no event loop.
 
-        For code that is not async, such as adding a plugin. What a parameter needs
+        For code that is not async, such as adding a module. What a parameter needs
         must be a value, an override, a singleton already built, or a sync factory
         whose result needs no entering; anything else is a ``LookupError`` that says so,
         and an async factory is refused without being called. A singleton that a
@@ -883,7 +883,7 @@ class Container(_Keeper):
         """Calls every hook of ``moment``'s type, one after another, each with its needs
         filled and ``moment`` among them.
 
-        First come this container's own, then the plugins' and then the app's, and the
+        First come this container's own, then the modules' and then the app's, and the
         other way round for a moment whose class says ``last_first`` (RULE-41). A method
         is called on what is built: whatever is kept here, and the transients of the
         call that tells (RULE-42). All are called, and then the errors come as one

@@ -349,8 +349,8 @@ def test_on_standard_input_nothing_listens_on_a_port(start):
     assert "fastapi" not in err
 
 
-ALONE = MAIN.replace("stop_within=3)", "autoload=False)\n    app.load(McpPlugin)")
-ALONE = "from kubed.mcp.plugin import McpPlugin" + ALONE
+ALONE = MAIN.replace("stop_within=3)", "autoload=False)\n    app.load(McpModule)")
+ALONE = "from kubed.mcp.module import McpModule" + ALONE
 
 
 def test_without_kubed_http_it_is_standard_input(start):

@@ -1,7 +1,7 @@
 """``@command`` and ``@worker``: what an app runs, beside its server.
 
-Only the app's own count (SYS-9, SYS-20): a plugin's commands are named in the app's
-extension group, and nothing that a plugin brings starts by itself.
+Only the app's own count (SYS-9, SYS-20): a module's commands are named in the app's
+extension group, and nothing that a module brings starts by itself.
 """
 
 from __future__ import annotations
@@ -122,7 +122,7 @@ class Command:
         and an error when some of it is wrong or something is left."""
         box = self._container
         line = box.values.get(Arguments) or Arguments()
-        box.meanings.keys.take(line)  # a plugin that came since can have more
+        box.meanings.keys.take(line)  # a module that came since can have more
         left = [each for each in parameters if each.name not in given]
         needs = [need_of(each.annotation)[0] for each in left]
         for who, inputs in box.meanings.takers(self._builds, needs):
@@ -165,7 +165,7 @@ class Worker:
 
 
 def classified(name: str, loaded: Any) -> list[registry.Classifier]:
-    """What a plugin's entry point gives, under its name: a server, or the commands that
+    """What a module's entry point gives, under its name: a server, or the commands that
     a function or a class is."""
     if inspect.isclass(loaded) and issubclass(loaded, Server):
         return [registry.Classifier(loaded, Annotated[Server, Label(name)])]
@@ -243,7 +243,7 @@ def _owner(container: Any, trait: type, label: str) -> type:
     """The class whose commands ``label`` is beside."""
     prefix = container.meanings.followed(Command, label.rpartition(" ")[0])
     if not (found := container.meanings.owners(Command, prefix)):
-        # A plugin's class counts once it is loaded, and nothing asked for it yet.
+        # A module's class counts once it is loaded, and nothing asked for it yet.
         for each in container.names(Command):
             if each != label and prefix in (each, each.rpartition(" ")[0]):
                 container.meanings.of(Annotated[Command, Label(each)])
@@ -283,7 +283,7 @@ class _Made(registry.Classifier):
             # By the name that it has there, which hooks and messages say.
             now = container.meanings.changes.trace(self).symbol
             name = label if stands_in else label_of(now) or label
-            if trait is not None:  # a plugin adds it to a class of somebody else
+            if trait is not None:  # a module adds it to a class of somebody else
                 host = _owner(container, trait, label)
 
                 async def lend() -> Any:
@@ -397,7 +397,7 @@ def command(*given: Any) -> Any:
         if outer.endswith("<locals>"):
             raise TypeError(
                 f"{place_of(inner)} is defined inside a function, and @command is for "
-                "what a module or a class defines"
+                "what a file or a class defines"
             )
         names = names or (_plain(inner),)
         if outer and not inspect.isclass(inner):
@@ -523,5 +523,5 @@ def _check(function: Any, decorator: str) -> None:
     if "." in getattr(function, "__qualname__", "."):
         raise TypeError(
             f"{place_of(function)} is defined inside a function, and {decorator} is "
-            "for what a module or a class defines"
+            "for what a file or a class defines"
         )

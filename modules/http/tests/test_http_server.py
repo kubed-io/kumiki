@@ -15,8 +15,8 @@ import httpx2
 import pytest
 
 from kubed.config import Key
-from kubed.core import App, KubedError, Plugin, Server, Unavailable
-from kubed.http.plugin import HttpPlugin
+from kubed.core import App, KubedError, KubedModule, Server, Unavailable
+from kubed.http.module import HttpModule
 from kubed.http.serving.section import HttpSettings
 from kubed.http.serving.settings import SETTINGS
 
@@ -36,9 +36,9 @@ SEEN = []
 
 @pytest.fixture
 def make(written):
-    """An app with ``source`` in its file. It loads HttpPlugin by itself, which is
+    """An app with ``source`` in its file. It loads HttpModule by itself, which is
     imported above, or ``written`` would forget it after the first test."""
-    assert issubclass(HttpPlugin, Plugin)
+    assert issubclass(HttpModule, KubedModule)
 
     def made(source, name="acme", **given):
         file = f"{name}_app.main"
@@ -200,16 +200,16 @@ async def test_a_port_is_taken_before_anything_is_served_on_it():
 
 # --- Whose endpoints ------------------------------------------------------------------
 
-PLUGIN = """
-from kubed.core import Plugin, before, hook
+MODULE = """
+from kubed.core import KubedModule, before, hook
 from kubed.http import Assembling, api
 @api.get("/whose/{it}")
-async def whose(it: str): return "the plugin's"
+async def whose(it: str): return "the module's"
 @api.get("/metrics")
 async def metrics(): return "metrics"
 @api.get("/app/{rest:path}")
 async def rest(rest: str): return "rest"
-class Plug(Plugin):
+class Plug(KubedModule):
     @hook(Assembling)
     def more(self, http: Assembling):
         http.app.add_api_route("/more", lambda: "more")
@@ -224,10 +224,10 @@ async def whose(name: str): return "the app's"
 """
 
 
-def test_a_plugins_count_where_it_is_loaded_and_the_apps_own_go_first(
+def test_a_modules_count_where_it_is_loaded_and_the_apps_own_go_first(
     make, serving, written
 ):
-    plug = written.load("plug.plugin", PLUGIN)
+    plug = written.load("plug.module", MODULE)
     one, _ = make(OWN + "move(Endpoint, 'GET /metrics', 'GET /internal/metrics')")
     two, _ = make("@api.get('/two')\nasync def two(): return 2", name="other")
     one.load(plug.Plug)
@@ -279,16 +279,16 @@ def test_an_endpoint_can_be_a_method(make, serving):
     assert "self" not in str(paths)
 
 
-def test_a_plugin_that_a_hook_loads_late_still_has_its_endpoints(
+def test_a_module_that_a_hook_loads_late_still_has_its_endpoints(
     make, serving, written
 ):
-    written.write("plug.plugin", PLUGIN)
+    written.write("plug.module", MODULE)
     app, _ = make(
         """
         @before("serve")
-        def choose(plugins: Plugins):
-            from plug.plugin import Plug
-            plugins.load(Plug)
+        def choose(modules: Modules):
+            from plug.module import Plug
+            modules.load(Plug)
         """
     )
     with serving(app) as http:
@@ -560,7 +560,7 @@ def x(): ...
 def idle(): ...
 app = App("a", version="1")
 app.run({words})
-assert "http" in app.plugins.installed
+assert "http" in app.modules.installed
 heavy = {{"fastapi", "starlette", "uvicorn", "pydantic", "anyio"}} & set(sys.modules)
 assert not heavy, heavy
 """

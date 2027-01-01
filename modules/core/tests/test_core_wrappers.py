@@ -179,7 +179,7 @@ async def test_it_wraps_a_plain_class(written):
     assert Container().needs_of(module.ask) == {"hub": module.Hub}
 
 
-async def test_a_plugin_that_comes_after_the_app_is_wrapped(load, sdk):
+async def test_a_module_that_comes_after_the_app_is_wrapped(load, sdk):
     load("acme_app", wrapper("w"))
     load("acme_plug", PLUG)
     assert (await app().resolve(sdk.Client)).of == "w(plug)"
@@ -255,15 +255,15 @@ async def test_a_label_that_nothing_has_names_the_wrapper_too(load, sdk):
 
 @pytest.mark.parametrize("order", list(permutations(range(4)))[::3])
 async def test_the_order_does_not_depend_on_what_was_loaded_first(load, sdk, order):
-    """A plugin's inside the app's, then by the module's name, then as it is written."""
-    modules = [
+    """A module's inside the app's, then by the file's name, then as it is written."""
+    files = [
         ("acme_app.first", [wrapper("app1", "z"), wrapper("app2", "a")]),
         ("acme_zed", [PLUG, wrapper("zed")]),
         ("acme_one", [wrapper("one")]),
         ("acme_app.late", [wrapper("late")]),
     ]
     for each in order:
-        name, sources = modules[each]
+        name, sources = files[each]
         load(name, *sources)
     of = (await app().resolve(sdk.Client)).of
     assert of == "late(app2(app1(zed(one(plug)))))"
@@ -385,7 +385,7 @@ async def test_an_apps_that_comes_late_is_an_error(load, sdk, wrapped_before):
 
 
 @pytest.mark.parametrize("wrapped_before", [True, False])
-async def test_a_plugins_that_comes_late_breaks_nobody(
+async def test_a_modules_that_comes_late_breaks_nobody(
     load, sdk, caplog, wrapped_before
 ):
     load("acme_plug", PLUG)
@@ -423,7 +423,7 @@ async def client() -> Client:
 """
 
 
-async def test_a_plugins_that_comes_while_it_is_built_breaks_nobody(load, sdk):
+async def test_a_modules_that_comes_while_it_is_built_breaks_nobody(load, sdk):
     slow = load("acme_plug", SLOW)
     c = app()
     first = asyncio.create_task(c.resolve(sdk.Client))

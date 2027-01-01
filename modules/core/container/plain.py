@@ -1,7 +1,7 @@
 """Which class is built though nothing registers it (RULE-32).
 
 One that only has parts that can be built too, for someone in its own package. Without
-these limits a missing plugin's client would be built from its defaults, as a Redis on
+these limits a missing module's client would be built from its defaults, as a Redis on
 ``localhost``.
 """
 
@@ -12,7 +12,7 @@ import inspect
 import sys
 from typing import TYPE_CHECKING, Any
 
-from ..registry.annotations import _parameters, is_kit, module_of, takes_the_rest
+from ..registry.annotations import _parameters, file_of, is_kit, takes_the_rest
 from ..registry.inputs import input_of
 from ..registry.symbols import name_of, need_of, type_of
 
@@ -20,12 +20,12 @@ if TYPE_CHECKING:
     from .meanings import Meanings
 
 
-def package_of(module: str) -> str:
-    """The topmost package of ``module`` that is a regular one: ``kubed.hotline`` for
+def package_of(file: str) -> str:
+    """The topmost package of ``file`` that is a regular one: ``kubed.hotline`` for
     ``kubed.hotline.hub``, since many distributions share the namespace ``kubed``."""
-    parts = module.split(".")
+    parts = file.split(".")
     tops = (".".join(parts[:end]) for end in range(1, len(parts)))
-    return next((top for top in tops if not _is_namespace(top)), module)
+    return next((top for top in tops if not _is_namespace(top)), file)
 
 
 def _is_namespace(name: str) -> bool:
@@ -68,7 +68,7 @@ def why_not(
         parameters = _parameters(cls)
     except Exception as error:  # noqa: BLE001 - its author reads why
         return f"what {name} needs can't be read: {error}. {register}"
-    if module_of(cls) in ("typing", "typing_extensions"):
+    if file_of(cls) in ("typing", "typing_extensions"):
         return None  # a protocol gives (*args, **kwargs) to a class with no __init__
     parameters = [p for p in parameters if input_of(p) is None]
     needs = [need_of(p.annotation) for p in parameters]
@@ -91,7 +91,7 @@ def why_not(
         if not rest and not _says_nothing(wanted) and fills(wanted):
             continue
         if optional and is_part and _may_be_missing(wanted):
-            continue  # as it is without the plugin that would fill it (RULE-24)
+            continue  # as it is without the module that would fill it (RULE-24)
         if is_kit(cls) and parameter.default is not parameter.empty:
             continue  # for code alone, which a trait has none of
         required = not optional and parameter.default is parameter.empty
@@ -99,7 +99,7 @@ def why_not(
             return f"nothing fills {_written(parameter)!r} of {name}. {register}"
         if wanted in seen:  # for a loop too, which the build names step by step
             continue
-        asks = meanings.home(module_of(cls))
+        asks = meanings.home(file_of(cls))
         who = f"{name} of {asks} asks for it"
         if why := why_not(wanted, asks, who, meanings, seen):
             return why
@@ -113,7 +113,7 @@ def _says_nothing(wanted: Any) -> bool:
 
 
 def _may_be_missing(wanted: Any) -> bool:
-    """Whether ``wanted`` is something that a plugin may fill, and not a value that was
+    """Whether ``wanted`` is something that a module may fill, and not a value that was
     left out: a ``datetime`` is a class too."""
     wanted = type_of(wanted)
     if not is_candidate(wanted) or _kind(wanted) not in (

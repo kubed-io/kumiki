@@ -1,6 +1,6 @@
 # Kumiki
 
-**A Python framework for kubed-io apps: a container, a config, and plugins that fit together.**
+**A Python framework for kubed-io apps: a container, a config, and modules that fit together.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/kubed-io/kumiki/blob/main/LICENSE)
 
@@ -16,7 +16,7 @@ what is here.
 
 ## 📖 Read the design
 
-- [What it looks like][looks]: a [1Password][] plugin and a small app, in full.
+- [What it looks like][looks]: a [1Password][] module and a small app, in full.
 - [Specification][spec]: the desired state as models, from a glossary and use cases to the parts and
   the requirements.
 - [The plan][plan]: why it is so, what is open and what comes next.
