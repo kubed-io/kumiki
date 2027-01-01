@@ -412,7 +412,7 @@ def test_a_worker_waits_for_one_that_is_down(op, caplog):
     import acme.main as main
 
     assert app.run("go") == 0
-    assert main.SEEN == ["s3cret-a"]
+    assert set(main.SEEN) == {"s3cret-a"}  # it may go round again before it is stopped
     assert "s3cret" not in caplog.text
 
 
