@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .held import Reference, reference_of
 from .resolver import Resolver
 
-__all__ = ["Resolver"]
+__all__ = ["Reference", "Resolver", "reference_of"]

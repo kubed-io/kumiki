@@ -146,7 +146,9 @@ def test_a_command_that_fails_still_closes_everything(make):
 def test_what_a_plugin_decorates_is_not_the_apps_command(written, make):
     written.load("plug", "from kubed.core import command\n@command\ndef sync(): ...")
     app, _ = make("@command\ndef check(): ...")
-    with pytest.raises(LookupError, match=r"no command 'sync': it has serve, check$"):
+    with pytest.raises(
+        LookupError, match=r"no command 'sync': it has schema, serve, check$"
+    ):
         app.run("sync")
 
 
@@ -155,7 +157,7 @@ def test_a_plugins_command_is_in_the_apps_group(written, make, tmp_path):
     dist(tmp_path, "plug", "commands.acme_app.kubed.io", {"sync": "plug:sync"})
     app, _ = make()
     assert app.run("sync") == 5
-    with pytest.raises(LookupError, match=r"it has serve, sync$"):
+    with pytest.raises(LookupError, match=r"it has schema, serve, sync$"):
         app.run("other")
 
 
@@ -202,7 +204,7 @@ def test_only_the_plugin_that_is_asked_for_is_loaded(written, make, tmp_path):
         written.write(f"plug_{name}", SOURCES[name])
         dist(tmp_path, name, "commands.acme_app.kubed.io", {name: f"plug_{name}:go"})
     app, _ = make()
-    assert app.container.names(Command) == ["serve", "bad", "good"]
+    assert app.container.names(Command) == ["schema", "serve", "bad", "good"]
     assert not {"plug_good", "plug_bad"} & set(sys.modules)
     assert app.run("good") == 0
     assert "plug_bad" not in sys.modules
@@ -228,7 +230,9 @@ async def test_get_is_by_type_and_by_name(make):
     box = app.container
     assert (await box.get(Command, "check")).function is module.check
     assert await box.get(module.Feed) is await box.get(module.Feed)
-    with pytest.raises(LookupError, match="the labels are 'check', 'other', 'serve'"):
+    with pytest.raises(
+        LookupError, match="the labels are 'check', 'other', 'schema', 'serve'"
+    ):
         await box.get(Command, "chekc")
     with pytest.raises(LookupError, match="could be any of several"):
         await box.get(Command)
@@ -1089,4 +1093,6 @@ def test_a_script_has_what_lies_beside_it(tmp_path):
 
     assert run("hello").stdout == "Station\n"
     assert run("sell").stdout == "sold\n"
-    assert "it has serve, hello, sell" in run("theirs").stderr  # it isn't loaded
+    assert (
+        "it has schema, serve, hello, sell" in run("theirs").stderr
+    )  # it isn't loaded

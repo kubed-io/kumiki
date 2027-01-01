@@ -24,6 +24,7 @@ class _Item(NamedTuple):
     on a leaf, a model with a secret field at any depth, and ``takes`` says how a raw
     value from an env var or a flag decodes. ``references`` is the field's setting as
     given (CFG-7). ``info`` is the field itself, for its default and its description.
+    ``env_by_default`` says nobody stated ``env``: it follows from the place.
     """
 
     loc: tuple[str, ...]
@@ -36,6 +37,7 @@ class _Item(NamedTuple):
     takes: Literal["string", "array", "object"]
     references: bool | Literal["optional"] | None
     info: FieldInfo
+    env_by_default: bool = False
 
 
 def _walk_items(

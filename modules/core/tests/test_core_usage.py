@@ -130,9 +130,9 @@ def test_it_may_stand_anywhere(helped, line):
 def test_short_of_a_command_it_lists_the_next_words_alone(helped):
     _, said = helped("--help")
     assert said.split("\n\n")[1].split("\n")[0] == "commands:"
-    assert "  ecs    Everything of ECS\n" in said
+    assert "  ecs     Everything of ECS\n" in said
     assert "  kinds\n" in said
-    assert "  serve  " in said
+    assert "  serve   " in said
     assert "service" not in said.replace("serve ", "")
     _, said = helped("ecs --help")
     assert "The whole story." in said

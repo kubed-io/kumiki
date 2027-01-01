@@ -396,9 +396,9 @@ async def test_threads_and_tasks_read_it_once(make, monkeypatch):
     app, _ = make(APP)
     from kubed.config import Key
 
-    reads, read = [], Key.read
+    reads, read = [], Key.merged
     monkeypatch.setattr(
-        Key, "read", lambda self, *a, **k: reads.append(self) or read(self, *a, **k)
+        Key, "merged", lambda self, *a, **k: reads.append(self) or read(self, *a, **k)
     )
 
     def ask(description: Property[str]): return description  # fmt: skip

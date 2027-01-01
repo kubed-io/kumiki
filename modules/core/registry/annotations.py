@@ -98,9 +98,8 @@ def _kits(cls: type) -> list[inspect.Parameter]:
     ]
 
 
-def _parameters(factory: Any) -> list[inspect.Parameter]:
-    """A factory's parameters, string annotations evaluated; never its return. A class
-    with traits has their needs too."""
+def signature_of(factory: Any) -> inspect.Signature:
+    """A factory's signature, its annotations as far as they can be read by now."""
     options: dict[str, Any] = {}
     if sys.version_info >= (3, 14):
         # PEP 649 defers annotations; evaluating them whole would read the return,
@@ -109,8 +108,14 @@ def _parameters(factory: Any) -> list[inspect.Parameter]:
         import annotationlib
 
         options["annotation_format"] = annotationlib.Format.FORWARDREF
+    return inspect.signature(factory, **options)
+
+
+def _parameters(factory: Any) -> list[inspect.Parameter]:
+    """A factory's parameters, string annotations evaluated; never its return. A class
+    with traits has their needs too."""
     try:
-        found = list(inspect.signature(factory, **options).parameters.values())
+        found = list(signature_of(factory).parameters.values())
     except ValueError:  # a builtin with no signature takes nothing from us
         return []
     namespace = _globals_of(factory)

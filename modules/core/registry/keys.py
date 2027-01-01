@@ -12,13 +12,15 @@ import logging
 import os
 import sys
 import typing
-from collections.abc import Callable, Iterable
-from contextlib import suppress
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager, suppress
+from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, TypeVar
 
 from ..errors import Misconfigured
 from . import registry
 from .inputs import Arguments
+from .resources import OWN, Resource, Resources
 from .symbols import (
     SINGLETON,
     Label,
@@ -133,22 +135,47 @@ class _Reading:
         self.__firstlineno__ = caller.f_lineno
 
     def __call__(self, container: THE_CONTAINER, file: KeyFile) -> Any:
-        from kubed.config import ConfigError
-
+        """The value, or what gives it once it is awaited: when something in it is a
+        reference that somebody in the container answers."""
         keys, line = container.meanings.keys, container.values.get(Arguments)
-        try:
-            # ``resolver=`` goes here, for a scheme that something in the container
-            # answers.
+        with _in_a_line():
             own = keys.named(self.declared)
             keys.check_names(own)
-            found = own.read(file.file, flags=line.settings if line else {})
-        except ConfigError as error:
-            first, *wrong = str(error).splitlines()
-            said = "; ".join(map(str.strip, wrong)) or first
-            raise Misconfigured(said) from None
-        if line is None or line.running:
-            keys.warn(file)
-        return found.value
+            schemes = container.names(Resource)
+            flags = line.settings if line else {}
+            merged = own.merged(file.file, flags=flags, schemes=schemes)
+        theirs = [each for each in merged.references if each.scheme not in OWN]
+
+        def value(read: Callable[[str], str]) -> Any:
+            from kubed.config import Resolver
+
+            # A scheme that was moved is still answered, and isn't listed.
+            known = dict.fromkeys([*schemes, *(each.scheme for each in theirs)], read)
+            with _in_a_line():
+                found = merged.resolved(Resolver(os.environ, Path.cwd(), known))
+            if line is None or line.running:
+                keys.warn(file)
+            return found.value
+
+        async def found() -> Any:
+            resources = await container.resolve(Resources, (), self)
+            await resources.find(theirs)
+            return value(resources.last)
+
+        return found() if theirs else value(str)  # which nothing calls
+
+
+@contextmanager
+def _in_a_line() -> Iterator[None]:
+    """What is wrong with a value, as an error for who runs the app."""
+    from kubed.config import ConfigError
+
+    try:
+        yield
+    except ConfigError as error:
+        first, *wrong = str(error).splitlines()
+        said = "; ".join(map(str.strip, wrong)) or first
+        raise Misconfigured(said) from None
 
 
 class KeyFile:

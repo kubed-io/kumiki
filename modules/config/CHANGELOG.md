@@ -15,3 +15,5 @@ All notable changes to `kubed-config` are listed here, in the format of
 - Read one top-level key by itself with `Key`, from its default, a `ConfigFile`, its env vars and its flags. A setting that states no name gets one from its place, such as `REDIS_URL`. `Key.settings` lists the env var, the flag, the type and the default of each part, and never the default of a secret.
 - Write the schema of many keys with `keys_schema`, and find the names in a file that no key has with `unknown_keys`.
 - Bring your own reference schemes, such as `op://`, with `Resolver`.
+- Wait for what a reference stands for: `Key.merged` gives a key's `references` before any is read, and `resolved` takes what you found. `reference_of(secret)` says what a secret was given as.
+- Run beside a Kubernetes Service named `redis`: the `REDIS_PORT` that Kubernetes writes isn't taken for `redis.port`. A name that you state is always read.

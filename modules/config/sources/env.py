@@ -29,15 +29,33 @@ def _removed_env(
     ]
 
 
+# How the value of a link variable starts, by the protocol of the Service's port.
+_LINKS = ("tcp://", "udp://", "sctp://")
+
+
+def _by_kubernetes(item: _Item, environ: Mapping[str, str]) -> bool:
+    """Whether Kubernetes wrote the env var of ``item``, and nobody meant the setting.
+
+    For a Service named ``redis`` each pod beside it has ``REDIS_PORT``, such as
+    ``tcp://192.0.2.1:6379``, and ``REDIS_SERVICE_HOST``. A name that a setting states
+    is never taken for one of those.
+    """
+    name = item.env or ""
+    if not item.env_by_default or not name.endswith("_PORT"):
+        return False
+    service = f"{name.removesuffix('_PORT')}_SERVICE_HOST"
+    return environ.get(name, "").startswith(_LINKS) and service in environ
+
+
 def _read_env(
     items: Sequence[_Item], environ: Mapping[str, str]
 ) -> tuple[_Layer, list[str]]:
-    """The env layer: each item's declared env var, read by its exact name."""
+    """The env layer: each item's env var, read by its exact name."""
     return _named_layer(
         "env",
         (
             (index, item, item.env, environ.get(item.env))
             for index, item in enumerate(items)
-            if item.env is not None
+            if item.env is not None and not _by_kubernetes(item, environ)
         ),
     )

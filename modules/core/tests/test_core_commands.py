@@ -125,7 +125,7 @@ def test_a_line_runs_whatever_the_command_is_made_of(said, line, printed):
     ("line", "why"),
     [
         ("", "there is no command ''"),
-        ("nope", "there is no command 'nope': it has serve, service, status"),
+        ("nope", "there is no command 'nope': it has schema, serve, service, status"),
         ("service", "there is no command 'service': it has find, scale, resize"),
         ("service fnd bob", "there is no command 'service fnd'"),
         ("service find", "service find needs NAME"),

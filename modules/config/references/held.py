@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Any, ClassVar, Self
 
 from pydantic import SecretBytes, SecretStr
@@ -21,6 +22,29 @@ from .readers import _ReadFailed
 _SERIALIZER_CODE = getattr(
     getattr(_pydantic_types, "_serialize_secret_field", None), "__code__", None
 )
+
+
+@dataclass(frozen=True)
+class Reference:
+    """A value that was given as a URI: the ``path`` of the setting, where it was given,
+    and the ``uri``, which stands for the value that is found there."""
+
+    path: str
+    source: Source
+    # Out of the repr: with a scheme that nobody knows, it may be a password.
+    uri: str = field(repr=False)
+
+    def __str__(self) -> str:
+        return f"{self.path} ({self.source})"
+
+    @property
+    def scheme(self) -> str:
+        return self.uri.partition("://")[0]
+
+    @property
+    def shown(self) -> str:
+        """The URI for a message, with no credentials in it."""
+        return _userinfo_masked(self.uri)
 
 
 class Held:
@@ -153,3 +177,12 @@ class _ReferencedBytes(_Referenced, SecretBytes):
 
     def _display(self) -> bytes:
         return _MASK.encode()
+
+
+def reference_of(secret: object) -> Reference | None:
+    """What a secret of a config was given as, or ``None`` when its text was given. It
+    reads nothing."""
+    if not isinstance(secret, _Referenced):
+        return None
+    held = secret._held
+    return Reference(held.path, held.source, held.reference)

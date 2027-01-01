@@ -8,6 +8,7 @@ from .inputs import Arguments
 from .keys import config, key
 from .plugin import Plugin
 from .registry import Classifier, provide, wrap
+from .resources import Resource, Resources, resource
 from .running import Command, after, before, command, commands, worker
 from .symbols import (
     SESSION,
@@ -33,6 +34,8 @@ __all__ = [
     "Plugin",
     "Property",
     "Recipe",
+    "Resource",
+    "Resources",
     "after",
     "before",
     "command",
@@ -44,6 +47,7 @@ __all__ = [
     "name_of",
     "provide",
     "remove",
+    "resource",
     "trait_of",
     "traits",
     "worker",

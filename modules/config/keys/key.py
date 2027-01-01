@@ -8,14 +8,18 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal, NamedTuple
 
-from ..errors.errors import ConfigError
-from ..loading.one_key import _load_key
-from ..references.resolver import Resolver
+from pydantic.errors import PydanticInvalidForJsonSchema
+
+from ..errors.errors import ConfigError, _SectionError
+from ..loading.one_key import _load_key, _merge_key, _references_of
+from ..references.held import Reference
+from ..references.resolver import PREFIXES, Resolver
 from ..schema.keys import _schema_of_keys
 from ..sections.annotations import _model_typed
 from ..sections.field import _UNSET, Field
 from ..sections.section import _check_key
 from ..sources.file import ConfigFile
+from ..sources.layers import _Layer
 from ..sources.source import Source
 from .composed import _composed
 from .settings import Setting, _settings_of
@@ -44,6 +48,40 @@ class Found(NamedTuple):
 
     value: Any
     sources: Mapping[str, Source]
+
+
+class Merged:
+    """What the sources say of one key, each over the one before. No reference in it is
+    read yet, and nothing is checked.
+
+    For whoever has to wait for what a reference stands for: it finds the texts of
+    ``references`` first, and then ``resolved`` takes them.
+    """
+
+    def __init__(
+        self, key: Key, data: dict[str, Any], layers: Sequence[_Layer]
+    ) -> None:
+        self._key, self._data, self._layers = key, data, layers
+        self.references: tuple[Reference, ...] = tuple(
+            _references_of(key._composition, data)
+        )
+
+    def __repr__(self) -> str:
+        return f"Merged({self._key.name!r})"  # never the values
+
+    def resolved(self, resolver: Resolver) -> Found:
+        """The key's checked value, with each reference read by ``resolver``.
+
+        Raises:
+            ConfigError: As ``Key.read`` does.
+        """
+        key = self._key
+        loaded, sources, lines = _load_key(
+            key._composition, self._data, self._layers, resolver
+        )
+        if loaded is None:
+            raise key._refused(lines)
+        return Found(getattr(loaded, key.name), MappingProxyType(sources))
 
 
 class Key:
@@ -141,14 +179,46 @@ class Key:
         environ = os.environ if environ is None else environ
         if resolver is None:
             resolver = Resolver(environ, Path.cwd())
-        loaded, layers, lines = _load_key(
-            self._composition, self.name, file, environ, flags or {}, resolver
+        return self._merged(file, environ, flags, resolver.prefixes).resolved(resolver)
+
+    def merged(
+        self,
+        file: ConfigFile | Mapping[str, Any] | None = None,
+        *,
+        environ: Mapping[str, str] | None = None,
+        flags: Mapping[str, str | bool | Sequence[str]] | None = None,
+        schemes: Iterable[str] = (),
+    ) -> Merged:
+        """The first half of ``read``, up to its references, with the same sources.
+
+        ``schemes`` are those that the caller answers beside ``env`` and ``file``, as
+        the ``Resolver`` for the second half has them: in a setting that can hold other
+        text too, only a scheme that is known makes a reference.
+
+        Raises:
+            ConfigError: A source can't be read, or has what its setting can't take.
+        """
+        prefixes = (*PREFIXES, *(f"{each}://" for each in schemes))
+        environ = os.environ if environ is None else environ
+        return self._merged(file, environ, flags, prefixes)
+
+    def _merged(
+        self,
+        file: ConfigFile | Mapping[str, Any] | None,
+        environ: Mapping[str, str],
+        flags: Mapping[str, str | bool | Sequence[str]] | None,
+        prefixes: tuple[str, ...],
+    ) -> Merged:
+        data, layers, lines = _merge_key(
+            self._composition, self.name, file, environ, flags or {}, prefixes
         )
-        if loaded is None:
-            raise ConfigError(
-                f"the config key {self.name!r} did not load:\n" + "\n".join(lines)
-            )
-        return Found(getattr(loaded, self.name), MappingProxyType(layers))
+        if lines:
+            raise self._refused(lines)
+        return Merged(self, data, layers)
+
+    def _refused(self, lines: Iterable[str]) -> ConfigError:
+        said = "\n".join(lines)
+        return ConfigError(f"the config key {self.name!r} did not load:\n{said}")
 
     def schema(self) -> dict[str, Any]:
         """The JSON Schema of this key's value. It reads no value."""
@@ -164,11 +234,24 @@ def keys_schema(keys: Iterable[Key]) -> dict[str, Any]:
     those, and one that takes a reference allows one.
 
     Raises:
+        TypeError: The type of one can't be written as JSON Schema, as a callable can't.
         ValueError: Two of them have one name, or one env var or flag.
     """
-    fields: dict[str, Any] = {}
+    keys, fields = list(keys), {}
     for key in keys:
         if key.name in fields:
             raise ValueError(f"The key {key.name!r} is given twice")
         fields[key.name] = key._field
-    return _schema_of_keys(_composed(fields))
+    try:
+        return _schema_of_keys(_composed(fields))
+    except PydanticInvalidForJsonSchema:
+        wrong = ", ".join(key.name for key in keys if not _has_schema(key))
+        raise _SectionError(f"{wrong}: its type has no JSON Schema") from None
+
+
+def _has_schema(key: Key) -> bool:
+    try:
+        key.schema()
+    except PydanticInvalidForJsonSchema:
+        return False
+    return True

@@ -684,22 +684,22 @@ def ecs(written, tmp_path):
 def test_an_app_without_serve(make, capsys):
     app = make("remove(Command, 'serve')\n" + LINE)
     assert app.run("hi") == 0
-    with pytest.raises(Missing, match=r"no command 'serve': it has hi$"):
+    with pytest.raises(Missing, match=r"no command 'serve': it has schema, hi$"):
         app.run("serve")
     assert "serve" in make(LINE, name="other").container.names(Command)
-    with pytest.raises(Missing, match=r"it has none$"):
+    with pytest.raises(Missing, match=r"it has schema$"):
         make("remove(Command, 'serve')", name="bare").run("serve")
 
 
 def test_serve_by_another_name(make):
     app = make("move(Command, 'serve', 'run')\n" + LINE)
-    assert sorted(app.container.names(Command)) == ["hi", "run"]
+    assert sorted(app.container.names(Command)) == ["hi", "run", "schema"]
     for word in ("run", "serve"):  # and whoever starts it as before still can
         with pytest.raises(Missing, match="there is nothing to serve"):
             app.run(word)
     with pytest.raises(Miswired, match="moved to no label"):
         app.container.move(Command, "run", None)
-    assert sorted(app.container.names(Command)) == ["hi", "run"]
+    assert sorted(app.container.names(Command)) == ["hi", "run", "schema"]
 
 
 def test_an_own_one_around_the_one_that_was_moved(make, capsys):
@@ -718,7 +718,7 @@ def test_commands_stay_unloaded(make, capsys):
     app = make(
         "remove(Command, 'bad')\nmove(Command, 'ecs', 'aws')\n" + LINE,
     )
-    assert sorted(app.container.names(Command)) == ["aws", "hi", "serve"]
+    assert sorted(app.container.names(Command)) == ["aws", "hi", "schema", "serve"]
     app.container.remove(Command, "serve")
     assert app.run("hi") == 0
     assert "ecs_plug" not in sys.modules and "bad_plug" not in sys.modules
@@ -731,6 +731,7 @@ def test_commands_stay_unloaded(make, capsys):
         "aws find",
         "aws scale",
         "hi",
+        "schema",
     ]
     assert capsys.readouterr().out == "hi\nfound\nscaled\n"
 
@@ -745,7 +746,7 @@ def test_what_a_word_leads_to_goes_with_it(make, capsys):
         app.run("ecs", "scale")
     app.container.meanings.built.clear()
     app.container.remove(Command, "ecs")
-    assert sorted(app.container.names(Command)) == ["bad", "hi", "serve"]
+    assert sorted(app.container.names(Command)) == ["bad", "hi", "schema", "serve"]
 
 
 def test_the_commands_of_a_class(make, capsys):
@@ -753,7 +754,13 @@ def test_the_commands_of_a_class(make, capsys):
     app = make(source + "\n", name="acme")
     app.container.move(Command, "ecs find", "look")
     app.container.move(Command, "ecs", "aws")
-    assert sorted(app.container.names(Command)) == ["aws", "aws scale", "look", "serve"]
+    assert sorted(app.container.names(Command)) == [
+        "aws",
+        "aws scale",
+        "look",
+        "schema",
+        "serve",
+    ]
     assert app.run("aws", "scale") == 0
     assert app.run("look") == 0
     assert app.run("ecs", "scale") == 0
@@ -863,4 +870,4 @@ def test_what_lies_beside_a_script_is_the_apps(tmp_path):
         "print(app.container.names(Command))\napp.run('hi')\n"
     )
     done = subprocess.run([sys.executable, script], capture_output=True, text=True)
-    assert (done.stdout, done.stderr) == ("['hi']\nthe app\n", "")
+    assert (done.stdout, done.stderr) == ("['schema', 'hi']\nthe app\n", "")

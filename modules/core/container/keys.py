@@ -124,6 +124,21 @@ class Keys:
         there = self.there()
         return [] if line.owned is there.owned else line.lift(there.owned)
 
+    def schema(self) -> dict[str, Any]:
+        """The JSON Schema of a config file with all of them. Reads none of them."""
+        from kubed.config import keys_schema
+
+        keys = []
+        for first, *others in self.there().keys.values():
+            if others:
+                self.meanings.of(first.symbol)  # which says whose they are
+            keys.append(self.named(first.made))  # type: ignore[arg-type]
+            self.check_names(keys[-1])
+        try:
+            return keys_schema(keys)
+        except TypeError as error:
+            raise Miswired(f"the config has no schema: {error}") from None
+
     def inputs(self) -> list[Input]:
         """What the keys take from any line, for ``--help``. Reads none of them."""
         return [each.input for each in self.there().owned.values()]

@@ -61,7 +61,8 @@ def _with_default_names(items: Sequence[_Item]) -> tuple[_Item, ...]:
                 arg = _default_arg(item.loc)
                 if arg == _RESERVED["arg"]:
                     raise _taken(item, "arg", arg, "names the config file")
-            item = item._replace(env=env, arg=arg)
+            by_default = item.env is None
+            item = item._replace(env=env, arg=arg, env_by_default=by_default)
         named.append(item)
     return tuple(named)
 
