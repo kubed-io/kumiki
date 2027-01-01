@@ -497,6 +497,12 @@ class Container(_Keeper):
         call = _CALL.get()
         if call is None or call.container is not self:  # no call: nothing to share
             return await self._build(meaning, path, self.stack)
+        if call.ended:
+            raise Miswired(
+                f"{name_of(key)} is for one call, and the one that this task was "
+                "started in has ended. Give the task one of its own: async with "
+                "container.in_call()"
+            )
         if key not in call.built:  # one call resolves its parameters one at a time
             call.built[key] = await self._build(meaning, path, call.stack)
         return call.built[key]

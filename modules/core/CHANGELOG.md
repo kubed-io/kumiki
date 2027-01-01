@@ -24,6 +24,8 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Give a plugin a lifecycle: `on_load()`, and methods with `@before("serve")`, `@after()` or `@hook(Stopping)`. Its methods with `@provide` make things for the app that loaded it.
 - Do something before or after a command, whoever wrote it: `@before("serve")`, `@after(deploy)`, or `@before()` for every one. An app that wants phases makes them of commands: `app.run("init")`, then `app.run("start")`.
 - Mistype a command or a flag and nothing is opened: the line is checked before anything that the command needs is built.
+- Keep an app in files beside its script: `python main.py` has the commands of the modules in its folder too.
+- Learn when work that a request left behind asks for something of that request, instead of getting one that nobody closes.
 - Start a worker while what it needs is down: say `Unavailable`, and the next round tries again.
 - Leave a class of your own unregistered when all it needs is typed, and the container builds it for whoever asks in its package. When it can't, the error says why.
 - Ask for something that may not be there: `tracer: Tracer | None` is filled when anything fills `Tracer`, and is left when nothing does.

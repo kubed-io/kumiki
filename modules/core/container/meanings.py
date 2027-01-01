@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import inspect
 import logging
+import sys
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Annotated, Any, NamedTuple
 
 from ..errors import Missing, TooLate
@@ -309,8 +311,10 @@ class Meanings:
         return self.app if asker is None else module_of(asker)
 
     def home(self, module: str) -> str:
-        """The package that ``module`` is in. ``__main__`` is the app's."""
-        return package_of(self.app if module == "__main__" and self.app else module)
+        """The package that ``module`` is in. ``__main__`` is the app's, and so is what
+        lies beside a script."""
+        apps = module == "__main__" or self._beside(module)
+        return package_of(self.app if apps and self.app else module)
 
     def registered_as(self, cls: Any) -> Any:
         """The symbol that ``cls`` is registered under, or None."""
@@ -590,8 +594,24 @@ class Meanings:
     def of_the_app(self, module: str) -> bool:
         return self._layer(module) == _APP
 
+    def _beside(self, module: str) -> bool:
+        """Whether the app is a script, in no package, and ``module`` lies beside it: a
+        file or a package in its folder that is no plugin."""
+        if self.app != "__main__" or plugins_of(module):
+            return False
+        names = "__main__", module.partition(".")[0]
+        files = [getattr(sys.modules.get(name), "__file__", None) for name in names]
+        if None in files:
+            return False
+        script, top = (Path(str(each)).absolute() for each in files)
+        return (
+            top.parent if top.name == "__init__.py" else top
+        ).parent == script.parent
+
     def _layer(self, module: str) -> int:
         if self.app and (module == "__main__" or _within(module, self.app)):
+            return _APP
+        if self._beside(module):
             return _APP
         return _CORE if _within(module, "kubed.core") else _PLUGIN
 

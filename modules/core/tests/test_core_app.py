@@ -1050,3 +1050,43 @@ def test_in_another_thread_it_leaves_the_signals_alone(make):
     thread.start()
     thread.join()
     assert [before] == module.SEEN
+
+
+def test_a_script_has_what_lies_beside_it(tmp_path):
+    files = {
+        "main.py": """
+            import sys, commands, shop.own, plug
+            from kubed.core import App
+            sys.exit(App("tool", autoload=False).run(*sys.argv[1:]))
+        """,
+        "commands.py": """
+            from kubed.core import command
+            from station import Station
+            @command
+            def hello(station: Station): print(type(station).__name__)
+        """,
+        "station.py": "class Station: ...",
+        "shop/__init__.py": "",
+        "shop/own.py": """
+            from kubed.core import command
+            @command
+            def sell(): print("sold")
+        """,
+        "plug.py": """
+            from kubed.core import Plugin, command
+            class Plug(Plugin): ...
+            @command
+            def theirs(): ...
+        """,
+    }
+    (tmp_path / "shop").mkdir()
+    for name, source in files.items():
+        (tmp_path / name).write_text(textwrap.dedent(source))
+
+    def run(*words):
+        line = [sys.executable, "main.py", *words]
+        return subprocess.run(line, cwd=tmp_path, capture_output=True, text=True)
+
+    assert run("hello").stdout == "Station\n"
+    assert run("sell").stdout == "sold\n"
+    assert "it has serve, hello, sell" in run("theirs").stderr  # it isn't loaded

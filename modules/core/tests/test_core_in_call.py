@@ -94,3 +94,39 @@ async def test_a_task_that_outlives_its_call_keeps_no_session():
     await task
     (session,) = container.sessions.values()
     assert not session.calls
+
+
+async def test_a_task_that_outlives_its_call_gets_nothing_of_it():
+    """What it builds would never be closed, and what is there is closed by now."""
+    c, seen = Container(), []
+
+    @asynccontextmanager
+    async def opened():
+        seen.append("opened")
+        yield Work()
+        seen.append("closed")
+
+    c.register(Work, Recipe(opened, TRANSIENT))
+    c.register(Hub, Recipe(Hub, SINGLETON))
+    over = asyncio.Event()
+
+    async def late(own: bool):
+        await over.wait()
+        await c.resolve(Hub)  # what is shared is there as before
+        if not own:
+            return await c.resolve(Work)
+        async with c.in_call():
+            return await c.resolve(Work)
+
+    async with c.in_call():
+        await c.resolve(Work)
+        tasks = [asyncio.create_task(late(own)) for own in (False, True)]
+    over.set()
+    refused, given = await asyncio.gather(*tasks, return_exceptions=True)
+    assert isinstance(refused, TypeError)
+    assert "Work is for one call, and the one that this task was started in" in str(
+        refused
+    )
+    assert isinstance(given, Work)
+    assert seen == ["opened", "closed"] * 2
+    await c.aclose()
