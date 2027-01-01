@@ -47,12 +47,18 @@ class Loop(Worker):
     that fails is logged, and the next one comes."""
 
     def __init__(
-        self, container: Container, function: Any, name: str, every: Any = None
+        self,
+        container: Container,
+        function: Any,
+        name: str,
+        every: Any = None,
+        finish: bool = True,
     ) -> None:
         self.name = name
         self._container = container
         self._function = function
         self._every = every
+        self._finishes = finish and every is not None  # the round that has begun
         self._over = asyncio.Event()
         self._waits = False  # for what needn't be finished
         self._rounds = Rounds(by_itself=every is None)
@@ -67,8 +73,8 @@ class Loop(Worker):
         self._rounds = Rounds(by_itself=self._every is None)
 
     def end(self) -> None:
-        """The round that has begun is finished. But one that waits by itself may never
-        end, and before a round nothing has begun."""
+        """The round that has begun is finished, if it is to be. One that waits by
+        itself may never end, and before a round nothing has begun."""
         self._over.set()
         if self._waits:
             self._cut()
@@ -99,7 +105,7 @@ class Loop(Worker):
                     if self._over.is_set():
                         return
                     rounds.needs_met()
-                    with self._waiting(self._every is None):
+                    with self._waiting(not self._finishes):
                         await between(
                             box,
                             lambda kwargs=kwargs: _made(self._function, kwargs),

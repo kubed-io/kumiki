@@ -55,7 +55,7 @@ async def door(
     if signs_in:
         meant = (await auth_of(container)).enabled is False
         if not meant:
-            _may_be_open(settings, url, origins, local)
+            _may_be_open(settings, url, origins, local, made.app.routes)
         log.info("sign-in: off%s", ", as it is meant" if meant else "")
     its = [url] if url else []
     hosts = [
@@ -65,7 +65,9 @@ async def door(
     return partial(Foreign, hosts=hosts, origins=[*origins, *its], local=local)
 
 
-def _may_be_open(settings: Any, url: str | None, origins: Any, local: Any) -> None:
+def _may_be_open(
+    settings: Any, url: str | None, origins: Any, local: Any, routes: Any
+) -> None:
     """Nobody has said that it is meant. So it ends the start where it can't be, and
     warns where a container with no config at all would be the same."""
     if url and not is_local(urlsplit(url).netloc):
@@ -79,9 +81,17 @@ def _may_be_open(settings: Any, url: str | None, origins: Any, local: Any) -> No
         )
     if is_blank("AUTH_TOKEN"):
         log.warning("AUTH_TOKEN is there and blank, so nobody is checked")
-    if local is False:
+    if local is False and not all(map(_is_for_all, routes)):
         said = "whoever reaches %s:%s is an admin: %s"
         log.warning(said, settings.host, settings.port, _HOW)
+
+
+def _is_for_all(route: Any) -> bool:
+    """Whether ``route`` would answer whoever asks with a sign-in too, so that it makes
+    no difference that there is none."""
+    from ..auth.guard import is_open
+
+    return is_open(route)
 
 
 def let_pages_in(app: FastAPI, settings: Any) -> None:

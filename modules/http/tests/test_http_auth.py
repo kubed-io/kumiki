@@ -157,6 +157,23 @@ def test_reached_by_others_is_a_warning_and_meant_is_none(app_of, served, said):
             assert http.get("/me").status_code == 200
 
 
+def test_what_is_for_everybody_anyway_is_no_warning(app_of, served, said):
+    """An app with probes alone, or whose endpoints are all public."""
+    every = '@api.get("/open")\n@public\nasync def opened() -> int: return 1'
+    app, _ = app_of(every)
+    with served(app, "--host", "0.0.0.0") as http:
+        assert http.get("/open").json() == 1
+    assert not said("whoever reaches")
+    hooked = (
+        "@hook(Assembling)\nasync def more(made: Assembling):\n"
+        '    made.app.add_route("/raw", lambda r: PlainTextResponse("x"))'
+    )
+    for other in (ME, hooked):
+        app, _ = app_of(f"{every}\n{other}", name=f"more{len(other)}")
+        with served(app, "--host", "0.0.0.0"):
+            assert said("whoever reaches")
+
+
 def test_meant_to_be_off_goes_before_a_token(app_of, served, monkeypatch):
     monkeypatch.setenv("AUTH_TOKEN", TOKEN)
     app, _ = app_of(ME)

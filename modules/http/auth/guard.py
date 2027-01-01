@@ -72,6 +72,17 @@ def asks_nobody(route: R) -> R:
     return route
 
 
+def is_open(route: Any) -> bool:
+    """Whether ``route`` asks nobody who it is, whoever checks that: what tells nothing
+    of the app's, and an endpoint that is ``@public``. What others are in isn't looked
+    into."""
+    if hasattr(route, _ASKS_NOBODY) or is_probe(getattr(route, "endpoint", None)):
+        return True
+    marks = [access_of(each) for each in (route, getattr(route, "endpoint", None))]
+    found = [each for each in marks if each is not None]
+    return bool(found) and all(each.public for each in found)
+
+
 def refuses_itself(route: R, page: str | None = None) -> R:
     """Lets somebody who hasn't signed in go on to ``route``, which has to refuse that:
     it has more to say than a 401, such as where to sign in. ``page`` is where that is

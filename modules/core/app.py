@@ -482,7 +482,7 @@ def _dropped(runner: asyncio.Runner) -> None:
     """For an app that is gone, or a process that ends: no task is left for Python to
     wonder about. It waits for none that doesn't listen."""
     loop = runner.get_loop()
-    with suppress(RuntimeError):  # another loop runs here
+    if not _in_a_loop():  # as one does in which an app is collected, such as a test's
         if left := asyncio.all_tasks(loop):
             for each in left:
                 each.cancel()

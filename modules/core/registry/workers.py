@@ -19,8 +19,10 @@ T = TypeVar("T", bound=Callable[..., Any])
 @overload
 def worker(function: T, /) -> T: ...
 @overload
-def worker(*, every: float | Callable[..., Any] | None = ...) -> Callable[[T], T]: ...
-def worker(function: Any = None, /, *, every: Any = None) -> Any:
+def worker(
+    *, every: float | Callable[..., Any] | None = ..., finish: bool = ...
+) -> Callable[[T], T]: ...
+def worker(function: Any = None, /, *, every: Any = None, finish: bool = True) -> Any:
     """Makes a ``Worker`` of a function, or of a method of a class that is in the
     container. Its label is the function's name:
 
@@ -35,7 +37,9 @@ def worker(function: Any = None, /, *, every: Any = None) -> Any:
     ``every`` is the seconds from the start of one round to the next. When a setting
     says it, ``every`` is a function that needs the setting and returns it. Without it
     the function waits by itself for what it works on, and is cancelled when it is
-    stopped. With it, the round that has begun is finished first.
+    stopped. With it, the round that has begun is finished first. With
+    ``finish=False`` that is cancelled too: it is for a round that can hang, and that
+    nobody misses when it is left in the middle.
     """
     if every is not None and not callable(every) and not every > 0:
         raise ValueError(f"every is a number of seconds above 0, not {every!r}")
@@ -46,7 +50,8 @@ def worker(function: Any = None, /, *, every: Any = None) -> Any:
         if is_method(function):
 
             def made(cls: type, name: str, symbol: Any) -> registry.Classifier:
-                return _Made(getattr(cls, name), name, every, (cls, name, symbol))
+                of = cls, name, symbol
+                return _Made(getattr(cls, name), name, every, finish, of)
 
             mark(function, Mark(Worker, inner.__name__, made))
             return function
@@ -55,7 +60,7 @@ def worker(function: Any = None, /, *, every: Any = None) -> Any:
                 f"{place_of(function)} is defined inside a function, and @worker is "
                 "for what a file or a class defines"
             )
-        registry.CLASSIFIERS.append(_Made(function, function.__name__, every))
+        registry.CLASSIFIERS.append(_Made(function, function.__name__, every, finish))
         return function
 
     return record if function is None else record(function)
@@ -71,6 +76,7 @@ class _Made(registry.Classifier):
         function: Any,
         label: str,
         every: Any,
+        finish: bool,
         of: tuple[type, str, Any] | None = None,
     ) -> None:
         """``of`` is the class of a method, its name there, and what the object is got
@@ -83,7 +89,7 @@ class _Made(registry.Classifier):
 
             now = container.meanings.changes.trace(self).symbol
             calls = bound(*of) if of else function
-            return Loop(container, calls, label_of(now) or label, every)
+            return Loop(container, calls, label_of(now) or label, every, finish)
 
         needs = inspect.Parameter(
             "container", inspect.Parameter.KEYWORD_ONLY, annotation=THE_CONTAINER

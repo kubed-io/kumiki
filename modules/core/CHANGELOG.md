@@ -88,6 +88,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Catch what was foreseen in your main function, and let `app.report(error)` say it and give the exit code. A bug keeps its traceback.
 - Have a function called round after round with `@worker(every=30)`, or `every=` a function that reads it from your settings. A round that fails is logged, and the next one comes. A `KubedError` is one line, once until a round works again, and a bug has its traceback.
 - Start and stop a worker where your app needs it, in a hook, a command or an endpoint: `Annotated[Worker, Label("poll")]` is the one that `@worker` made of `poll`, with `start`, `stop` and `running`. It goes on after the request that started it, and stopping it finishes its round. Nothing starts or stops one by itself.
+- Have a worker leave its round in the middle when it is stopped, with `@worker(every=30, finish=False)`: for one that can hang, as when a device doesn't answer.
 - List, start and stop all of them with `Workers`: `workers.list()`, `await workers.start("poll")`, `start_all`, `stop_all`. `await workers.run()` keeps an app without a server up by them.
 - Write a worker of another kind, such as one of a library: extend `Worker` and write `work`.
 - See which worker your app forgot to stop: the process ends with an error that names the line that started it, and with exit code 1.
@@ -106,6 +107,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 
 ### Fixed
 
+- An app that is collected while another event loop runs, as in an `async` test, leaves no warning of Python's.
 - A command's input can be marked in the place of its default, `number: int = Field(arg="number")`, as with FastAPI and Typer. It was taken for code alone, and a word on the line for a mistake.
 - A value that only an env var sets is no longer in the usage line of `--help`.
 - A label that nothing has is an error for whoever calls a function by `needs_of`, and no longer left for the request to fill.
