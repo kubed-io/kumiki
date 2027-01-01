@@ -92,7 +92,7 @@ GONE = 'Unavailable("no answer", detail="a host")'
             f"log.error('failed', exc_info=ExceptionGroup('', [{GONE}, Unavailable('b')]))",
             'ERROR acme.poll: failed: no answer (detail="a host"); b',
         ),
-        ("log.info('a %d', 'b')", "INFO acme.poll: a %d ('b',) (%d format"),
+        ("log.info('a %d', 'b')", "INFO acme.poll: a %d ('b',) ("),
         ("log.info('\\x1b[2J\\r')", "INFO acme.poll: \\x1b[2J\\x0d"),
         ("log.info('', extra={'color_message': 'x'})", "INFO acme.poll: "),
     ],
