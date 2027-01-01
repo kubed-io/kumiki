@@ -307,8 +307,13 @@ def test_serving_ends_in_order_when_it_is_told_to(make):
 
 def test_it_can_be_told_from_another_thread(make):
     app, module = make(SERVER, "@command\nasync def go(): await asyncio.sleep(0.01)")
-    timer = threading.Timer(0.1, stop, (app,))
-    timer.start()
+
+    def stop_it():
+        while not app._run.holds:  # before it serves there is nothing to be told
+            time.sleep(0.01)
+        stop(app)
+
+    threading.Thread(target=stop_it, daemon=True).start()
     once(app, "serve")
     assert module.SEEN[-1] == "drained"
     stop(app)  # when nothing runs, which is nothing to what runs next
