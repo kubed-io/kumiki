@@ -133,8 +133,11 @@ async def test_a_class_that_is_recorded_is_still_built_by_itself(make):
 
 
 def test_it_is_made_of_a_function_that_has_a_place(make):
-    with pytest.raises(TypeError, match=r"acme\.main\.A\.a .*is a method, and Tool"):
-        make("class A:\n    @tool\n    def a(self): ...")
+    with pytest.raises(TypeError, match=r"acme\.main\.A\.a .*is a method, and list"):
+        make(
+            "from kubed.core import record\nclass A:\n    def a(self): ...\n"
+            "    record([a], 'a', a)"
+        )
     with pytest.raises(TypeError, match="Tool is made of a function or a class"):
         make("from kubed.core import record\nrecord(Tool('a', 1), 'a', 1)")
 

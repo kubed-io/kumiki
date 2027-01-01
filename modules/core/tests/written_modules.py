@@ -46,6 +46,7 @@ def written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Written
     monkeypatch.setattr(plugin, "PLUGINS", list(plugin.PLUGINS))
     monkeypatch.setattr(hooks, "HOOKS", list(hooks.HOOKS))
     monkeypatch.setattr(registry, "TRAITED", list(registry.TRAITED))
+    monkeypatch.setattr(registry, "MARKED", list(registry.MARKED))
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
     before = set(sys.modules)

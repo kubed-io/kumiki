@@ -253,9 +253,30 @@ def test_one_path_under_two_names_is_an_error(make):
         app.run("serve")
 
 
-def test_an_endpoint_is_no_method(make):
-    with pytest.raises(TypeError, match="is a method"):
-        make("class A:\n    @api.get('/a')\n    async def a(self): ...")
+def test_an_endpoint_can_be_a_method(make, serving):
+    app, _ = make("""
+    class Db: name = "db"
+    @service
+    class Agents:
+        def __init__(self, db: Db): self.db = db
+        @api.get("/agents/{name}")
+        async def one(self, name: str, short: bool = False) -> str:
+            return f"{name} of {self.db.name}"
+        @api.get("/agents")
+        def many(self) -> list[str]: return [self.db.name]
+        @api.get("/stream")
+        async def stream(self, db: Db):
+            return StreamingResponse(iter([self.db.name, str(self.db is db)]))
+    """)
+    with serving(app) as http:
+        assert http.get("/agents/ann").json() == "ann of db"
+        assert http.get("/agents").json() == ["db"]
+        assert http.get("/stream").text == "dbTrue"
+        paths = http.get("/openapi.json").json()["paths"]
+    asked = paths["/agents/{name}"]["get"]["parameters"]
+    assert [each["name"] for each in asked] == ["name", "short"]
+    assert "parameters" not in paths["/agents"]["get"]
+    assert "self" not in str(paths)
 
 
 def test_a_plugin_that_a_hook_loads_late_still_has_its_endpoints(

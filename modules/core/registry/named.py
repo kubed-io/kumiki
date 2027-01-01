@@ -51,6 +51,11 @@ class Named:
                 self._points.setdefault(point.name, []).append(point)
         return self._points
 
+    @property
+    def loaded(self) -> list[Classifier]:
+        """All that the entries which were followed brought."""
+        return [each for made in self._made.values() for each in made.values()]
+
     def symbol(self, name: str) -> Any:
         return Annotated[self.kind, Label(name)]
 

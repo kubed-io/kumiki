@@ -16,9 +16,10 @@ from ..errors import Missing, Miswired
 from ..interfaces import Server
 from ..run import Run
 from . import records, registry
-from .annotations import TRAITS, _parameters, kit_of
+from .annotations import _parameters, kit_of
 from .hooks import check_called_once, hooked
 from .inputs import Arguments, Input, input_of
+from .marks import MARKS, Mark, is_method, is_static, mark, marked, own_names
 from .symbols import TRANSIENT, Label, label_of, name_of, need_of, place_of, symbol_of
 from .traits import TRAIT, check_trait, is_trait, lent, trait_of
 
@@ -163,10 +164,6 @@ class Worker:
     every: Any = None
 
 
-def _is_method(function: Any) -> bool:
-    return isinstance(function, (classmethod, staticmethod))
-
-
 def classified(name: str, loaded: Any) -> list[registry.Classifier]:
     """What a plugin's entry point gives, under its name: a server, or the commands that
     a function or a class is."""
@@ -174,7 +171,7 @@ def classified(name: str, loaded: Any) -> list[registry.Classifier]:
         return [registry.Classifier(loaded, Annotated[Server, Label(name)])]
     if inspect.isclass(loaded) and is_trait(loaded):
         check_trait(loaded)
-        if "__call__" not in _own(loaded):
+        if "__call__" not in own_names(loaded):
             raise TypeError(f"{place_of(loaded)} has no __call__, to be {name!r}")
         if " " not in name:
             raise TypeError(
@@ -182,18 +179,15 @@ def classified(name: str, loaded: Any) -> list[registry.Classifier]:
                 "whose: its class's name goes first, as in 'service logs'"
             )
         return [_Made(loaded, name, None, trait=loaded)]
-    if inspect.isclass(loaded) and "__call__" not in _own(loaded):
+    if inspect.isclass(loaded) and "__call__" not in own_names(loaded):
         return _methods(loaded, (name,))
     return _commands(loaded, (name,))
-
-
-MARK = "__kubed_command__"  # on a method: the names that it has under its class
 
 
 def _commands(made: Any, names: tuple[str, ...]) -> list[registry.Classifier]:
     """The one command that a function or a callable class is, under each name."""
     if inspect.isclass(made):
-        if "__call__" not in _own(made):
+        if "__call__" not in own_names(made):
             raise TypeError(
                 f"{place_of(made)} has no __call__, so it isn't a command. A class "
                 "whose methods are has @commands"
@@ -205,12 +199,7 @@ def _commands(made: Any, names: tuple[str, ...]) -> list[registry.Classifier]:
 
 def _methods(cls: type, prefixes: tuple[str, ...]) -> list[registry.Classifier]:
     """Each method of ``cls`` that is marked, its bases' too, after each prefix."""
-    subs: dict[str, str] = {}
-    for name in _own(cls):
-        for sub in _marked(cls, name):
-            subs[sub] = name
-    for sub, name in subs.items():
-        _check_two_traits(cls, sub, name)
+    subs = {each.label: name for name, each in marked(cls) if each.kind is Command}
     if not subs:
         raise TypeError(f"no method of {place_of(cls)} has @command")
     return [
@@ -218,24 +207,6 @@ def _methods(cls: type, prefixes: tuple[str, ...]) -> list[registry.Classifier]:
         for prefix in prefixes
         for sub, name in subs.items()
     ]
-
-
-def _check_two_traits(cls: type, sub: str, chosen: str) -> None:
-    """An error when ``chosen`` is the command ``sub`` only because its trait came after
-    another one that has it too."""
-
-    def origin(name: str) -> tuple[type | None, Any]:
-        base = next((each for each in cls.__mro__ if name in vars(each)), None)
-        return base, getattr(vars(base).get(name), TRAIT, None) if base else None
-
-    where, trait = origin(chosen)
-    for name in _own(cls) if trait else ():
-        base, other = origin(name)
-        if base is where and other not in (None, trait) and sub in _marked(cls, name):
-            raise TypeError(
-                f"{name_of(other)} and {name_of(trait)} both have a command {sub!r} "
-                f"for {place_of(cls)}: write one of its own"
-            )
 
 
 def implied(prefix: str) -> registry.Classifier:
@@ -256,37 +227,16 @@ def implied(prefix: str) -> registry.Classifier:
             subs = dict.fromkeys(
                 each.removeprefix(prefix).split()[0] for each in labels
             )
+            from ..container.forgotten import forgotten
+
             asked = f"{prefix} {word}".strip()
-            raise Missing(f"there is no command {asked!r}: it has {', '.join(subs)}")
+            said = f"there is no command {asked!r}: it has {', '.join(subs)}"
+            raise Missing(". ".join(filter(None, (said, forgotten(box.meanings)))))
         found = await box.get(Command, label)
         return await found(**given)
 
     choose.__annotations__ = {"box": registry.THE_CONTAINER, "line": Arguments}
     return _Made(choose, prefix, None, stands_in=True)
-
-
-def _own(cls: type) -> list[str]:
-    """The names in ``cls`` and its bases, but for ``object``. What goes first comes
-    last: a base, then what traits gave a class, and then what it has itself."""
-    found: list[str] = []
-    for base in reversed(cls.__mro__[:-1]):
-        members = vars(base)
-        found += sorted(members, key=lambda name: not hasattr(members[name], TRAIT))
-    return list(dict.fromkeys(reversed(found)))[::-1]
-
-
-def _marked(cls: type, attribute: str) -> tuple[str, ...]:
-    """The nearest mark, so that a method that overrides one is that command too."""
-    if getattr(cls, attribute, None) is None:  # taken away
-        return ()
-    for base in cls.__mro__:
-        method = vars(base).get(attribute)
-        if marks := getattr(getattr(method, "__func__", method), MARK, None):
-            return marks
-    for trait in getattr(cls, TRAITS, ()):  # it is written over the trait's
-        if marks := _marked(trait, attribute):
-            return marks
-    return ()
 
 
 def _owner(container: Any, trait: type, label: str) -> type:
@@ -321,9 +271,13 @@ class _Made(registry.Classifier):
         attribute: str = "",
         trait: type | None = None,
         stands_in: bool = False,
+        symbol: Any = None,
     ) -> None:
+        """``symbol`` is what the object of a method is got by, when that isn't its
+        class as it is."""
         super().__init__(made, Annotated[Command, Label(label)], TRANSIENT)
-        self.owner, self.attribute = owner, attribute
+        self.owner, self.attribute, self.of = owner, attribute, symbol
+        of = symbol or owner
 
         def give(container: Any) -> Command:
             # By the name that it has there, which hooks and messages say.
@@ -359,7 +313,7 @@ class _Made(registry.Classifier):
                 )
 
             async def bind() -> Any:
-                thing = await container.resolve(owner, (), owner)
+                thing = await container.resolve(of, (), owner)
                 function = getattr(thing, attribute)
                 if (origin := getattr(function, TRAIT, None)) is not None:
                     function = getattr(trait_of(thing, origin), attribute)
@@ -370,14 +324,15 @@ class _Made(registry.Classifier):
                 getattr(owner, attribute),
                 name,
                 container,
-                builds=[owner],
+                builds=[owner] if container.meanings.builds(owner, of) else [],
                 bind=bind,
-                method=not _is_method(found),
+                method=not is_static(found),
                 doc=self.doc,
             )
 
         give.__annotations__ = {"container": registry.THE_CONTAINER}
-        give.__kubed_builds__ = (owner,) if owner else ()  # type: ignore[attr-defined]
+        # The classes that are built when it is called, and what each is asked for by.
+        give.__kubed_builds__ = ((owner, of),) if owner else ()  # type: ignore[attr-defined]
         # What the container asks a factory: where it is from, and for whom it asks.
         give.__kubed_home__ = made.__module__  # type: ignore[attr-defined]
         give.__module__ = made.__module__
@@ -386,6 +341,12 @@ class _Made(registry.Classifier):
 
     def _read(self) -> tuple[Any, Any]:
         return symbol_of(self.given), self.give
+
+    @property
+    def place(self) -> str:
+        if self.of is None:
+            return place_of(self.made)
+        return records.place_in(self.made, self.attribute, self.of)
 
     @property
     def doc(self) -> str:
@@ -417,7 +378,8 @@ def command(made: T, /) -> T: ...
 def command(*names: str) -> Callable[[T], T]: ...
 def command(*given: Any) -> Any:
     """Makes a command that ``app.run(name)`` runs, out of a function or a class with
-    ``__call__``. A method is one when its class has ``@commands``.
+    ``__call__``. A method is one when its class is in the container, as ``@service``
+    has it. With ``@commands`` on the class its name goes first.
 
     Without a name it has its own, with hyphens, and a class its own in lower case. A
     name can have more than one word, ``ecs service``, and more names are other names
@@ -428,7 +390,7 @@ def command(*given: Any) -> Any:
     """
 
     def record(made: Any, names: tuple[str, ...]) -> Any:
-        inner = made.__func__ if _is_method(made) else made
+        inner = made.__func__ if is_static(made) else made
         if not hasattr(inner, "__qualname__"):
             raise TypeError(f"@command is for a function or a class, not {inner!r}")
         outer = inner.__qualname__.rpartition(".")[0]
@@ -440,7 +402,7 @@ def command(*given: Any) -> Any:
         names = names or (_plain(inner),)
         if outer and not inspect.isclass(inner):
             check_called_once(inner, "@command")
-            setattr(inner, MARK, names)
+            mark(inner, *(Mark(Command, name, _method(name)) for name in names))
         else:
             registry.CLASSIFIERS.extend(_commands(made, names))
         return made
@@ -450,6 +412,10 @@ def command(*given: Any) -> Any:
     if not given:
         return lambda made: record(made, ())
     return record(given[0], ())
+
+
+def _method(label: str) -> Callable[[type, str, Any], registry.Classifier]:
+    return lambda cls, name, symbol: _Made(cls, label, cls, name, symbol=symbol)
 
 
 def _plain(made: Any) -> str:
@@ -506,6 +472,9 @@ def _names_of(commands: tuple[Any, ...], said: str) -> frozenset[str] | None:
             continue
         there = [c for c in list(registry.CLASSIFIERS) if isinstance(c, _Made)]
         names = {label_of(c.given) or "" for c in there if c.is_made_of(each)}
+        if not names:  # a method, whose class may be in the container
+            marks = getattr(getattr(each, "__func__", each), MARKS, ())
+            names = {mark.label for mark in marks if mark.kind is Command}
         if not names:
             raise TypeError(
                 f"{place_of(each)} is no command, so far: {said} takes the name of "
@@ -532,6 +501,15 @@ def worker(function: Any = None, /, *, every: Any = None) -> Any:
         raise ValueError(f"every is a number of seconds above 0, not {every!r}")
 
     def record(function: T) -> T:
+        if is_method(function):
+            check_called_once(getattr(function, "__func__", function), "@worker")
+
+            def one(cls: type, name: str) -> tuple[Worker, str]:
+                called = f"{cls.__qualname__}.{name}"
+                return Worker(function, called, every), f"{cls.__module__}.{called}"
+
+            records.record_method(Worker, None, one, function)
+            return function
         _check(function, "@worker")
         thing = Worker(function, name_of(function), every)
         records.record(thing, f"{function.__module__}.{thing.name}", function)
@@ -544,6 +522,6 @@ def _check(function: Any, decorator: str) -> None:
     check_called_once(function, decorator)
     if "." in getattr(function, "__qualname__", "."):
         raise TypeError(
-            f"{place_of(function)} isn't a function of a module, and {decorator} is "
-            "for one: what it works on is a parameter of it"
+            f"{place_of(function)} is defined inside a function, and {decorator} is "
+            "for what a module or a class defines"
         )

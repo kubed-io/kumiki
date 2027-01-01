@@ -186,7 +186,11 @@ class App:
         return None
 
     async def _helping(self, words: list[str]) -> int:
+        from .container.forgotten import forgotten
+
         text, lost = await usage(self.container, self.name, words)
+        if why := forgotten(self.container.meanings):
+            print(f"{self.name}: {why}\n", file=sys.stderr)
         if lost is not None:
             print(f"{self.name}: there is no {lost!r} here\n", file=sys.stderr)
         print(text, file=sys.stderr if lost else sys.stdout)
@@ -306,7 +310,10 @@ class App:
             if name == was:
                 has = ", ".join(names) or "none"
                 said = without_values([name])
-                raise Missing(f"there is no command {said!r}: it has {has}")
+                from .container.forgotten import forgotten
+
+                said = f"there is no command {said!r}: it has {has}"
+                raise Missing(". ".join(filter(None, (said, forgotten(box.meanings)))))
         box.values[Arguments] = line
         try:
             async with box.in_call():

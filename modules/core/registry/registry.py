@@ -165,6 +165,11 @@ APPS: set[str] = set()
 # The classes that have a trait. Append-only too.
 TRAITED: list[Recorded] = []
 
+# The methods that a decorator is on, and the types of what becomes of them: a command,
+# an endpoint. ``marks.py`` says more.
+MARKED: list[Recorded] = []
+KINDS: set[type] = set()
+
 
 @overload
 def provide(made: T, /) -> T: ...

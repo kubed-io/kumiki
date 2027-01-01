@@ -13,6 +13,7 @@ from .records import record
 from .references import Reference, References, reference
 from .registry import Classifier, provide, wrap
 from .running import Command, after, before, command, commands, worker
+from .service import service
 from .symbols import (
     SESSION,
     SINGLETON,
@@ -57,6 +58,7 @@ __all__ = [
     "record",
     "reference",
     "remove",
+    "service",
     "trait_of",
     "traits",
     "worker",

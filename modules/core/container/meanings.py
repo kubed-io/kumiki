@@ -24,10 +24,12 @@ from ..registry import registry
 from ..registry.annotations import _parameters, module_of, takes_the_rest
 from ..registry.clients import Client, ClientOf
 from ..registry.inputs import Input, inputs_of
+from ..registry.marks import SELF
 from ..registry.named import Entry, Named, implied_by
 from ..registry.plugin import BRINGING, plugins_of
 from ..registry.references import Reference
 from ..registry.registry import Classifier, Unreadable, read_of
+from ..registry.service import Service
 from ..registry.symbols import (
     SINGLETON,
     TRANSIENT,
@@ -47,6 +49,7 @@ from .changes import APP, CORE, PLUGIN, Changes, Traced, too_late
 from .clients import Clients
 from .each import Eaches, NoSuchLabel, one_of
 from .keys import Keys
+from .methods import Methods
 from .plain import is_candidate, package_of, why_not
 
 log = logging.getLogger("kubed.core")
@@ -103,6 +106,8 @@ class Meanings:
         self.keys = Keys(self)
         self.eaches = Eaches(self)
         self.clients = Clients(self)
+        self.methods = Methods(self)
+        self._taking: set[Any] = set()  # the services whose lifetime is being found
         self._brought: list[registry.Brought] = []
         self._theirs: list[tuple[type, Any, Any]] = []  # defaults that plugins set
         self._counted: tuple[Any, dict[str, bool]] = (None, {})
@@ -200,6 +205,7 @@ class Meanings:
         self.changes.changed()
         self.keys.changed()
         self.eaches.changed()
+        self.methods.changed()
 
     def of(self, key: Any) -> Meaning | None:
         """What ``key`` stands for now, or None when nothing fills it."""
@@ -242,6 +248,17 @@ class Meanings:
             for each in needs
         )
 
+    def _takes_from_the_line(self, cls: Any) -> bool:
+        if cls in self._taking:
+            return False  # a loop, which the build names
+        self._taking.add(cls)
+        try:
+            return self._for_one_call(cls, set())
+        except Exception:  # noqa: BLE001 - what can't be read is for whoever builds it
+            return False
+        finally:
+            self._taking.discard(cls)
+
     def takers(
         self, builds: Iterable[Any], needs: Iterable[Any]
     ) -> Iterator[tuple[str, list[Input]]]:
@@ -278,7 +295,15 @@ class Meanings:
         except LookupError:  # for whoever builds it
             return ()
         factory = meaning.recipe.factory if meaning and meaning.recipe else None
-        return getattr(factory, "__kubed_builds__", ())
+        owners = getattr(factory, "__kubed_builds__", ())
+        return [cls for cls, symbol in owners if self.builds(cls, symbol)]
+
+    def builds(self, cls: type, symbol: Any) -> bool:
+        """Whether ``cls`` itself is called for ``symbol``, and so takes what it takes
+        from the line: not when a function makes one, or it is there already."""
+        meaning = self.of(symbol)
+        made = meaning.steps[0] if meaning else None
+        return meaning is None or (made is not None and made.factory is cls)
 
     def flags_of(self, cls: Any, seen: set[Any] | None = None) -> list[Input]:
         """The flags that building ``cls`` takes from the line: its own, and those of
@@ -559,7 +584,10 @@ class Meanings:
                     brought.read()
                     traced = traced._replace(made=brought)
                 traces.append(traced)
-            return Meaning(symbol, self._top(symbol, traces).made.recipe)
+            made = self._top(symbol, traces).made
+            if isinstance(made, Service) and self._takes_from_the_line(made.made):
+                return Meaning(symbol, replace(made.recipe, lifetime=TRANSIENT))
+            return Meaning(symbol, made.recipe)
         return Meaning(symbol, self.recipes.get(symbol))
 
     def _decorated(self, named: Named, module: str) -> bool:
@@ -577,6 +605,7 @@ class Meanings:
             for c in self._classifiers()
             if not c.wraps and type_of(read_of(c)) == bare and c.live
         ]
+        found += self.methods.of(bare)
         return [*found, *(named.names if named is not None else ())]
 
     def there_are(self, bare: Any) -> tuple[list[Any], dict[Any, list[Traced]]]:
@@ -645,7 +674,7 @@ class Meanings:
         is loaded."""
         made = self.registered(bare)
         if (named := self.named.get(bare)) is not None:
-            made += [c for each in named._made.values() for c in each.values()]
+            made += named.loaded
         found = {
             traced.made.owner: None
             for traced in map(self.changes.trace, made)
@@ -700,12 +729,7 @@ class Meanings:
     def has_commands(self, cls: Any) -> bool:
         """Whether ``cls`` is there for anybody, since commands are made from it."""
         made = [c for c in list(registry.CLASSIFIERS) if c.live]  # loaded or not
-        made += [
-            c
-            for each in self.named.values()
-            for some in each._made.values()
-            for c in some.values()
-        ]
+        made += [c for each in self.named.values() for c in each.loaded]
         return any(getattr(c, "owner", None) is cls for c in made)
 
     def place(self, module: str) -> tuple[int, str]:
@@ -771,6 +795,8 @@ class Meanings:
         error, and never the parameter's default (RULE-27)."""
         if takes_the_rest(parameter):
             return None
+        if getattr(asker, SELF, None) == parameter.name:
+            return symbol_of(parameter.annotation)
         whole = symbol_of(parameter.annotation)
         if self.knows(whole):
             return whole

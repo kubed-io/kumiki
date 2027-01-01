@@ -22,6 +22,7 @@ from ..container.limit import held
 from ..container.moments import between
 from ..errors import Missing, Unavailable, known, level_of
 from ..interfaces import Server
+from ..registry import registry
 from ..registry.registry import provide
 from ..registry.running import Worker, command
 from ..registry.symbols import name_of
@@ -122,6 +123,11 @@ class Serving:
         box = self._container
         self._server = await box.get(Server) if box.knows(Server) else None
         workers = [await box.get(Worker, each) for each in box.names(Worker)]
+        if registry.MARKED:
+            from ..container.forgotten import forgotten
+
+            if why := forgotten(box.meanings):
+                log.warning("%s", why)
         if self._server is None and not workers:
             raise Missing(
                 "there is nothing to serve: no server is installed or "

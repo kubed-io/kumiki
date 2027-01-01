@@ -413,3 +413,20 @@ def test_a_signal_before_the_serving_began(signalled, waits, said, code):
     """
     source = WAITS + textwrap.dedent(source)
     assert signalled(source, "serve", "clean", at=("before",)) == (said, code)
+
+
+def test_a_signal_to_another_thread_is_heard(signalled):
+    source = """
+    import signal, threading
+    def hit():
+        time.sleep(0.3)
+        signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
+    @worker
+    async def quiet():
+        threading.Thread(target=hit).start()
+        await asyncio.sleep(60)
+    """
+    began = time.monotonic()
+    said, code = signalled(textwrap.dedent(source) + FLOW, "serve", at=())
+    assert (said, code) == (["open", "before", "after", "closed"], 0)
+    assert time.monotonic() - began < 10
