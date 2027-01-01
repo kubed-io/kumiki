@@ -51,13 +51,13 @@ def _with_default_names(items: Sequence[_Item]) -> tuple[_Item, ...]:
     for item in items:
         if item.leaf and not any(item.loc[: len(at)] == at for at in unwritable):
             env, arg = item.env, item.arg
-            if env is None:
+            if env is None and "env" not in item.off:
                 env = _default_env(item.loc)
                 if env in _SYSTEM_ENV:
                     raise _taken(item, "env", env, "the system or a shell sets")
                 if env == _RESERVED["env"]:
                     raise _taken(item, "env", env, "names the config file")
-            if arg is None:
+            if arg is None and "arg" not in item.off and item.word is None:
                 arg = _default_arg(item.loc)
                 if arg == _RESERVED["arg"]:
                     raise _taken(item, "arg", arg, "names the config file")

@@ -6,6 +6,7 @@ import re
 import typing
 from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
+from typing import Any
 
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
@@ -17,7 +18,8 @@ from .secrets import _sensitive_fields
 from .section import Config
 
 # The keywords ``Field`` writes that only mean something on the field itself.
-_ITEM_KEYWORDS = ("env", "arg", "sensitive", "references")
+_ITEM_KEYWORDS = ("env", "arg", "file", "sensitive", "references")
+_PLACES = ("env", "arg", "file")  # where a value can come from
 
 
 def _check_item_keywords(cls: type[BaseModel], name: str, path: str) -> None:
@@ -61,16 +63,16 @@ def _check_item_keywords(cls: type[BaseModel], name: str, path: str) -> None:
     _check_inherited_names(cls, name, path)
 
 
-def _names_of(info: FieldInfo) -> dict[str, str]:
-    """The ``env`` and ``arg`` a field was given, by keyword."""
+def _names_of(info: FieldInfo) -> dict[str, Any]:
+    """The ``env``, ``arg`` and ``file`` a field was given, by keyword."""
     extra = info.json_schema_extra
     if not isinstance(extra, dict):
         return {}
-    return {k: extra[k] for k in ("env", "arg") if k in extra}
+    return {k: extra[k] for k in _PLACES if k in extra}
 
 
 def _check_inherited_names(cls: type[BaseModel], name: str, path: str) -> None:
-    """Refuse a field that drops an ``env`` or ``arg`` a model base's field gave it.
+    """Refuse a field that drops an ``env``, ``arg`` or ``file`` a model base's gave it.
 
     Pydantic drops a parent field's metadata when a subclass redefines the field, so
     a bare redefinition would lose the names that set it, at any depth of the chain.
@@ -80,14 +82,14 @@ def _check_inherited_names(cls: type[BaseModel], name: str, path: str) -> None:
     allowed.
     """
     kept = _names_of(cls.model_fields[name])
-    dropped: dict[str, str] = {}
+    dropped: dict[str, Any] = {}
     nearest: type[BaseModel] | None = None
     for base in cls.__mro__[1:]:
         if not (isinstance(base, type) and issubclass(base, BaseModel)):
             continue
         field = base.model_fields.get(name)
         given = {} if field is None else _names_of(field)
-        for kind in ("env", "arg"):
+        for kind in _PLACES:
             if kind in kept or kind in dropped or kind not in given:
                 continue
             dropped[kind] = given[kind]
@@ -95,7 +97,7 @@ def _check_inherited_names(cls: type[BaseModel], name: str, path: str) -> None:
     if nearest is None:
         return
     # In the keyword order, whichever base each one came from.
-    dropped = {k: dropped[k] for k in ("env", "arg") if k in dropped}
+    dropped = {k: dropped[k] for k in _PLACES if k in dropped}
     written = " and ".join(f"{k}={v!r}" for k, v in dropped.items())
     restated = ", ".join(f"{k}={v!r}" for k, v in dropped.items())
     them = "them" if len(dropped) > 1 else "it"
@@ -109,7 +111,7 @@ def _check_inherited_names(cls: type[BaseModel], name: str, path: str) -> None:
 _FLAG = re.compile(r"--[^-\s=][^\s=]*")
 # The names quick-mcp reads itself, for the config file.
 _RESERVED = {"env": "CONFIG_FILE", "arg": "--config-file"}
-_NAME_KIND = {"env": "env var", "arg": "flag"}
+_NAME_KIND = {"env": "env var", "arg": "flag", "word": "word"}
 
 
 def _check_names(
@@ -129,10 +131,15 @@ def _check_names(
     hook supplies, it says to drop the other's name instead. ``reserved`` is the names
     that are refused whoever declares them.
     """
-    declared: dict[tuple[str, str], _Item] = {}
+    declared: dict[tuple[str, Any], _Item] = {}
     for item in items:
         skipped = _is_hooked(item, hooked)
-        for kind, name in (("env", item.env), ("arg", item.arg)):
+        if not item.leaf and (off := sorted(item.off & {"env", "arg"})):
+            raise _SectionError(
+                f"{item.path}: {' and '.join(f'{k}=False' for k in off)} is for one "
+                "value, and each field of this one has its own"
+            )
+        for kind, name in (("env", item.env), ("arg", item.arg), ("word", item.word)):
             if name is None:
                 continue
             if skipped:
@@ -143,7 +150,7 @@ def _check_names(
             if kind == "arg" and not (isinstance(name, str) and _FLAG.fullmatch(name)):
                 raise _SectionError(
                     f"{item.path}: arg={name!r} isn't a flag: a flag starts with '--', "
-                    "then a name with no space or '='"
+                    "then a name with no space or '='. The first word is arg=1"
                 )
             if kind == "env" and not (
                 isinstance(name, str) and name and "=" not in name and "\0" not in name
@@ -164,7 +171,7 @@ def _check_names(
 
 def _refuse_clash(
     kind: str,
-    name: str,
+    name: Any,
     first: _Item,
     item: _Item,
     builtins: Sequence[str],

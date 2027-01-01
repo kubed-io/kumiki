@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from types import MappingProxyType
 from typing import Any
 
 from pydantic import ValidationError
@@ -22,11 +23,13 @@ def _validate(
     data: Mapping[str, Any],
     layers: Sequence[_Layer],
     resolved: _Resolved | None = None,
+    where: Mapping[Any, str] = MappingProxyType({}),
 ) -> tuple[Config | None, list[str]]:
     """The composed model validated from ``data``, or the error line of each failure.
 
     An error at a position a reference filled names the reference's path and the
     reference (CFG-28); one at a position whose reference failed was already said.
+    ``where`` is what to add for a setting that is missing.
     """
     try:
         return composition.model.model_validate(data), []
@@ -49,5 +52,6 @@ def _validate(
         lines.append(
             f"  {_path(loc, composition.model)} ({_source(loc, layers)}): "
             f"{_message(error)}"
+            + (where.get(loc, "") if error["type"] == "missing" else "")
         )
     return None, lines

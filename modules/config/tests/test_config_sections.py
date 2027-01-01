@@ -284,7 +284,7 @@ def test_field_writes_doc_env_arg_and_sensitive() -> None:
     with pytest.raises(TypeError, match=r"env=\) must be a non-empty str"):
         Field("x", env="")
     with pytest.raises(TypeError, match=r"arg=\) must be a non-empty str"):
-        Field("x", arg=3)
+        Field("x", arg=3.5)
 
 
 def test_field_passes_other_keywords_to_pydantic() -> None:

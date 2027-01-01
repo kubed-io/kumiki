@@ -77,6 +77,11 @@ def _items(
     direct: set[type] = {model} if root is None else {model, root}
     held_in: dict[type, str] = {}
     _walk_items(model, (), (), frozenset({model}), items, direct, held_in)
+    if word := next((item for item in items if item.word is not None), None):
+        raise _SectionError(
+            f"{word.path}: arg={word.word} is a word of the line, which only a key "
+            "that is read by itself can have"
+        )
     _check_names(items, hooked, builtins, top)
     _check_held(held_in, direct)
     return tuple(items)

@@ -24,7 +24,9 @@ class _Item(NamedTuple):
     on a leaf, a model with a secret field at any depth, and ``takes`` says how a raw
     value from an env var or a flag decodes. ``references`` is the field's setting as
     given (CFG-7). ``info`` is the field itself, for its default and its description.
-    ``env_by_default`` says nobody stated ``env``: it follows from the place.
+    ``env_by_default`` says nobody stated ``env``: it follows from the place. ``word``
+    is the number of the word on the line that sets it, and ``off`` has those of
+    ``env``, ``arg`` and ``file`` that it was said not to have.
     """
 
     loc: tuple[str, ...]
@@ -38,6 +40,8 @@ class _Item(NamedTuple):
     references: bool | Literal["optional"] | None
     info: FieldInfo
     env_by_default: bool = False
+    word: int | None = None
+    off: frozenset[str] = frozenset()
 
 
 def _walk_items(
@@ -48,11 +52,13 @@ def _walk_items(
     items: list[_Item],
     direct: set[type],
     held_in: dict[type, str],
+    above: frozenset[str] = frozenset(),
 ) -> None:
     """Add an item for each of ``cls``'s fields, descending into model-typed ones.
 
     ``direct`` collects the models descended into. ``held_in`` collects, for each model
-    a leaf's annotation reaches, the path of the first leaf that holds it.
+    a leaf's annotation reaches, the path of the first leaf that holds it. ``above`` has
+    ``file`` when the config file can't set the model that the fields are in.
     """
     for name, info in cls.model_fields.items():
         here = (*loc, _key(cls, name, info))
@@ -63,24 +69,30 @@ def _walk_items(
         extra = info.json_schema_extra
         if not isinstance(extra, dict):
             extra = {}
+        off = above.union(k for k in ("env", "arg", "file") if extra.get(k) is False)
+        env, arg = (None if k in off else extra.get(k) for k in ("env", "arg"))
+        word = arg if type(arg) is int else None
         items.append(
             _Item(
                 loc=here,
                 attrs=names,
                 path=path,
                 leaf=leaf,
-                env=extra.get("env"),
-                arg=extra.get("arg"),
+                env=env,
+                arg=arg if word is None else None,
                 sensitive=name in _sensitive_fields(cls)
                 or (leaf and _holds_secret(info.annotation)),
                 takes=_takes(info),
                 references=extra.get("references"),
                 info=info,
+                word=word,
+                off=off,
             )
         )
         if inner is not None and not leaf:
             direct.add(inner)
-            _walk_items(inner, here, names, on_path | {inner}, items, direct, held_in)
+            path_to, file = on_path | {inner}, off & {"file"}
+            _walk_items(inner, here, names, path_to, items, direct, held_in, file)
         else:
             for model in _models_in(info.annotation):
                 if issubclass(model, BaseModel):

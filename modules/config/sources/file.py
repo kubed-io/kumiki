@@ -9,9 +9,12 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from pydantic import BaseModel
 
 from ..errors.errors import ConfigError
-from .layers import _blank, _Layer
+from ..sections.annotations import _model_typed
+from ..sections.keys import _accepts
+from .layers import _blank, _drop, _Layer
 from .source import Source
 
 # OAS-13: a file names its schema for an editor; the loader skips it.
@@ -133,6 +136,35 @@ def _key_layer(
     except RecursionError:  # an anchor whose mapping holds itself
         return empty, f"  {key} ({Source('file', path)}): holds itself"
     return empty._replace(data=data), None
+
+
+def _not_for_the_file(
+    model: type[BaseModel], layer: _Layer
+) -> tuple[_Layer, list[tuple[tuple[str, ...], str]]]:
+    """A file's layer without what the file can't set, and for each of those its loc and
+    the line that says so."""
+    found = list(_closed(model, layer.data, ()))
+    for loc in found:
+        layer = layer._replace(data=_drop(layer.data, loc))
+    source = Source("file", layer.names[0][1])
+    return layer, [(loc, f"  {'.'.join(loc)} ({source}): {_CLOSED}") for loc in found]
+
+
+_CLOSED = "the config file can't set it"
+
+
+def _closed(
+    model: type[BaseModel], data: Any, loc: tuple[str, ...]
+) -> Iterable[tuple[str, ...]]:
+    for name, info in model.model_fields.items():
+        extra, inner = info.json_schema_extra, _model_typed(info.annotation)
+        for key in _accepts(model, name, info):
+            if not isinstance(data, Mapping) or key not in data:
+                continue
+            if isinstance(extra, dict) and extra.get("file") is False:
+                yield (*loc, key)
+            elif inner is not None:
+                yield from _closed(inner, data[key], (*loc, key))
 
 
 def unknown_keys(

@@ -13,6 +13,7 @@ from ..references.markers import _ref_path
 from ..references.positions import _positions, _ref_kind, _RefKind
 from ..references.resolver import PREFIXES
 from ..references.rules import _follows, _is_reference, _setting, _text
+from ..sections.items import _Item
 from ..sections.keys import _key
 from ..sections.section import Config
 from ..sources.layers import _Layer, _source
@@ -33,6 +34,22 @@ def _held_positions(
                 yield below, node, info, held
             elif isinstance(held, BaseModel):
                 yield from _held_positions(held, below)
+
+
+def _reference_in_code(item: _Item, value: Any, prefixes: tuple[str, ...]) -> list[str]:
+    """A line for each reference in ``value``, which code gives for ``item``."""
+    lines: list[str] = []
+    for loc, node, held in _positions(item.info.annotation, value, item.loc):
+        kind, info = _ref_kind(node), item.info
+        inner = [(loc, node, info, held)] if kind is not None else ()
+        if isinstance(held, BaseModel):
+            inner = tuple(_held_positions(held, loc))
+        for at, _node, field, text in inner:
+            kind = typing.cast(_RefKind, _ref_kind(_node))
+            said = _text(text) if _follows(_setting(field), kind) else None
+            if said is not None and _is_reference(said, kind, prefixes):
+                lines.append(f"  {_ref_path(at)} (code): {_IN_CODE}")
+    return lines
 
 
 _IN_CODE = (

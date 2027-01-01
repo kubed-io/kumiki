@@ -8,14 +8,16 @@ from pydantic import Field as _PydanticField
 
 # "No default given" for ``Field``, so ``None`` stays a usable default.
 _UNSET: Any = object()
+_OR = {"env": " or False", "arg": ", False, or the number of a word from 1 on"}
 
 
 def Field(
     default: Any = _UNSET,
     *,
     doc: str | None = None,
-    env: str | None = None,
-    arg: str | None = None,
+    env: str | Literal[False] | None = None,
+    arg: str | int | None = None,
+    file: bool = True,
     sensitive: bool = False,
     references: bool | Literal["optional"] | None = None,
     **kwargs: Any,
@@ -24,19 +26,22 @@ def Field(
 
     ``doc`` is the field's description. ``env`` is the environment variable and ``arg``
     the command-line flag that set it, taken literally: nothing derives or prefixes
-    them. A sensitive item is one whose type is a secret type, ``SecretStr``,
-    ``SecretBytes`` or ``Secret[T]``: pydantic masks it in ``repr``, ``str`` and every
-    dump, ``get_secret_value()`` reads it, and the schema never writes its default.
-    ``sensitive=True`` says so, and is refused at composition on a field with no
-    secret type. ``references`` says whether the field follows references (CFG-7):
-    ``None`` takes its type's default, and ``"optional"`` follows them and lets one be
-    missing. They are written to the field's ``json_schema_extra``, and only the ones
-    given. Every other keyword goes to pydantic.
+    them. ``arg=1`` is the first word of the line in place of a flag, for a key that is
+    read by itself. ``env=False``, ``arg=False`` and ``file=False`` say that it has
+    none, and that the config file can't set it. A sensitive item is one whose type is a
+    secret type, ``SecretStr``, ``SecretBytes`` or ``Secret[T]``: pydantic masks it in
+    ``repr``, ``str`` and every dump, ``get_secret_value()`` reads it, and the schema
+    never writes its default. ``sensitive=True`` says so, and is refused at composition
+    on a field with no secret type. ``references`` says whether the field follows
+    references (CFG-7): ``None`` takes its type's default, and ``"optional"`` follows
+    them and lets one be missing. They are written to the field's ``json_schema_extra``,
+    and only the ones given. Every other keyword goes to pydantic.
 
     Raises:
-        TypeError: ``env`` or ``arg`` isn't a non-empty ``str``, ``references`` isn't
-            one of its four values, or ``description`` or ``json_schema_extra`` is
-            passed, which ``doc=`` and the item keywords replace.
+        TypeError: ``env`` or ``arg`` isn't a non-empty ``str``, the number of a word or
+            ``False``, ``file`` isn't a ``bool``, ``references`` isn't one of its four
+            values, or ``description`` or ``json_schema_extra`` is passed, which
+            ``doc=`` and the item keywords replace.
     """
     for name in ("description", "json_schema_extra"):
         if name in kwargs:
@@ -47,12 +52,18 @@ def Field(
     for name, value in (("env", env), ("arg", arg)):
         if value is None:
             continue
-        if not isinstance(value, str) or not value:
+        is_word = name == "arg" and type(value) is int and value > 0
+        is_name = isinstance(value, str) and value != ""
+        if not (value is False or is_word or is_name):
             raise TypeError(
-                f"Field({name}=) must be a non-empty str, got a "
+                f"Field({name}=) must be a non-empty str{_OR[name]}, got a "
                 f"{type(value).__qualname__}"
             )
         extra[name] = value
+    if not isinstance(file, bool):
+        raise TypeError(f"Field(file=) takes a bool, got a {type(file).__qualname__}")
+    if not file:
+        extra["file"] = False
     if sensitive:
         extra["sensitive"] = True
     if references is not None:

@@ -72,7 +72,7 @@ def _write_in_place(
         prop = properties.get(_schema_key(item.attrs[-1], item.info))
         if not isinstance(prop, dict):  # a schema that the model writes itself
             continue
-        for keyword, name in (("env", item.env), ("arg", item.arg)):
+        for keyword, name in (("env", item.env), ("arg", item.arg or item.word)):
             if name is not None:
                 prop[keyword] = name
         if not item.leaf:

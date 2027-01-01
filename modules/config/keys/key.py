@@ -11,6 +11,7 @@ from typing import Any, Literal, NamedTuple
 from pydantic.errors import PydanticInvalidForJsonSchema
 
 from ..errors.errors import ConfigError, _SectionError
+from ..loading.by_code import _set_by_code
 from ..loading.one_key import _load_key, _merge_key, _references_of
 from ..references.held import Reference
 from ..references.resolver import PREFIXES, Resolver
@@ -93,7 +94,8 @@ class Key:
     that states no name gets one from its place: ``description`` is ``DESCRIPTION`` and
     ``--description``, and ``url`` of ``redis`` is ``REDIS_URL`` and ``--redis-url``.
     ``env`` and ``arg`` state the names of a plain type. A model's fields state theirs
-    with ``Field``.
+    with ``Field``. ``arg=1`` is the first word of the line in place of a flag, and
+    ``env=False``, ``arg=False`` and ``file=False`` say that it has none of that.
 
     Declaring a key reads nothing.
 
@@ -111,8 +113,9 @@ class Key:
         default: Any = _UNSET,
         *,
         doc: str | None = None,
-        env: str | None = None,
-        arg: str | None = None,
+        env: str | Literal[False] | None = None,
+        arg: str | int | None = None,
+        file: bool = True,
     ) -> None:
         _check_key(name)
         model = _model_typed(type)
@@ -121,7 +124,7 @@ class Key:
                 f"{name}: env= and arg= are for a plain type; the fields of "
                 f"{model.__qualname__} state their own, with Field"
             )
-        given: dict[str, Any] = {"doc": doc, "env": env, "arg": arg}
+        given: dict[str, Any] = {"doc": doc, "env": env, "arg": arg, "file": file}
         if default is not _UNSET:
             given.update(default=default, validate_default=True)
         elif model is not None:
@@ -135,6 +138,11 @@ class Key:
 
     def __repr__(self) -> str:
         return f"Key({self.name!r}, {self.type!r})"  # never the default
+
+    @property
+    def file(self) -> bool:
+        """Whether the config file can set it."""
+        return "file" not in self._composition.items[0].off
 
     @property
     def settings(self) -> tuple[Setting, ...]:
@@ -155,11 +163,12 @@ class Key:
         file: ConfigFile | Mapping[str, Any] | None = None,
         *,
         environ: Mapping[str, str] | None = None,
-        flags: Mapping[str, str | bool | Sequence[str]] | None = None,
+        flags: Mapping[str | int, str | bool | Sequence[str]] | None = None,
         resolver: Resolver | None = None,
+        code: Mapping[tuple[str, ...], Any] | None = None,
     ) -> Found:
-        """This key's value, from its default, the file, its env vars and its flags,
-        each over the one before.
+        """This key's value, from its default, the file, its env vars, its words and
+        flags, and what code sets, each over the one before.
 
         ``file`` is a ``ConfigFile``, or what a file holds as a mapping. Nothing is
         checked of its other keys. ``environ`` is ``os.environ`` when it isn't given.
@@ -167,7 +176,7 @@ class Key:
         ``flags`` has the text of each flag that was taken from the line, by its name. A
         switch may be a ``bool``, and a repeated flag is the list of its texts. One text
         for it is all of them as JSON, as in its env var. Other keys' flags may be
-        there too.
+        there too. A word is under its number. ``code`` is what code sets, by its path.
 
         ``resolver`` reads the references, and by default knows ``env://`` and
         ``file://``. One that is handed in reads ``env://`` from its own ``environ``.
@@ -179,15 +188,39 @@ class Key:
         environ = os.environ if environ is None else environ
         if resolver is None:
             resolver = Resolver(environ, Path.cwd())
-        return self._merged(file, environ, flags, resolver.prefixes).resolved(resolver)
+        merged = self._merged(file, environ, flags, resolver.prefixes, code)
+        return merged.resolved(resolver)
+
+    def set_by_code(
+        self, path: Sequence[str], value: Any, *, schemes: Iterable[str] = ()
+    ) -> dict[tuple[str, ...], tuple[Any, Any]]:
+        """What ``value`` sets at ``path``, which is below this key, or empty for all of
+        it: each setting by its path, as it was given, which is for ``merged``, and as
+        its type has it.
+
+        A mapping sets what it has of a model's settings, and a model all of them. Any
+        other is the setting's whole value, whatever other sources have. ``schemes`` are
+        as ``merged`` has them.
+
+        Raises:
+            ConfigError: It isn't of the setting's type, there is no such setting, or a
+                reference is in it.
+        """
+        found, lines = _set_by_code(
+            self._composition, (self.name, *path), value, _prefixes(schemes)
+        )
+        if lines:
+            raise self._refused(lines)
+        return {loc[1:]: each for loc, each in found.items()}
 
     def merged(
         self,
         file: ConfigFile | Mapping[str, Any] | None = None,
         *,
         environ: Mapping[str, str] | None = None,
-        flags: Mapping[str, str | bool | Sequence[str]] | None = None,
+        flags: Mapping[str | int, str | bool | Sequence[str]] | None = None,
         schemes: Iterable[str] = (),
+        code: Mapping[tuple[str, ...], Any] | None = None,
     ) -> Merged:
         """The first half of ``read``, up to its references, with the same sources.
 
@@ -198,19 +231,20 @@ class Key:
         Raises:
             ConfigError: A source can't be read, or has what its setting can't take.
         """
-        prefixes = (*PREFIXES, *(f"{each}://" for each in schemes))
         environ = os.environ if environ is None else environ
-        return self._merged(file, environ, flags, prefixes)
+        return self._merged(file, environ, flags, _prefixes(schemes), code)
 
     def _merged(
         self,
         file: ConfigFile | Mapping[str, Any] | None,
         environ: Mapping[str, str],
-        flags: Mapping[str, str | bool | Sequence[str]] | None,
+        flags: Mapping[str | int, str | bool | Sequence[str]] | None,
         prefixes: tuple[str, ...],
+        code: Mapping[tuple[str, ...], Any] | None,
     ) -> Merged:
+        sets = {(self.name, *at): each for at, each in (code or {}).items()}
         data, layers, lines = _merge_key(
-            self._composition, self.name, file, environ, flags or {}, prefixes
+            self._composition, self.name, file, environ, flags or {}, prefixes, sets
         )
         if lines:
             raise self._refused(lines)
@@ -225,6 +259,10 @@ class Key:
         whole = _schema_of_keys(self._composition)
         alone = whole["properties"][self.name]
         return {**alone, "$defs": whole["$defs"]} if "$defs" in whole else alone
+
+
+def _prefixes(schemes: Iterable[str]) -> tuple[str, ...]:
+    return (*PREFIXES, *(f"{each}://" for each in schemes))
 
 
 def keys_schema(keys: Iterable[Key]) -> dict[str, Any]:

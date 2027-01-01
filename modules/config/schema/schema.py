@@ -24,7 +24,8 @@ class _Schema(GenerateJsonSchema):
 
     Pydantic marks ``SecretStr`` and ``SecretBytes`` as ``writeOnly``, but not
     ``Secret[T]``, so the mark is written from each model's fields rather than read from
-    pydantic's output. ``references`` is written the same way, on each field with a
+    pydantic's output. What the config file can't set is left out, and so is a name
+    that is ``False``. ``references`` is written the same way, on each field with a
     position that follows them (CFG-15). ``_scrub`` then drops every marked property's
     default and examples. The properties of each class in ``unread`` lose their
     ``env`` and ``arg``, which a hooked section's items don't read.
@@ -49,12 +50,21 @@ class _Schema(GenerateJsonSchema):
                 follows = _field_follows(info)
                 if follows:
                     prop["references"] = follows
+                _without_what_is_off(prop)
+                if prop.pop("file", True) is False:
+                    properties.pop(_schema_key(name, info))
         if cls in self.unread:
             for prop in properties.values():
                 if isinstance(prop, dict):
                     prop.pop("env", None)
                     prop.pop("arg", None)
         return json_schema
+
+
+def _without_what_is_off(prop: dict[str, Any]) -> None:
+    for name in ("env", "arg"):
+        if prop.get(name) is False:
+            del prop[name]
 
 
 def _reached(classes: Iterable[type[BaseModel]]) -> set[type[BaseModel]]:

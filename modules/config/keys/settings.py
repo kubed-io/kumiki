@@ -19,7 +19,9 @@ class Setting(NamedTuple):
     there. ``env`` or ``arg`` is ``None`` when it has none, and ``kind`` says how its
     flag is written, as a ``Flag``'s does. ``default`` is for a person to read: it is
     ``None`` when it could show a secret or is only made when the key is read, and a
-    URL in it has no credentials. ``required`` is one that has none at all.
+    URL in it has no credentials. ``required`` is one that has none at all. ``word`` is
+    the number of the word on the line that sets it, in place of a flag, and ``file``
+    whether the config file can.
     """
 
     path: str
@@ -30,6 +32,8 @@ class Setting(NamedTuple):
     doc: str | None
     default: Any = None
     required: bool = False
+    word: int | None = None
+    file: bool = True
 
 
 def _settings_of(items: Sequence[_Item]) -> tuple[Setting, ...]:
@@ -43,9 +47,11 @@ def _settings_of(items: Sequence[_Item]) -> tuple[Setting, ...]:
             _flag_kind(item),
             item.info.description,
             *_default_of(item, by_place),
+            item.word,
+            "file" not in item.off,
         )
         for item in items
-        if item.env is not None or item.arg is not None
+        if any(each is not None for each in (item.env, item.arg, item.word))
     )
 
 

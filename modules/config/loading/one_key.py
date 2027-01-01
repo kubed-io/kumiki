@@ -10,12 +10,14 @@ from ..references.held import Reference
 from ..references.markers import _model_positions, _ref_path, _spot
 from ..references.positions import _Marker
 from ..references.resolver import Resolver
+from ..sections.items import _Item
 from ..sections.section import Config
 from ..sources.env import _read_env
-from ..sources.file import ConfigFile, _key_layer
+from ..sources.file import ConfigFile, _key_layer, _not_for_the_file
 from ..sources.layers import _Layer, _source
 from ..sources.named import _named_layer
 from ..sources.source import Source
+from .by_code import _code_layer
 from .in_code import _references_in_code
 from .merged import _merged
 from .resolve import _resolve
@@ -27,17 +29,20 @@ def _merge_key(
     key: str,
     file: ConfigFile | Mapping[str, Any] | None,
     environ: Mapping[str, str],
-    flags: Mapping[str, str | bool | Sequence[str]],
+    flags: Mapping[str | int, str | bool | Sequence[str]],
     prefixes: tuple[str, ...],
+    code: Mapping[tuple[str, ...], Any],
 ) -> tuple[dict[str, Any], list[_Layer], list[str]]:
     """What the sources say of ``key``, each over the one before, with a marker for
     each reference, and the layers it came from, or the error lines.
 
     A value that can't even be taken from its source is said alone: checking the rest
-    without it would say that it is missing.
+    without it would say that it is missing. What ``code`` sets isn't even looked for
+    in the others.
     """
-    items = composition.items
-    from_file, trouble = _key_layer(key, file)
+    items = [each for each in composition.items if not _is_set(each.loc, code)]
+    from_file, trouble = _key_layer(key, None if (key,) in code else file)
+    from_file, not_for_it = _not_for_the_file(composition.model, from_file)
     from_env, env_errors = _read_env(items, environ)
     from_flags, flag_errors = _named_layer(
         "arg",
@@ -47,15 +52,30 @@ def _merge_key(
             if item.arg is not None and item.arg in flags
         ),
     )
-    lines = [*([trouble] if trouble else []), *env_errors, *flag_errors]
-    data, layers, shape_errors = _merged(
-        composition,
-        [
-            _spot(composition.model, layer, prefixes)
-            for layer in (from_file, from_env, from_flags)
-        ],
+    from_words, word_errors = _named_layer(
+        "word",
+        (
+            (index, item, str(item.word), _raw(flags[item.word]))
+            for index, item in enumerate(items)
+            if item.word is not None and item.word in flags
+        ),
     )
+    lines = [trouble] if trouble else []
+    lines += [
+        # One at the top is as a name that no key has: no error, and not read.
+        *(line for loc, line in not_for_it if len(loc) > 1),
+        *(*env_errors, *flag_errors, *word_errors),
+    ]
+    spotted = [
+        _spot(composition.model, layer, prefixes)
+        for layer in (from_file, from_env, from_words, from_flags)
+    ]
+    data, layers, shape_errors = _merged(composition, _code_layer(code, spotted))
     return data, layers, [*lines, *shape_errors]
+
+
+def _is_set(loc: tuple[str, ...], code: Mapping[tuple[str, ...], Any]) -> bool:
+    return any(loc[:n] in code for n in range(1, len(loc) + 1)) if code else False
 
 
 def _references_of(
@@ -78,13 +98,27 @@ def _load_key(
     """A config that holds the one key alone, out of what was merged, with each
     setting's source, or the error lines in place of the config."""
     resolved = _resolve(composition, data, resolver, layers, starts=False)
-    loaded, errors = _validate(composition, resolved.data, layers, resolved)
+    said = {item.loc: _where(item) for item in composition.items if item.leaf}
+    loaded, errors = _validate(composition, resolved.data, layers, resolved, said)
     lines = [*resolved.lines, *errors]
     if loaded is not None:
         lines += _references_in_code(loaded, layers, resolved, resolver.prefixes)
     items = composition.items
     sources = {item.path: _source(item.loc, layers) for item in items if item.leaf}
     return None if lines else loaded, sources, lines
+
+
+def _where(item: _Item) -> str:
+    """Where a setting that is missing can come from, when that isn't all over."""
+    if item.word is None and not item.off:
+        return ""
+    places = [] if item.arg is None else [item.arg]
+    places += [] if item.word is None else [f"word {item.word} of the line"]
+    places += [] if item.env is None else [item.env]
+    places += [] if "file" in item.off else ["the config file"]
+    if places:
+        return f", from {' or '.join(places)}"
+    return ", and only code sets it: it has to, before this is asked for"
 
 
 def _raw(given: Any) -> Any:

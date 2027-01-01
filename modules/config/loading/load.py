@@ -22,7 +22,7 @@ from ..sections.names import _RESERVED
 from ..sections.section import Config, _Top
 from ..sources.argv import _read_argv
 from ..sources.env import _read_env, _removed_env
-from ..sources.file import _read_file
+from ..sources.file import _not_for_the_file, _read_file
 from ..sources.layers import _blank, _Layer, _source, _without
 from ..sources.named import _named_layer
 from ..sources.source import Source
@@ -166,6 +166,8 @@ def _load(
                 file, trouble = _read_file(path)
                 if trouble is not None:
                     raise ConfigError("the config did not load:\n" + trouble)
+                file, not_for_it = _not_for_the_file(composition.model, file)
+                lines += [line for _, line in not_for_it]
                 layers.append(_without(file, hooked))
         env, env_errors = _read_env(read, environ)
         arg, arg_errors = _named_layer(
