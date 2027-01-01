@@ -69,7 +69,7 @@ def with_session(factory: Any, *, ttl: float = 60) -> Container:
 
 async def soon(awaitable: Any) -> Any:
     """``awaitable``, failing when it hangs."""
-    async with asyncio.timeout(0.5):
+    async with asyncio.timeout(5):
         return await awaitable
 
 

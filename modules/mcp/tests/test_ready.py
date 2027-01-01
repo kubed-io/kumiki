@@ -123,14 +123,16 @@ async def test_a_slow_ready_times_out_and_the_others_run_at_once() -> None:
     app = mcp.server.http_app()
     transport = httpx.ASGITransport(app=app)
     done = anyio.Event()
+    up = anyio.Event()
 
     async def enter() -> None:
         async with app.router.lifespan_context(app):
+            up.set()
             await done.wait()
 
     async with anyio.create_task_group() as tg:
         tg.start_soon(enter)
-        await anyio.sleep(0.05)
+        await up.wait()
         async with httpx.AsyncClient(
             transport=transport, base_url="http://t"
         ) as client:
@@ -195,10 +197,12 @@ async def test_concurrent_probes_share_one_run() -> None:
     app = _server(Waiting()).server.http_app()
     transport = httpx.ASGITransport(app=app)
     done = anyio.Event()
+    up = anyio.Event()
     answers: list[tuple[int, dict]] = []
 
     async def enter() -> None:
         async with app.router.lifespan_context(app):
+            up.set()
             await done.wait()
 
     async def probe(client) -> None:
@@ -208,7 +212,7 @@ async def test_concurrent_probes_share_one_run() -> None:
     with anyio.fail_after(10):
         async with anyio.create_task_group() as tg:
             tg.start_soon(enter)
-            await anyio.sleep(0.05)
+            await up.wait()
             async with (
                 httpx.AsyncClient(transport=transport, base_url="http://t") as client,
                 anyio.create_task_group() as probes,
@@ -237,10 +241,12 @@ async def test_concurrent_probes_share_one_run_at_ttl_zero() -> None:
     app = _server(Waiting(), HealthComponent(ready_ttl=0)).server.http_app()
     transport = httpx.ASGITransport(app=app)
     done = anyio.Event()
+    up = anyio.Event()
     answers: list[int] = []
 
     async def enter() -> None:
         async with app.router.lifespan_context(app):
+            up.set()
             await done.wait()
 
     async def probe(client) -> None:
@@ -249,7 +255,7 @@ async def test_concurrent_probes_share_one_run_at_ttl_zero() -> None:
     with anyio.fail_after(10):
         async with anyio.create_task_group() as tg:
             tg.start_soon(enter)
-            await anyio.sleep(0.05)
+            await up.wait()
             async with (
                 httpx.AsyncClient(transport=transport, base_url="http://t") as client,
                 anyio.create_task_group() as probes,
@@ -298,15 +304,17 @@ async def test_a_cancelled_probe_leaves_the_lock_free_and_the_cache_unset() -> N
     app = _server(Waiting()).server.http_app()
     transport = httpx.ASGITransport(app=app)
     done = anyio.Event()
+    up = anyio.Event()
 
     async def enter() -> None:
         async with app.router.lifespan_context(app):
+            up.set()
             await done.wait()
 
     with anyio.fail_after(10):
         async with anyio.create_task_group() as tg:
             tg.start_soon(enter)
-            await anyio.sleep(0.05)
+            await up.wait()
             async with httpx.AsyncClient(
                 transport=transport, base_url="http://t"
             ) as client:
