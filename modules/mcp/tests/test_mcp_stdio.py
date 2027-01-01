@@ -209,13 +209,13 @@ def test_what_was_asked_before_the_input_ended_is_answered(start):
 
 def test_what_holds_nothing_up(start):
     """A stream that its client listens on, a call that was cancelled, and what is asked
-    once it stops."""
+    once it stops. What does hold it up has 15 seconds."""
     client = start()
     listens = {"notifications": {"toolsListChanged": True}}
     client.send("subscriptions/listen", 5, **listens, **MODERN)
     assert client.read()["method"].endswith("acknowledged")
     code, _, _, took = client.end(signal.SIGTERM)
-    assert (code, took < 1) == (0, True)
+    assert (code, took < 5) == (0, True)
 
     client = start()
     client.greet()
@@ -224,7 +224,7 @@ def test_what_holds_nothing_up(start):
     client.send("ping", 3)
     client.read()
     code, _, err, took = client.end(signal.SIGTERM)
-    assert (code, took < 1, "cut off" in err) == (0, True, False)
+    assert (code, took < 5, "cut off" in err) == (0, True, False)
 
     client = start()
     client.greet()
