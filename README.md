@@ -14,6 +14,33 @@ what is here.
 
 ![The parts of Kumiki: apps depend on the core, and so does each library](https://raw.githubusercontent.com/wiki/kubed-io/kumiki/assets/kumiki-overview.png)
 
+## 🪵 All that an app is
+
+Make an app, load modules, run commands.
+
+```python
+from kubed.core import App, command
+from kubed.http import api
+
+
+@api.get("/hello/{name}")
+async def hello(name: str) -> str:
+    return f"Hello, {name}"
+
+
+@command
+async def setup() -> None:
+    print("the tables are laid")
+
+
+app = App("shop")          # an app. It loads the modules that are installed
+
+app.run("setup")           # your command
+app.run("serve")           # the web server's command, which holds until Ctrl-C
+```
+
+[The wiki's front page][wiki] has the rest of it.
+
 ## 📖 Read the design
 
 - [What it looks like][looks]: a [1Password][] module and a small app, in full.
