@@ -14,6 +14,8 @@ All notable changes to `kubed-core` are listed here, in the format of
 ### Added
 
 - Keep things of a type of your library's own, such as endpoints or tools, with `record(thing, label, function)`. They count, are replaced, removed and moved as anything else, and `container.records(Tool)` lists them, each with its label as it is now and whether it is the app's.
+- Learn who asks by needing a `Principal`, in an endpoint, a tool, a command or a worker. It is the anonymous admin wherever nobody is checked. `with acting_as(Principal("oidc", "ann", roles={"editor"})):` says who it is in a test.
+- Say who may ask for a function with `@requires("editor")`, `@requires(admin=True)` or `@public`, before or after `@api.get` and `@mcp.tool`, on a method or on a whole class. Whoever serves it checks that.
 - Hand a function to another framework and have its needs filled: `needs = container.needs_of(fn)` says which parameters the container fills, `needs.left` which are left, and `await needs.fill()` fills them for one call. `container.in_call()` opens that, such as a request, and with `join=True` it is a part of the one that is open.
 - Declare a key of one value in a module without loading pydantic: `later("region", (Setting("region", str, "REGION", "--region", "Where it is.", "north"),))`.
 - Put a hook on a container that is there only while something is so: `container.hook(Moment, function, when=wanted)`.

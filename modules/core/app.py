@@ -34,7 +34,7 @@ from enum import IntEnum
 from importlib import import_module, metadata
 from typing import Any, TypeVar
 
-from . import serving  # noqa: F401 - what the core brings is registered there
+from . import principal, serving  # noqa: F401 - what the core brings is there
 from .container.container import Container
 from .container.limit import LIMIT, Limit, held
 from .container.moments import also

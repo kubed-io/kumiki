@@ -7,6 +7,7 @@ container, whatever put it there (``container/methods.py``).
 
 from __future__ import annotations
 
+import functools
 import inspect
 from collections.abc import Callable
 from typing import Any, NamedTuple
@@ -14,6 +15,7 @@ from weakref import WeakKeyDictionary
 
 from ..errors import Miswired
 from . import registry
+from .access import access_in, access_of, with_access
 from .annotations import TRAITS
 from .symbols import name_of, place_of
 from .traits import TRAIT
@@ -138,9 +140,12 @@ def bound(cls: type, attribute: str, symbol: Any) -> Any:
     """The method as a function that needs its object, as any function needs a thing. So
     whoever fills the needs of functions does that for it, and what is left of its
     parameters is for whoever calls it. It is of the same kind: async, a generator."""
-    method = getattr(cls, attribute)
-    if is_static(inspect.getattr_static(cls, attribute)):
-        return method  # which needs no object
+    method, access = getattr(cls, attribute), access_in(cls, attribute)
+    if is_static(inspect.getattr_static(cls, attribute)):  # which needs no object
+        if access is None or access == access_of(method):
+            return method
+        of_it = functools.update_wrapper(functools.partial(method), method)
+        return with_access(of_it, access)
     signature = inspect.signature(method, eval_str=True)
     if not signature.parameters:
         raise Miswired(f"{place_of(method)} is a method, and takes no self")
@@ -182,4 +187,4 @@ def bound(cls: type, attribute: str, symbol: Any) -> Any:
         hints["return"] = signature.return_annotation
     made.__annotations__ = hints
     setattr(made, SELF, own.name)
-    return made
+    return with_access(made, access) if access else made

@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from .logs.loggers import hold, quiet
     from .logs.section import Logging
     from .modules import Modules
+    from .principal import Principal, acting_as
     from .registry import (
         SESSION,
         SINGLETON,
@@ -71,6 +72,7 @@ if TYPE_CHECKING:
         worker,
         wrap,
     )
+    from .registry.access import public, requires
     from .registry.later import Setting, later
     from .resources import Connection, ConnectionProvider, Connections
     from .run import Run
@@ -123,6 +125,7 @@ __all__ = [
     "Logging",
     "Modules",
     "NotFound",
+    "Principal",
     "Property",
     "Ready",
     "Recipe",
@@ -138,6 +141,7 @@ __all__ = [
     "Unavailable",
     "Worker",
     "Workers",
+    "acting_as",
     "after",
     "before",
     "client",
@@ -154,10 +158,12 @@ __all__ = [
     "name_of",
     "place_of",
     "provide",
+    "public",
     "quiet",
     "record",
     "reference",
     "remove",
+    "requires",
     "service",
     "trait_of",
     "traits",
@@ -184,6 +190,8 @@ _HOMES = {
     **dict.fromkeys(("Clients", "Health"), "serving"),
     **dict.fromkeys(("Draining", "RoundEnded", "RoundStarting", "Workers"), "serving"),
     "Modules": "modules",
+    **dict.fromkeys(("Principal", "acting_as"), "principal"),
+    **dict.fromkeys(("public", "requires"), "registry.access"),
     "Run": "run",
     **dict.fromkeys(("Setting", "later"), "registry.later"),
     **dict.fromkeys(("Server", "Worker"), "interfaces"),
