@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hmac
 import inspect
 import logging
 import os
@@ -63,6 +62,8 @@ class ByToken(SignIn):
 
     def _is_ours(self, token: str) -> bool:
         """Both are compared, whichever it is, or the time would tell."""
+        import hmac  # here, or each command would load what it is made of
+
         sent = token.encode()
         new = hmac.compare_digest(sent, self._read("token") or b" ")
         old = hmac.compare_digest(sent, self._read("previous_token") or b" ")

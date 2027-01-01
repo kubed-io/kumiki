@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import logging
 import socket
 import subprocess
@@ -267,9 +268,9 @@ def test_both_are_compared_whichever_it_is(monkeypatch):
     from kubed.http.auth import sign_in
 
     seen = []
-    real = sign_in.hmac.compare_digest
+    real = hmac.compare_digest
     monkeypatch.setattr(
-        sign_in.hmac, "compare_digest", lambda *two: seen.append(two) or real(*two)
+        hmac, "compare_digest", lambda *two: seen.append(two) or real(*two)
     )
     by = sign_in.ByToken(AuthSettings(token=TOKEN, previous_token=OLD))
     for token in (TOKEN, OLD, "x"):
