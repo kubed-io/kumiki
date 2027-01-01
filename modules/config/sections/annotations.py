@@ -2,38 +2,15 @@
 
 from __future__ import annotations
 
-import types
 import typing
-from collections.abc import Iterable, Mapping, Sequence
-from collections.abc import Set as AbstractSet
-from typing import Annotated, Literal
+from collections.abc import Iterable
+from typing import Literal
 
-from pydantic import BaseModel, Json, Secret, SecretBytes, SecretStr
+from pydantic import BaseModel, Json, Secret
 from pydantic.fields import FieldInfo
 
-from .field import NoDecode
-
-
-def _parts(annotation: object) -> Iterable[object]:
-    """Every node of an annotation: itself, then the arguments of its generics.
-
-    A NewType and a type alias are followed to what they name, and a subscripted alias
-    to its arguments too. ``Annotated`` metadata, such as a nested ``FieldInfo``, is a
-    node too.
-    """
-    if hasattr(annotation, "__supertype__"):  # a NewType
-        yield from _parts(annotation.__supertype__)
-        return
-    if hasattr(annotation, "__value__") and not isinstance(annotation, type):
-        # A TypeAliasType, or one subscripted, as Many[Login]: its body holds a
-        # TypeVar where the subscript holds the type, so both are followed.
-        yield from _parts(annotation.__value__)
-        for arg in typing.get_args(annotation):
-            yield from _parts(arg)
-        return
-    yield annotation
-    for arg in typing.get_args(annotation):
-        yield from _parts(arg)
+from ..plain.annotations import _kind, _members, _parts, _strip
+from .field import NoDecode, Reader
 
 
 def _models_in(annotation: object) -> Iterable[type]:
@@ -55,26 +32,6 @@ def _is_typed_dict(cls: object) -> bool:
     )
 
 
-def _strip(annotation: object) -> object:
-    """The annotation under any ``Annotated``, NewType and type alias wrapping it."""
-    while True:
-        if typing.get_origin(annotation) is Annotated:
-            annotation = typing.get_args(annotation)[0]
-        elif hasattr(annotation, "__supertype__"):
-            annotation = annotation.__supertype__
-        elif hasattr(annotation, "__value__") and not isinstance(annotation, type):
-            annotation = annotation.__value__
-        else:
-            return annotation
-
-
-def _members(annotation: object) -> tuple[object, ...] | None:
-    """A union's members other than ``None``, or ``None`` when it isn't a union."""
-    if typing.get_origin(annotation) not in (typing.Union, types.UnionType):
-        return None
-    return tuple(m for m in typing.get_args(annotation) if m is not type(None))
-
-
 def _model_typed(annotation: object) -> type[BaseModel] | None:
     """The one model class a field holds, past ``Annotated`` and a ``None``, or None.
 
@@ -90,36 +47,6 @@ def _model_typed(annotation: object) -> type[BaseModel] | None:
     if isinstance(annotation, type) and issubclass(annotation, BaseModel):
         return annotation
     return None
-
-
-def _kind(annotation: object) -> Literal["string", "array", "object"]:
-    """How a raw value for ``annotation`` decodes: as text, a JSON array or object."""
-    annotation = _strip(annotation)
-    members = _members(annotation)
-    if members is not None:
-        kinds = {_kind(m) for m in members}
-        return kinds.pop() if len(kinds) == 1 else "string"
-    origin = typing.get_origin(annotation) or annotation
-    if not isinstance(origin, type):
-        return "string"
-    if issubclass(origin, Secret):  # Secret[T] decodes as T
-        args = typing.get_args(annotation) or next(
-            (
-                typing.get_args(base)
-                for base in getattr(origin, "__orig_bases__", ())
-                if isinstance(typing.get_origin(base), type)
-                and issubclass(typing.get_origin(base), Secret)
-            ),
-            (),
-        )
-        return _kind(args[0]) if args else "string"
-    if issubclass(origin, (SecretStr, SecretBytes, str, bytes, bytearray)):
-        return "string"
-    if issubclass(origin, (BaseModel, Mapping)):
-        return "object"
-    if issubclass(origin, (Sequence, AbstractSet)):
-        return "array"
-    return "string"
 
 
 def _each_kind(
@@ -139,20 +66,20 @@ def _each_kind(
     return [_kind(args[0]) if args else "string"] * count
 
 
-def _is_switch(annotation: object) -> bool:
-    """Whether an annotation is a ``bool``, past ``Annotated`` and a ``None``."""
-    node = _strip(annotation)
-    members = _members(node) or (node,)
-    return all(_strip(member) is bool for member in members)
-
-
 def _takes(info: FieldInfo) -> Literal["string", "array", "object"]:
     """How a field's raw value decodes. ``NoDecode`` anywhere on it makes it text.
 
     So does pydantic's ``Json``, whose validator parses the raw string itself and
     refuses one already decoded.
     """
+    if (reader := _reader_of(info)) is not None and reader.read is not None:
+        return "string"
     marks = (*info.metadata, *_parts(info.annotation))
     if any(m in (NoDecode, Json) or isinstance(m, (NoDecode, Json)) for m in marks):
         return "string"
     return _kind(info.annotation)
+
+
+def _reader_of(info: FieldInfo) -> Reader | None:
+    """The ``Reader`` that a field is marked with, which makes it one value."""
+    return next((each for each in info.metadata if isinstance(each, Reader)), None)

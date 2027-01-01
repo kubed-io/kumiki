@@ -24,14 +24,15 @@ class Config(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-def _check_key(key: object) -> None:
+def _check_key(key: object, *, any_name: bool = False) -> None:
+    """``any_name`` is for who gives a model's attribute another name than the key."""
     if not isinstance(key, str):
         raise TypeError(f"A config key must be a str, got a {type(key).__qualname__}")
     if (
         not key.isidentifier()
         or keyword.iskeyword(key)
         or key.startswith(("_", "model_"))
-        or hasattr(BaseModel, key)
+        or (hasattr(BaseModel, key) and not any_name)
     ):
         raise ValueError(
             f"{key!r} can't be a config key: it must be an identifier that isn't a "

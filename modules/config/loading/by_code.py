@@ -10,6 +10,8 @@ from pydantic.errors import PydanticSchemaGenerationError
 
 from ..composition.compose import _Composition
 from ..errors.message import _message
+from ..sections.annotations import _reader_of
+from ..sections.field import _AsItIs
 from ..sections.items import _Item
 from ..sources.layers import _drop, _Layer
 from ..sources.merge import _merge, _nest
@@ -36,6 +38,9 @@ def _set_by_code(
             return {}, [f"  {path} (code): {above.path} is one value, and is set whole"]
         return {}, [_unknown(composition, above, path)]
     if item.leaf or not isinstance(value, (Mapping, BaseModel)):
+        reader = _reader_of(item.info)
+        if isinstance(value, str) and reader is not None and reader.read is not None:
+            value = _AsItIs(value)  # what code gives is no text to be read
         checked, wrong = _checked(item, value, prefixes)
         return {loc: (value, checked)}, wrong
     within = [i for i in composition.items if i.loc[:-1] == loc]

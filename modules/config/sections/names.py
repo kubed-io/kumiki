@@ -12,9 +12,10 @@ from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 
 from ..errors.errors import _SectionError
+from ..plain.names import _RESERVED
 from .annotations import _models_in, _parts
 from .items import _is_hooked, _is_top, _Item
-from .secrets import _sensitive_fields
+from .secrets import _is_secret
 from .section import Config
 
 # The keywords ``Field`` writes that only mean something on the field itself.
@@ -22,8 +23,11 @@ _ITEM_KEYWORDS = ("env", "arg", "file", "sensitive", "references")
 _PLACES = ("env", "arg", "file")  # where a value can come from
 
 
-def _check_item_keywords(cls: type[BaseModel], name: str, path: str) -> None:
-    """Refuse item keywords that would silently do nothing, or a false ``sensitive``.
+def _check_item_keywords(
+    cls: type[BaseModel], name: str, path: str, any_secret: bool = False
+) -> None:
+    """Refuse item keywords that would silently do nothing, or a false ``sensitive``,
+    unless ``any_secret`` says that whoever reads it goes by that and not by the type.
 
     A name on a field whose alias isn't a ``str`` is refused too: the name's value is
     written under one key, and such a field takes its value under others.
@@ -54,7 +58,8 @@ def _check_item_keywords(cls: type[BaseModel], name: str, path: str) -> None:
     if (
         isinstance(extra, dict)
         and extra.get("sensitive")
-        and name not in _sensitive_fields(cls)
+        and not any_secret
+        and not any(_is_secret(part) for part in _parts(info.annotation))
     ):
         raise _SectionError(
             f"{path}: sensitive=True needs a secret type: use SecretStr, "
@@ -109,8 +114,6 @@ def _check_inherited_names(cls: type[BaseModel], name: str, path: str) -> None:
 
 # A flag is ``--`` and a name that doesn't start with ``-``, with no space or ``=``.
 _FLAG = re.compile(r"--[^-\s=][^\s=]*")
-# The names quick-mcp reads itself, for the config file.
-_RESERVED = {"env": "CONFIG_FILE", "arg": "--config-file"}
 _NAME_KIND = {"env": "env var", "arg": "flag", "word": "word"}
 
 

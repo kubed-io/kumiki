@@ -6,13 +6,15 @@ import os
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Literal, NamedTuple
+from typing import Annotated, Any, Literal, NamedTuple
 
+from pydantic import BaseModel
 from pydantic.errors import PydanticInvalidForJsonSchema
 
 from ..errors.errors import ConfigError, _SectionError
 from ..loading.by_code import _set_by_code
 from ..loading.one_key import _load_key, _merge_key, _references_of
+from ..plain.parts import Part
 from ..references.held import Reference
 from ..references.resolver import PREFIXES, Resolver
 from ..schema.keys import _schema_of_keys
@@ -23,21 +25,7 @@ from ..sources.file import ConfigFile
 from ..sources.layers import _Layer
 from ..sources.source import Source
 from .composed import _composed
-from .settings import Setting, _settings_of
-
-
-class Flag(NamedTuple):
-    """A flag that sets a part of a key, for whoever takes the flags from the line.
-
-    ``kind`` says how it is written: ``"value"`` with one value after it, ``"switch"``
-    alone, and ``"repeated"`` once for each value. ``path`` is what it sets, such as
-    ``redis.url``, and ``doc`` that setting's description.
-    """
-
-    name: str
-    kind: Literal["value", "switch", "repeated"]
-    path: str
-    doc: str | None
+from .parts import _parts_of
 
 
 class Found(NamedTuple):
@@ -82,7 +70,7 @@ class Merged:
         )
         if loaded is None:
             raise key._refused(lines)
-        return Found(getattr(loaded, key.name), MappingProxyType(sources))
+        return Found(getattr(loaded, key._attr), MappingProxyType(sources))
 
 
 class Key:
@@ -96,6 +84,8 @@ class Key:
     ``env`` and ``arg`` state the names of a plain type. A model's fields state theirs
     with ``Field``. ``arg=1`` is the first word of the line in place of a flag, and
     ``env=False``, ``arg=False`` and ``file=False`` say that it has none of that.
+    ``marks`` stand beside the type, as in an ``Annotated``, and whatever else a
+    ``Field`` takes, such as a limit, can be given too.
 
     Declaring a key reads nothing.
 
@@ -116,8 +106,10 @@ class Key:
         env: str | Literal[False] | None = None,
         arg: str | int | None = None,
         file: bool = True,
+        marks: Sequence[Any] = (),
+        **field: Any,
     ) -> None:
-        _check_key(name)
+        _check_key(name, any_name=True)
         model = _model_typed(type)
         if model is not None and not (env is None and arg is None):
             raise TypeError(
@@ -125,16 +117,22 @@ class Key:
                 f"{model.__qualname__} state their own, with Field"
             )
         given: dict[str, Any] = {"doc": doc, "env": env, "arg": arg, "file": file}
+        given |= field
         if default is not _UNSET:
-            given.update(default=default, validate_default=True)
+            given = {"default": default, "validate_default": True, **given}
         elif model is not None:
             # An empty mapping, so an error names the field that is missing.
             given.update(default_factory=dict, validate_default=True)
         self.name = name
         self.type = type
         self.doc = doc
-        self._field = (type, Field(**given))
-        self._composition = _composed({name: self._field})
+        # A name that pydantic has a method of is written under it, and called another.
+        self._attr = f"its_{name}" if hasattr(BaseModel, name) else name
+        if self._attr != name:
+            given["validation_alias"] = name
+        its: Any = Annotated[(type, *marks)] if marks else type
+        self._field = (its, Field(**given))
+        self._composition = _composed({self._attr: self._field})
 
     def __repr__(self) -> str:
         return f"Key({self.name!r}, {self.type!r})"  # never the default
@@ -145,18 +143,10 @@ class Key:
         return "file" not in self._composition.items[0].off
 
     @property
-    def settings(self) -> tuple[Setting, ...]:
-        """Every part of this key that an env var or a flag sets. It reads no value."""
-        return _settings_of(self._composition.items)
-
-    @property
-    def flags(self) -> tuple[Flag, ...]:
-        """Every flag that sets a part of this key."""
-        return tuple(
-            Flag(each.arg, each.kind, each.path, each.doc)
-            for each in self.settings
-            if each.arg is not None
-        )
+    def parts(self) -> tuple[Part, ...]:
+        """Every part of this key that an env var, a flag or a word sets. It reads no
+        value."""
+        return _parts_of(self._composition.items)
 
     def read(
         self,
@@ -252,7 +242,7 @@ class Key:
 
     def _refused(self, lines: Iterable[str]) -> ConfigError:
         said = "\n".join(lines)
-        return ConfigError(f"the config key {self.name!r} did not load:\n{said}")
+        return ConfigError(f"the setting {self.name!r} did not load:\n{said}")
 
     def schema(self) -> dict[str, Any]:
         """The JSON Schema of this key's value. It reads no value."""
@@ -277,9 +267,9 @@ def keys_schema(keys: Iterable[Key]) -> dict[str, Any]:
     """
     keys, fields = list(keys), {}
     for key in keys:
-        if key.name in fields:
+        if key._attr in fields:
             raise ValueError(f"The key {key.name!r} is given twice")
-        fields[key.name] = key._field
+        fields[key._attr] = key._field
     try:
         return _schema_of_keys(_composed(fields))
     except PydanticInvalidForJsonSchema:

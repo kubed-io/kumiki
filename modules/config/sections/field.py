@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, Literal
 
 from pydantic import Field as _PydanticField
+from pydantic.errors import (
+    PydanticInvalidForJsonSchema,
+    PydanticSchemaGenerationError,
+)
+from pydantic_core import core_schema
 
 # "No default given" for ``Field``, so ``None`` stays a usable default.
 _UNSET: Any = object()
@@ -89,3 +95,51 @@ class NoDecode:
     or model field reads its env var or flag as JSON. With it, the text is passed as it
     is, so the field's own ``mode="before"`` validator can split it as it likes.
     """
+
+
+class Reader:
+    """Marks a field that is one value, whatever its type: nothing in it has an env var
+    or a flag of its own. ``read`` turns a text from any source into that value, which
+    is checked by the type afterwards. Without it the text is read as the type says."""
+
+    def __init__(self, read: Callable[[str], Any] | None = None) -> None:
+        self.read = read
+
+    def __get_pydantic_core_schema__(self, source: Any, handler: Any) -> Any:
+        if self.read is None:
+            return handler(source)
+        try:
+            inner = handler(source)
+        except PydanticSchemaGenerationError:  # a class that only its reader knows
+            inner = core_schema.is_instance_schema(source)
+        return core_schema.no_info_before_validator_function(self._value, inner)
+
+    def __get_pydantic_json_schema__(self, schema: Any, handler: Any) -> Any:
+        if self.read is None:
+            return handler(schema)
+        text = {"type": "string"}
+        try:
+            inner = handler(schema)
+        except PydanticInvalidForJsonSchema:
+            return text
+        return inner if inner.get("type") == "string" else {"anyOf": [inner, text]}
+
+    def _value(self, given: Any) -> Any:
+        if isinstance(given, _AsItIs):
+            return given.value
+        if isinstance(given, str) and self.read is not None:
+            return self.read(given)
+        return given
+
+
+class _AsItIs:
+    """A value that code gave, and no text to be read."""
+
+    def __init__(self, value: Any) -> None:
+        self.value = value
+
+
+class _Text(str):
+    """A text that a source gave, which knows whose it is."""
+
+    path: str

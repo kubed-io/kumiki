@@ -1,4 +1,5 @@
-"""Which fields are sensitive: a secret type is in the annotation, at any depth."""
+"""Which fields are sensitive: a secret type is in the annotation, at any depth, or the
+field says so."""
 
 from __future__ import annotations
 
@@ -6,6 +7,7 @@ import typing
 import weakref
 
 from pydantic import BaseModel, Secret, SecretBytes, SecretStr
+from pydantic.fields import FieldInfo
 
 from .annotations import _models_in, _parts
 
@@ -19,6 +21,11 @@ def _is_secret(annotation: object) -> bool:
     return isinstance(origin, type) and issubclass(
         origin, (SecretStr, SecretBytes, Secret)
     )
+
+
+def _says_so(info: FieldInfo) -> bool:
+    extra = info.json_schema_extra
+    return isinstance(extra, dict) and extra.get("sensitive") is True
 
 
 # Per class, as pydantic's own per-class data is. Weak, so a composed model that's
@@ -40,6 +47,7 @@ def _sensitive_fields(cls: type[BaseModel]) -> frozenset[str]:
             name
             for name, info in cls.model_fields.items()
             if any(_is_secret(part) for part in _parts(info.annotation))
+            or _says_so(info)
         )
         _SENSITIVE[cls] = names
     return names

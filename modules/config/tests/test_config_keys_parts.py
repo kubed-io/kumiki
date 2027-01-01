@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from pydantic import SecretStr
 
-from kubed.config import Config, Field, Key, Setting
+from kubed.config import Config, Field, Key, Part
 
 pytestmark = pytest.mark.unit
 
@@ -37,15 +37,15 @@ def boom() -> Any:
 
 
 def defaults(key: Key) -> dict[str, tuple[Any, bool]]:
-    return {each.path: (each.default, each.required) for each in key.settings}
+    return {each.path: (each.default, each.required) for each in key.parts}
 
 
 def test_the_settings_of_a_key():
-    redis, tls, size = Key("redis", Redis).settings
-    assert redis == Setting(
+    redis, tls, size = Key("redis", Redis).parts
+    assert redis == Part(
         *("redis.url", str, "AT", "--redis-url", "value", "Where it is.", "x")
     )
-    assert tls == Setting(
+    assert tls == Part(
         *("redis.tls", bool | None, "REDIS_TLS", "--redis-tls", "switch", None)
     )
     assert (size.path, size.env, size.default) == (
@@ -55,13 +55,13 @@ def test_the_settings_of_a_key():
 
 def test_a_default_that_is_given_goes_before_the_classes():
     key = Key("redis", Redis, Redis(url="code", pool=Pool(size=9)))
-    assert [each.default for each in key.settings] == ["code", None, 9]
-    assert [e.default for e in Key("redis", Redis, {"url": "a"}).settings] == [
+    assert [each.default for each in key.parts] == ["code", None, 9]
+    assert [e.default for e in Key("redis", Redis, {"url": "a"}).parts] == [
         "a",
         None,
         5,
     ]
-    assert [e.default for e in Key("redis", Redis | None, None).settings] == [
+    assert [e.default for e in Key("redis", Redis | None, None).parts] == [
         "x",
         None,
         5,
@@ -89,7 +89,7 @@ def test_one_that_has_none():
     ],
 )
 def test_a_secret_is_never_in_a_default(key):
-    assert "s3cret" not in repr(key.settings)
+    assert "s3cret" not in repr(key.parts)
 
 
 def test_a_default_that_is_made_is_not_made_for_this():
@@ -101,4 +101,4 @@ def test_a_default_that_is_made_is_not_made_for_this():
 
 
 def test_an_enum_stays_one():
-    assert Key("mode", Mode, Mode.FAST).settings[0].default is Mode.FAST
+    assert Key("mode", Mode, Mode.FAST).parts[0].default is Mode.FAST

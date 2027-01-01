@@ -17,6 +17,7 @@ def _check_strict(
     cls: type,
     path: str,
     seen: set[type],
+    any_secret: bool = False,
 ) -> None:
     if cls in seen:
         return
@@ -42,10 +43,10 @@ def _check_strict(
                 ) from exc
         prefix = "" if path == "the root section" else f"{path}."
         for name, info in cls.model_fields.items():
-            _check_item_keywords(cls, name, f"{prefix}{name}")
+            _check_item_keywords(cls, name, f"{prefix}{name}", any_secret)
             _check_references(info, f"{prefix}{name}")
             for inner in _models_in(info.annotation):
-                _check_strict(inner, f"{prefix}{name}", seen)
+                _check_strict(inner, f"{prefix}{name}", seen, any_secret)
     elif dataclasses.is_dataclass(cls) or _is_typed_dict(cls):
         raise _SectionError(
             f"{cls.__qualname__} at {path} is a dataclass or TypedDict, which doesn't "

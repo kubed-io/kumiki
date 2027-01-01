@@ -54,6 +54,7 @@ git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--mat
 package-dir = { "kubed.config" = "." }
 packages = [
   "kubed.config",
+  "kubed.config.plain",
   "kubed.config.sections",
   "kubed.config.sources",
   "kubed.config.schema",

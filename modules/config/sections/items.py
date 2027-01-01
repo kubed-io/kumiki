@@ -8,7 +8,7 @@ from typing import Literal, NamedTuple
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 
-from .annotations import _model_typed, _models_in, _takes
+from .annotations import _model_typed, _models_in, _reader_of, _takes
 from .keys import _key
 from .secrets import _holds_secret, _sensitive_fields
 from .section import Config
@@ -65,7 +65,7 @@ def _walk_items(
         names = (*attrs, name)
         path = ".".join(here)
         inner = _model_typed(info.annotation)
-        leaf = inner is None or inner in on_path
+        leaf = inner is None or inner in on_path or _reader_of(info) is not None
         extra = info.json_schema_extra
         if not isinstance(extra, dict):
             extra = {}

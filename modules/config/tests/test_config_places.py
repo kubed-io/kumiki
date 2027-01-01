@@ -39,9 +39,7 @@ def server(**given):
 
 
 def names(key: Key) -> dict[str, tuple]:
-    return {
-        each.path: (each.env, each.arg, each.word, each.file) for each in key.settings
-    }
+    return {each.path: (each.env, each.arg, each.word, each.file) for each in key.parts}
 
 
 def test_what_is_off_has_no_name():
@@ -58,7 +56,7 @@ def test_what_is_off_has_no_name():
         ),
     }
     assert names(Key("path", str, env=False)) == {"path": (None, "--path", None, True)}
-    assert Key("x", str, env=False, arg=False, file=False).settings == ()
+    assert Key("x", str, env=False, arg=False, file=False).parts == ()
     assert Key("x", str, file=False).file is False and Key("x", str).file is True
 
 
@@ -78,10 +76,10 @@ def test_a_place_that_is_off_is_not_read():
 @pytest.mark.parametrize(
     ("key", "said"),
     [
-        (Key("x", str, env=False, arg=False, file=False), "only code sets it"),
-        (Key("x", str, file=False), "from --x or X$"),
-        (Key("x", str, arg=1), "from word 1 of the line or X or the config file$"),
-        (Key("x", str), "Field required$"),
+        (Key("x", str, env=False, arg=False, file=False), "isn't set: only code can"),
+        (Key("x", str, file=False), "isn't set: X or --x$"),
+        (Key("x", str, arg=1), "X, word 1 of the line, or x in the config file$"),
+        (Key("x", str), "isn't set: X, --x, or x in the config file$"),
     ],
 )
 def test_one_that_is_missing_says_where_it_can_come_from(key, said):
@@ -168,7 +166,7 @@ def test_a_whole_model_can_be_closed_to_the_file():
         db: Db = Field(Db(), file=False)
 
     key = Key("outer", Outer)
-    assert [each.file for each in key.settings] == [False, False]
+    assert [each.file for each in key.parts] == [False, False]
     with pytest.raises(ConfigError, match=r"outer\.db \(file\)"):
         key.read({"outer": {"db": {"url": "x"}}}, environ={})
 

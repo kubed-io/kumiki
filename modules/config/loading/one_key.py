@@ -7,9 +7,11 @@ from typing import Any
 
 from ..composition.compose import _Composition
 from ..references.held import Reference
-from ..references.markers import _model_positions, _ref_path, _spot
+from ..references.markers import _model_positions, _ref_path, _spot, _with
 from ..references.positions import _Marker
 from ..references.resolver import Resolver
+from ..sections.annotations import _reader_of
+from ..sections.field import _Text
 from ..sections.items import _Item
 from ..sections.section import Config
 from ..sources.env import _read_env
@@ -98,8 +100,13 @@ def _load_key(
     """A config that holds the one key alone, out of what was merged, with each
     setting's source, or the error lines in place of the config."""
     resolved = _resolve(composition, data, resolver, layers, starts=False)
-    said = {item.loc: _where(item) for item in composition.items if item.leaf}
-    loaded, errors = _validate(composition, resolved.data, layers, resolved, said)
+    own = {item.loc: item for item in composition.items}
+    texts = resolved.data
+    for item in composition.items:  # so that a reader can say whose a text is
+        reader = _reader_of(item.info)
+        if reader is not None and reader.read is not None:
+            texts = _named_text(texts, item)
+    loaded, errors = _validate(composition, texts, layers, resolved, own)
     lines = [*resolved.lines, *errors]
     if loaded is not None:
         lines += _references_in_code(loaded, layers, resolved, resolver.prefixes)
@@ -108,17 +115,17 @@ def _load_key(
     return None if lines else loaded, sources, lines
 
 
-def _where(item: _Item) -> str:
-    """Where a setting that is missing can come from, when that isn't all over."""
-    if item.word is None and not item.off:
-        return ""
-    places = [] if item.arg is None else [item.arg]
-    places += [] if item.word is None else [f"word {item.word} of the line"]
-    places += [] if item.env is None else [item.env]
-    places += [] if "file" in item.off else ["the config file"]
-    if places:
-        return f", from {' or '.join(places)}"
-    return ", and only code sets it: it has to, before this is asked for"
+def _named_text(data: dict[str, Any], item: _Item) -> dict[str, Any]:
+    value: Any = data
+    for part in item.loc:
+        if not isinstance(value, Mapping) or part not in value:
+            return data
+        value = value[part]
+    if type(value) is not str:
+        return data
+    text = _Text(value)
+    text.path = item.path
+    return _with(data, item.loc, text)
 
 
 def _raw(given: Any) -> Any:

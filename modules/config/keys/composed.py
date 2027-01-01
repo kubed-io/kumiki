@@ -34,7 +34,7 @@ def _composed(fields: Mapping[str, tuple[Any, Any]]) -> _Composition:
         ) from None
     if not model.__pydantic_complete__ and not model.model_rebuild(raise_errors=False):
         raise _SectionError(f"{', '.join(fields)}: a name in its type doesn't resolve")
-    _check_strict(model, "the root section", set())
+    _check_strict(model, "the root section", set(), any_secret=True)
     items: list[_Item] = []
     direct: set[type] = {model}
     held: dict[type[BaseModel], str] = {}

@@ -21,9 +21,16 @@ from ..references.readers import _ReadFailed
 from ..references.record import _Ref
 from ..references.resolver import _NO_CONNECTION, Resolver
 from ..references.rules import _follows, _setting
-from ..sections.annotations import _members, _strip
+from ..sections.annotations import _members, _reader_of, _strip
 from ..sources.layers import _Layer, _source
 from ..sources.source import Source
+
+
+def _has_reader(info: FieldInfo) -> bool:
+    """Whether what is behind a reference is a text that is still to be read, so that
+    no secret can hold it as it is."""
+    reader = _reader_of(info)
+    return reader is not None and reader.read is not None
 
 
 def _secret_type(member: object, secret: type) -> bool:
@@ -188,7 +195,7 @@ def _resolve(
                 ", ".join(_userinfo_masked(p) for p in resolver.prefixes)
             )
             lines.append(f"  {path} ({source}): {reason}")
-        elif at.kind in _REREAD_KINDS:
+        elif at.kind in _REREAD_KINDS and not _has_reader(info):
             metadata = info.metadata if at.depth == len(loc) else ()
             as_bytes, check = _secret_check(at.node, metadata)
             held = Held(

@@ -15,7 +15,6 @@ from kubed.config import (
     ConfigError,
     ConfigFile,
     Field,
-    Flag,
     Key,
     Resolver,
     Source,
@@ -89,11 +88,15 @@ def test_a_default_is_checked_when_the_key_is_read_and_not_before():
 
 def test_a_missing_value_is_named_by_its_path():
     assert refused(Key("description", str)) == (
-        "the config key 'description' did not load:\n"
-        "  description (default): Field required"
+        "the setting 'description' did not load:\n"
+        "  description isn't set: DESCRIPTION, --description, or "
+        "description in the config file"
     )
     text = refused(Key("login", Login), {"login": {"user": "u"}})
-    assert text.splitlines()[1:] == ["  login.password (default): Field required"]
+    assert text.splitlines()[1:] == [
+        "  login.password isn't set: LOGIN_PASSWORD, --login-password, or password "
+        "under login in the config file"
+    ]
 
 
 def test_declaring_reads_nothing(monkeypatch):
@@ -305,15 +308,18 @@ def test_the_flags_of_a_key():
         tags: set[str]
         limits: dict[str, int]
 
-    assert Key("every", Every).flags == (
-        Flag("--at", "value", "every.url", "Where it is."),
-        Flag("--every-tls", "switch", "every.tls", None),
-        Flag("--every-tags", "repeated", "every.tags", None),
-        Flag("--every-limits", "value", "every.limits", None),
-    )
-    assert Key("debug", bool, doc="Say more.").flags == (
-        Flag("--debug", "switch", "debug", "Say more."),
-    )
+    def said(key):
+        return [(each.arg, each.kind, each.path, each.doc) for each in key.parts]
+
+    assert said(Key("every", Every)) == [
+        ("--at", "value", "every.url", "Where it is."),
+        ("--every-tls", "switch", "every.tls", None),
+        ("--every-tags", "repeated", "every.tags", None),
+        ("--every-limits", "value", "every.limits", None),
+    ]
+    assert said(Key("debug", bool, doc="Say more.")) == [
+        ("--debug", "switch", "debug", "Say more."),
+    ]
 
 
 @pytest.mark.parametrize("given, value", [(True, True), (False, False), ("no", False)])
@@ -571,5 +577,5 @@ def test_a_model_in_a_dict_may_state_names_that_are_not_read():
 
     key, env = Key("clients", dict[str, Client], {}), {"CLIENT_TOKEN": "x"}
     assert read(key, {"clients": {"a": {}}}, env).value == {"a": Client()}
-    assert [each.name for each in key.flags] == ["--clients"]
+    assert [each.arg for each in key.parts] == ["--clients"]
     assert read(Key("client", Client), env=env).value.token == "x"

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .key import Flag, Found, Key, Merged, keys_schema
-from .settings import Setting
+from ..plain.parts import Part
+from .key import Found, Key, Merged, keys_schema
 
-__all__ = ["Flag", "Found", "Key", "Merged", "Setting", "keys_schema"]
+__all__ = ["Found", "Key", "Merged", "Part", "keys_schema"]
