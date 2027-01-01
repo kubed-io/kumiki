@@ -254,8 +254,10 @@ class App:
         await collected(self.container.tell(Stopping()), errors)
         code = Exit.OK if run.signal is None else 128 + run.signal
         if running:
+            run.cancelled, cut = True, False
             for part in (2, 4):  # to finish what it had begun, and then to give up
                 if not running.done():
+                    cut = part == 4
                     running.cancel()
                     await asyncio.wait([running], timeout=limit.left() / part)
             if running.done() and not running.cancelled():
@@ -267,6 +269,10 @@ class App:
             elif ended and not run.told:
                 said = f"{self.name} was cancelled by something that it ran"
                 errors.insert(0, RuntimeError(said))
+            elif run.serves and cut:
+                errors.append(TimeoutError(f"{self.name} took too long to stop"))
+            elif run.serves:  # and something around the serving was cancelled with it
+                code = Exit.OK
             elif run.signal is None:
                 code = Exit.FAILED
         await collected(self.container._close_all(), errors)

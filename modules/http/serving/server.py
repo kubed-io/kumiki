@@ -101,6 +101,7 @@ class HttpServer(Server):
         self.uvicorn = _Uvicorn(
             uvicorn.Config(self.edge, lifespan="on", log_config=None, access_log=False)
         )
+        self.uvicorn.http = self
 
     async def serve(self) -> None:
         try:
@@ -131,10 +132,22 @@ class HttpServer(Server):
 
 
 class _Uvicorn(uvicorn.Server):
+    http: HttpServer
+
     @contextlib.contextmanager
     def capture_signals(self) -> Iterator[None]:
         """They are the core's (RULE-47)."""
         yield
+
+    async def main_loop(self) -> None:
+        """Until it is stopped. A command that serves this by itself is cancelled for
+        that, and then it goes the same way."""
+        try:
+            await super().main_loop()
+        except asyncio.CancelledError:
+            if self.should_exit or not self.http.run.heard():
+                raise
+            await self.http.stop()
 
     async def startup(self, sockets: list[socket.socket] | None = None) -> None:
         await super().startup(sockets)

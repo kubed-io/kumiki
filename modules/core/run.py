@@ -39,6 +39,7 @@ class Run:
         self.line = line  # how the log writes what the thread has to say
         self.started: float | None = None  # when it had all that it serves
         self.told = False
+        self.cancelled = False  # and what runs was, so that it knows
         self.serves = False  # its reader is a log, and not whoever typed a command
         self.error: BaseException | None = None  # what it stops for
         self.signal: int | None = None
@@ -78,6 +79,13 @@ class Run:
         self.stopping()
         if self._loop is not None and not self._loop.is_closed():
             self._loop.call_soon_threadsafe(self._event.set)
+
+    def heard(self) -> bool:
+        """For what was cancelled: whether that is how it is told to stop. If so, it has
+        heard it, and goes on to end in its own way."""
+        if self.cancelled and (task := asyncio.current_task()) is not None:
+            task.uncancel()  # or a TaskGroup that it opens later would end at once
+        return self.cancelled
 
     def stopping(self) -> float:
         """Starts the time that is left, once, and says when that was."""

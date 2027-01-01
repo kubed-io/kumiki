@@ -142,7 +142,8 @@ class Command:
             function, (), box._refuse_session, given=given, who=self.name
         )
         run = box.values.get(Run)
-        if run is not None and run.told:  # while the loop was held up
+        if run is not None and run.told and not run.cancelled:
+            # While the loop was held up.
             await asyncio.Event().wait()  # until this is cancelled
         inner = inspect.unwrap(getattr(function, "__func__", function))
         if run is None or inspect.iscoroutinefunction(inner):

@@ -16,6 +16,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Keep things of a type of your library's own, such as endpoints or tools, with `record(thing, label, function)`. They count, are replaced, removed and moved as anything else, and `container.records(Tool)` lists them, each with its label as it is now and whether it is the app's.
 - Hand a function to another framework and have its needs filled: `needs = container.needs_of(fn)` says which parameters the container fills, `needs.left` which are left, and `await needs.fill()` fills them for one call. `container.in_call()` opens that, such as a request, and with `join=True` it is a part of the one that is open.
 - Share out the time that is left to stop in, in a server of your own: `run.left()`, by needing `Run`.
+- Write your own `serve`, or a command of any other name that serves: need `Serving`, and write what comes before and after `await serving.until_stopped()`. What is being answered is finished, the workers run, and what comes after has the time that is left. Then the next `app.run(...)` goes on.
 - Build what you ask for, and what it needs, with `Container` (singleton, session and transient lifetimes), and load installed plugins with `Group`.
 - Register backends by URL prefix and read from them with `Connections`, through providers installed beside your code.
 - Have several of one type, and ask for one by its label: `Annotated[Redis, Label("cache")]`. `Container.set_default` says which one the type alone means.

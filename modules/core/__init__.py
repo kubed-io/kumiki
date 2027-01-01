@@ -73,7 +73,7 @@ if TYPE_CHECKING:
     from .registry.later import Setting, later
     from .resources import Connection, ConnectionProvider, Connections
     from .run import Run
-    from .serving import RoundEnded, RoundStarting
+    from .serving import RoundEnded, RoundStarting, Serving
 
 __version__ = version("kubed-core")
 
@@ -115,6 +115,7 @@ __all__ = [
     "RoundStarting",
     "Run",
     "Server",
+    "Serving",
     "Setting",
     "SetupError",
     "Stopping",
@@ -161,7 +162,7 @@ _ERRORS = (
 _HOMES = {
     **dict.fromkeys(__all__, "registry"),
     **dict.fromkeys(("App", "CommandEnded", "CommandStarting", "Exit"), "app"),
-    **dict.fromkeys(("RoundEnded", "RoundStarting"), "serving"),
+    **dict.fromkeys(("RoundEnded", "RoundStarting", "Serving"), "serving"),
     "Plugins": "plugins",
     "Run": "run",
     **dict.fromkeys(("Setting", "later"), "registry.later"),

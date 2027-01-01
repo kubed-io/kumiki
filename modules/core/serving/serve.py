@@ -1,8 +1,9 @@
-"""``serve``: runs the server and the workers until it is told to stop.
+"""``Serving``: the server and the workers of an app, until it is told to stop.
 
-It is a command like any other, and the core brings it. An app that needs something else
-registers a ``serve`` of its own. Being told to stop is being cancelled: it takes
-nothing new, finishes what it had begun, and returns.
+The command ``serve`` is that and nothing else, and the core brings it. An app that has
+to do something before or after writes a command of its own around ``until_stopped``.
+Being told to stop is being cancelled: it takes nothing new, finishes what it had begun,
+and returns.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from ..container.limit import held
 from ..container.moments import between
 from ..errors import Missing, Unavailable, known, level_of
 from ..interfaces import Server
+from ..registry.registry import provide
 from ..registry.running import Worker, command
 from ..registry.symbols import name_of
 from ..run import Run
@@ -45,29 +47,6 @@ class RoundEnded:
     error: BaseException | None = None
 
 
-@command
-async def serve(container: Container, run: Run) -> None:
-    """Runs the server and the workers until it is told to stop.
-
-    The server is the app's own ``Server``, or the one that is installed. The workers
-    are the app's. Workers alone serve too.
-    """
-    run.serves = True
-    serving = _Serving(container, run)
-    try:
-        try:
-            await serving.go()
-        except Exception as error:  # noqa: BLE001 - it comes out when all has stopped
-            run.stop(error, "an error ended it")
-        else:
-            run.stop(reason="what it served has ended")
-        await asyncio.Event().wait()  # until this is cancelled, as when it is told to
-    except asyncio.CancelledError:
-        if not run.told:
-            raise
-    await serving.finish()
-
-
 def _failed(name: str, error: Exception, seen: set[type]) -> None:
     """Logs why a round failed: a bug with its traceback, and what was foreseen in a
     line, once for each class until a round works. Not by its text, which can have a
@@ -82,51 +61,96 @@ def _failed(name: str, error: Exception, seen: set[type]) -> None:
         log.log(level, "a round of the worker %s failed", name, exc_info=each)
 
 
-class _Serving:
-    """The server and the workers, together."""
+@provide
+class Serving:
+    """What an app serves, for a command that it writes itself:
+
+        @command
+        async def serve(serving: Serving, db: Db):
+            await db.warm()
+            await serving.until_stopped()
+            await db.flush()
+
+    The server is the app's own ``Server``, or the one that is installed. The workers
+    are the app's. Workers alone serve too. None of it is built before it serves.
+    """
 
     def __init__(self, container: Container, run: Run) -> None:
-        self.container = container
-        self.run_ = run
-        self.server: Server | None = None
-        self.answering: asyncio.Task[Any] | None = None
-        self.tasks: dict[asyncio.Task[Any], str] = {}
-        self.waits: list[asyncio.Task[Any]] = []
-        self.over = asyncio.Event()
+        self._container = container
+        self._run = run
+        self._begun = False
+        self._server: Server | None = None
+        self._answering: asyncio.Task[Any] | None = None
+        self._tasks: dict[asyncio.Task[Any], str] = {}
+        self._waits: list[asyncio.Task[Any]] = []
+        self._over = asyncio.Event()
 
-    async def go(self) -> None:
-        box = self.container
-        self.server = await box.get(Server) if box.knows(Server) else None
+    async def until_stopped(self) -> None:
+        """Serves until the app is told to stop, and what had begun is finished. When
+        what it serves ends by itself, the app is told to stop.
+
+        Then it returns, and what comes after it still runs, in the time that is left:
+        ``Run.left()`` says how long. An error of what it serves comes out of it, and of
+        the app too. Whoever needs something done in any case writes ``finally``.
+        """
+        run, failed = self._run, None
+        if run.cancelled:
+            return
+        if self._begun:
+            raise RuntimeError("an app serves once in a run, and it has begun already")
+        self._begun = run.serves = True
+        try:
+            try:
+                await self._go()
+            except Exception as error:  # noqa: BLE001 - it comes out below
+                failed = error
+                run.stop(error, "an error ended it")
+            else:
+                run.stop(reason="what it served has ended")
+            await asyncio.Event().wait()  # until this is cancelled
+        except asyncio.CancelledError:
+            if not run.heard():  # somebody else's, such as a timeout around it
+                await self._cut()
+                raise
+        await self._finish()
+        if failed is not None:
+            raise failed
+
+    async def _go(self) -> None:
+        if self._run.told:  # before it came to this
+            return
+        box = self._container
+        self._server = await box.get(Server) if box.knows(Server) else None
         workers = [await box.get(Worker, each) for each in box.names(Worker)]
-        if self.server is None and not workers:
+        if self._server is None and not workers:
             raise Missing(
                 "there is nothing to serve: no server is installed or "
                 "registered, and its file imports no @worker"
             )
-        if self.run_.told:  # while the server was built
+        if self._run.told:  # while the server was built
             return
-        if self.server is not None:
-            self.answering = self._start("the server", self.server.serve())
+        if self._server is not None:
+            self._answering = self._start("the server", self._server.serve())
         for each in workers:
             task = self._start(f"the worker {each.name}", self._rounds(each))
             if each.every is None:
-                self.waits.append(task)
+                self._waits.append(task)
         self._say(workers)
-        done, _ = await asyncio.wait(self.tasks, return_when=asyncio.FIRST_COMPLETED)
+        done, _ = await asyncio.wait(self._tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
             if task.cancelled():
-                raise RuntimeError(f"{self.tasks[task]} was cancelled")
+                raise RuntimeError(f"{self._tasks[task]} was cancelled")
             if (leaving := task.result()[1]) is not None:
-                self.run_.stop(leaving)  # a SystemExit, which would end the loop here
+                self._run.stop(leaving)  # a SystemExit, which would end the loop here
 
     def _say(self, workers: list[Worker]) -> None:
         """That it has started, and what it serves (RULE-75)."""
         if (logs := sys.modules.get("kubed.core.logs.setup")) is not None:
             logs.LOGS.take_off()  # what the server's library put up while it was built
-        self.run_.started = monotonic()
-        serves = [name_of(type(self.server))] if self.server is not None else []
+        self._run.started = monotonic()
+        serves = [name_of(type(self._server))] if self._server is not None else []
         serves += [f"the worker {each.name}" for each in workers]
-        app = " ".join(filter(None, (self.run_.name, self.run_.version())))
+        app = " ".join(filter(None, (self._run.name, self._run.version())))
         log.info("%s has started, and serves %s", app, ", ".join(serves))
 
     def _start(self, name: str, doing: Coroutine[Any, Any, None]) -> asyncio.Task[Any]:
@@ -134,7 +158,7 @@ class _Serving:
         context = copy_context()
         context.run(_CALL.set, None)
         task = asyncio.create_task(held(doing), name=name, context=context)
-        self.tasks[task] = name
+        self._tasks[task] = name
         return task
 
     async def _rounds(self, worker: Worker) -> None:
@@ -145,24 +169,26 @@ class _Serving:
         failed = 0  # rounds since the last one that worked
         seen: set[type] = set()  # and the errors that were foreseen in them
         if callable(every):
-            async with self.container.in_call():
-                every = await self.container.call(every)
+            async with self._container.in_call():
+                every = await self._container.call(every)
             if not isinstance(every, int | float) or not every > 0:
                 raise ValueError(
                     f"every of the worker {worker.name} gave {every!r}, and not a "
                     "number of seconds above 0"
                 )
-        while not self.over.is_set():
+        while not self._over.is_set():
             at, pause = monotonic(), 0.0
             try:
-                async with self.container.in_call():
-                    asked = self.container._refuse_session
-                    kwargs = await self.container._arguments(worker.function, (), asked)
+                async with self._container.in_call():
+                    asked = self._container._refuse_session
+                    kwargs = await self._container._arguments(
+                        worker.function, (), asked
+                    )
                     begun = True
-                    if self.run_.told:  # while its needs were built
+                    if self._run.told:  # while its needs were built
                         return
                     await between(
-                        self.container,
+                        self._container,
                         lambda kwargs=kwargs: _made(worker.function, kwargs),
                         RoundStarting(worker.name),
                         lambda error=None: RoundEnded(worker.name, error),
@@ -181,39 +207,52 @@ class _Serving:
                 pause = max(0.0, at + every - monotonic())
             try:
                 async with asyncio.timeout(pause):
-                    await self.over.wait()
+                    await self._over.wait()
             except TimeoutError:
                 pass
 
-    async def finish(self) -> None:
+    async def _cut(self) -> None:
+        """Ends all of it now."""
+        self._over.set()
+        for task in self._tasks:
+            task.cancel()
+        if self._tasks:
+            await asyncio.wait(self._tasks, timeout=1)
+
+    async def _finish(self) -> None:
         """What had begun is finished. Being cancelled again ends that."""
-        if not self.tasks:
+        if not self._tasks:
             return
         errors: list[Exception] = []
-        self.over.set()
-        for task in self.waits:
+        self._over.set()
+        for task in self._waits:
             task.cancel()
         try:
             await self._drained(errors)
         except asyncio.CancelledError:
+            self._run.heard()
             errors.append(TimeoutError("what was being answered took too long to stop"))
-            for task in self.tasks:
-                task.cancel()
-            await asyncio.wait(self.tasks, timeout=1)
-        for task in self.tasks:
+            await self._cut()
+        for task in self._tasks:
             if not task.done() or task.cancelled():
                 continue
             error = task.exception() or task.result()[1]
-            if isinstance(error, Exception) and error is not self.run_.error:
+            if isinstance(error, Exception) and error is not self._run.error:
                 errors.append(error)
         if errors:
             raise ExceptionGroup("serving", errors) if len(errors) > 1 else errors[0]
 
     async def _drained(self, errors: list[Exception]) -> None:
-        if self.server is not None and self.answering and not self.answering.done():
+        if self._server is not None and self._answering and not self._answering.done():
             try:
-                await self.server.stop()
+                await self._server.stop()
             except Exception as error:  # noqa: BLE001 - the workers still finish
                 errors.append(error)
-                self.answering.cancel()  # it doesn't know that it has to end
-        await asyncio.wait(self.tasks)
+                self._answering.cancel()  # it doesn't know that it has to end
+        await asyncio.wait(self._tasks)
+
+
+@command
+async def serve(serving: Serving) -> None:
+    """Runs the server and the workers until it is told to stop."""
+    await serving.until_stopped()
