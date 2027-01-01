@@ -99,6 +99,10 @@ class Miswired(SetupError, TypeError):
     """What is there doesn't fit together."""
 
 
+class Misconfigured(SetupError, ValueError):
+    """A value of the config is wrong or missing."""
+
+
 class TooLate(SetupError, RuntimeError):
     """It is in use already, and can't become something else."""
 

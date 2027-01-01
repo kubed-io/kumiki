@@ -131,7 +131,7 @@ def test_a_line_runs_whatever_the_command_is_made_of(said, line, printed):
         ("service find", "service find needs NAME"),
         ("service find a b", "service find doesn't take b"),
         ("service find bob --wat", "service find doesn't take --wat"),
-        ("service find bob --tena x", "service find doesn't take --tena x"),
+        ("service find bob --tena x", "service find doesn't take --tena$"),
         ("service scale bob --to many", "--to: Input should be a valid integer"),
         ("service scale bob --dry", "service scale needs --to"),
         ("ecs", "nothing provides Command labelled 'ecs '"),

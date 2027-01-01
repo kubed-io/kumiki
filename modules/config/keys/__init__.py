@@ -3,5 +3,6 @@
 from __future__ import annotations
 
 from .key import Flag, Found, Key, keys_schema
+from .settings import Setting
 
-__all__ = ["Flag", "Found", "Key", "keys_schema"]
+__all__ = ["Flag", "Found", "Key", "Setting", "keys_schema"]

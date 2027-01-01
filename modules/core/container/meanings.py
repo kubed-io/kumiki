@@ -30,6 +30,7 @@ from ..registry.symbols import (
     SINGLETON,
     TRANSIENT,
     Label,
+    Property,
     Recipe,
     label_of,
     name_of,
@@ -41,6 +42,7 @@ from ..registry.symbols import (
 )
 from ..registry.traits import has_trait, is_trait, with_traits
 from .changes import APP, CORE, PLUGIN, Changes, Traced, too_late
+from .keys import Keys
 from .plain import is_candidate, package_of, why_not
 
 log = logging.getLogger("kubed.core")
@@ -98,6 +100,7 @@ class Meanings:
         self.unloaded: Callable[[], list[str]] = list
         self.file = ""
         self.changes = Changes(self)
+        self.keys = Keys(self)
         self._brought: list[registry.Brought] = []
         self._theirs: list[tuple[type, Any, Any]] = []  # defaults that plugins set
         self._counted: tuple[Any, dict[str, bool]] = (None, {})
@@ -154,12 +157,14 @@ class Meanings:
         """What isn't loaded and may have ``bare``, to add to an error."""
         if self.loaded is None:
             return ""
+        # Another key of the config is no help.
+        as_asked = symbol_of if type_of(bare) is Property else type_of
         out = [
             place_of(c.made)
             for c in list(registry.CLASSIFIERS)
             if c.live
             and not c.wraps
-            and type_of(read_of(c)) == type_of(bare)
+            and as_asked(read_of(c)) == as_asked(bare)
             and not self.counts(c.module)
         ]
         if out:
@@ -191,6 +196,7 @@ class Meanings:
     def changed(self) -> None:
         self._found = (None, {})
         self.changes.changed()
+        self.keys.changed()
 
     def of(self, key: Any) -> Meaning | None:
         """What ``key`` stands for now, or None when nothing fills it."""
@@ -766,6 +772,8 @@ class Meanings:
         except TypeError:  # an unhashable annotation is never a key
             return False
         bare = type_of(key)
+        if bare is Property:  # so that a wrong name is an error that says so
+            return True
         return any(type_of(s) == bare for s in (*self.values, *self.recipes)) or any(
             not self.changes.trace(e).gone for e in self.registered(bare)
         )
@@ -835,7 +843,8 @@ def _within(module: str, package: str) -> bool:
 
 def _labels(symbols: dict[Any, None]) -> str:
     labels = sorted(repr(label_of(s)) for s in symbols if label_of(s) is not None)
-    listed = [f"the labels are {', '.join(labels)}"] if labels else []
+    what = "keys" if any(type_of(s) is Property for s in symbols) else "labels"
+    listed = [f"the {what} are {', '.join(labels)}"] if labels else []
     if any(label_of(s) is None for s in symbols):
         listed.append("there is one with no label")
     return ", and ".join(listed)

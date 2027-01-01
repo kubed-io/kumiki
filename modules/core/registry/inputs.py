@@ -9,10 +9,11 @@ from __future__ import annotations
 import argparse
 import inspect
 import os
+import re
 import typing
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 from ..errors import Invalid, Miswired
 from .annotations import _parameters
@@ -46,6 +47,11 @@ class Input:
     def many(self) -> bool:
         return typing.get_origin(self.shape) in (list, tuple, set)
 
+    @property
+    def kind(self) -> str:
+        """How its flag is written, as an ``Owned`` says it."""
+        return "switch" if self.shape is bool else "repeated" if self.many else "value"
+
 
 def input_of(parameter: inspect.Parameter) -> Input | None:
     """What ``parameter`` is defined as, or None: it is a need, or for code alone."""
@@ -73,6 +79,28 @@ def inputs_of(factory: Any) -> list[Input]:
     return [found for p in _parameters(factory) if (found := input_of(p)) is not None]
 
 
+class Owned(NamedTuple):
+    """A flag of a config key, which may stand anywhere in the line of any command."""
+
+    input: Input
+    kind: str  # "value", "switch" or "repeated"
+    whose: str
+
+    @property
+    def flag(self) -> str:
+        return self.input.flags[0]
+
+    @property
+    def written(self) -> tuple[str, ...]:
+        return written(self.flag, self.kind)
+
+
+def written(flag: str, kind: str) -> tuple[str, ...]:
+    """How ``flag`` can be written: a switch can be turned off too."""
+    off = kind == "switch" and flag.startswith("--")
+    return (flag, f"--no-{flag[2:]}") if off else (flag,)
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> typing.NoReturn:
         raise Invalid(message)
@@ -91,12 +119,17 @@ class Arguments:
         self.left = words[:at]
         self._literal = words[at + 1 :]  # none of these is a flag
         self._taken: dict[str, tuple[Input, Any]] = {}
+        self.owned: Mapping[str, Owned] = {}  # the flags of config keys
+        self.settings: dict[str, Any] = {}  # the text of those that were given
+        self.running = False  # the hooks before the command were called
 
     def word(self) -> str:
         """Takes the next word, or gives ``""`` when there is none. A flag before it is
         refused, since nobody can tell yet whether what follows is its value."""
         if self.left and self.left[0].startswith("-"):
-            raise Invalid(f"{self.left[0]} is for nothing that comes before it")
+            raise Invalid(
+                f"{without_values(self.left[:1])} is for nothing that comes before it"
+            )
         return (self.left or self._literal or [""]).pop(0)
 
     def take(self, who: str, inputs: Iterable[Input]) -> dict[str, Any]:
@@ -120,18 +153,48 @@ class Arguments:
                 raise Invalid(f"{who} needs {' or '.join(either)}")
         return found
 
+    def lift(self, owned: Mapping[str, Owned]) -> list[str]:
+        """Takes the flags of config keys, as text, from wherever they stand, and says
+        which there were."""
+        self.owned = owned
+        if not self.left or not owned:
+            return []
+        parser = _parser("the line")
+        dests: dict[str, str] = {}
+        there: set[str] = set()
+        for flag, each in owned.items():
+            if there.isdisjoint(each.written):  # else whoever takes either is told
+                there.update(each.written)
+                dests[flag] = f"k{len(dests)}"
+                _add(parser, (flag,), dests[flag], each.kind)
+        read, self.left = parser.parse_known_args(self.left)
+        found = {f: vars(read)[dest] for f, dest in dests.items() if dest in read}
+        self.settings |= found
+        return list(found)
+
+    def _of_a_key(self, who: str, each: Input) -> bool:
+        """Whether ``each`` is a config key's flag too, and the very same. An error when
+        it only looks alike."""
+        mine = {w for flag in each.flags for w in written(flag, each.kind)}
+        for owned in self.owned.values():
+            if mine.isdisjoint(owned.written):
+                continue
+            if (each.flags, each.shape) != (owned.input.flags, owned.input.shape):
+                raise Miswired(
+                    f"{who} and {owned.whose} both have the flag {owned.flag}, and not "
+                    "the same. One of them has to have another"
+                )
+            self._taken[_key(who, each)] = (each, self.settings.get(owned.flag))
+            return True
+        return False
+
     def read(self, who: str, inputs: Iterable[Input]) -> None:
         """Takes the words of ``inputs`` and keeps them. A flag has one owner, unless
         two have the same definition, and then both get its value."""
-        parser = _Parser(
-            prog=who,
-            add_help=False,
-            allow_abbrev=False,
-            argument_default=argparse.SUPPRESS,
-        )
+        parser = _parser(who)
         wanted: dict[str, Input] = {}
         for each in inputs:
-            if not each.line:
+            if not each.line or (each.flags and self._of_a_key(who, each)):
                 continue
             owner = self._taken.get(_key(who, each))
             if owner is not None:
@@ -142,13 +205,8 @@ class Arguments:
             wanted[dest] = each
             if not each.flags:
                 parser.add_argument(dest, nargs="*" if each.many else "?")
-            elif each.shape is bool:
-                on_and_off = argparse.BooleanOptionalAction
-                parser.add_argument(*each.flags, dest=dest, action=on_and_off)
-            elif each.many:
-                parser.add_argument(*each.flags, dest=dest, action="append")
             else:
-                parser.add_argument(*each.flags, dest=dest)
+                _add(parser, each.flags, dest, each.kind)
         read, self.left = parser.parse_known_args(self.left)
         for dest, each in wanted.items():
             value = vars(read).get(dest) or None if each.many else vars(read).get(dest)
@@ -160,7 +218,42 @@ class Arguments:
     def end(self, who: str) -> None:
         """Nothing comes after this: what is left is an error."""
         if left := [*self.left, *self._literal]:
-            raise Invalid(f"{who} doesn't take {' '.join(left)}")
+            raise Invalid(f"{who} doesn't take {without_values(left)}")
+
+
+def without_values(words: Iterable[str]) -> str:
+    """``words`` to say that they are wrong. From the first flag on it has the flags
+    alone, since what comes after one that is mistyped can be a secret."""
+    said, after = [], False
+    for word in words:
+        is_flag = re.match(r"-[^\d\s]", word) is not None
+        after = after or is_flag
+        if is_flag:  # one letter has its value right behind it
+            word = re.split(r"[=\s]", word)[0]
+            said.append(word if word.startswith("--") else word[:2])
+        elif not after:
+            said.append(word)
+    return " ".join(said)
+
+
+def _parser(who: str) -> _Parser:
+    return _Parser(
+        prog=who,
+        add_help=False,
+        allow_abbrev=False,
+        argument_default=argparse.SUPPRESS,
+    )
+
+
+_ACTIONS: dict[str, Any] = {
+    "switch": argparse.BooleanOptionalAction,
+    "repeated": "append",
+    "value": "store",
+}
+
+
+def _add(parser: _Parser, flags: Iterable[str], dest: str, kind: str) -> None:
+    parser.add_argument(*flags, dest=dest, action=_ACTIONS[kind])
 
 
 def _key(who: str, each: Input) -> str:

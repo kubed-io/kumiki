@@ -8,7 +8,7 @@ import sys
 import typing
 from typing import Any
 
-from .symbols import is_host, is_union, name_of
+from .symbols import by_name, is_asked, is_host, is_union, name_of
 
 TRAITS = "__kubed_traits__"  # on a class: those that it has
 
@@ -114,7 +114,10 @@ def _parameters(factory: Any) -> list[inspect.Parameter]:
     except ValueError:  # a builtin with no signature takes nothing from us
         return []
     namespace = _globals_of(factory)
-    found = [p.replace(annotation=_evaluated(p.annotation, namespace)) for p in found]
+    found = [
+        p.replace(annotation=by_name(_evaluated(p.annotation, namespace), p.name))
+        for p in found
+    ]
     return found + _kits(factory) if inspect.isclass(factory) else found
 
 
@@ -130,6 +133,9 @@ def _evaluated(annotation: Any, namespace: dict[str, Any]) -> Any:
         annotation = annotation.__forward_arg__
     if isinstance(annotation, str):
         annotation = eval(annotation, namespace)
+    if is_asked(annotation) and isinstance(annotation.__origin__, typing.ForwardRef):
+        read = _evaluated(annotation.__origin__, namespace)
+        annotation = typing.Annotated[(read, *annotation.__metadata__)]
     held = typing.get_args(annotation) if is_union(annotation) else ()
     if any(isinstance(each, typing.ForwardRef) for each in held):  # Optional["Redis"]
         read = tuple(_evaluated(each, namespace) for each in held)

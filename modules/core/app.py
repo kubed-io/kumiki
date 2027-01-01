@@ -35,7 +35,7 @@ from .errors import Invalid, KubedError, Missing, SetupError, in_full, known, mo
 from .interfaces import Server
 from .plugins import Plugins
 from .registry import registry
-from .registry.inputs import Arguments
+from .registry.inputs import Arguments, without_values
 from .registry.plugin import Plugin
 from .registry.running import (
     Command,
@@ -265,14 +265,17 @@ class App:
 
     async def _running(self, words: tuple[str, ...], given: dict[str, Any]) -> int:
         box, failed = self.container, None
+        line = Arguments(words)
+        box.meanings.keys.take(line)  # they may stand before the command's name
         names = list(dict.fromkeys(n.partition(" ")[0] for n in box.names(Command)))
-        name = words[0] if words else ""
+        name = line.left.pop(0) if line.left else line.word()
         if name not in names:
             was, name = name, box.meanings.followed(Command, name)
             if name == was:
                 has = ", ".join(names) or "none"
-                raise Missing(f"there is no command {name!r}: it has {has}")
-        box.values[Arguments] = Arguments(words[1:])
+                said = without_values([name])
+                raise Missing(f"there is no command {said!r}: it has {has}")
+        box.values[Arguments] = line
         try:
             async with box.in_call():
                 try:
@@ -289,6 +292,8 @@ class App:
             also(error)  # from closing what the command had
         else:
             return _exit_code(result)
+        finally:
+            box.warn_of_the_file()
         raise failed
 
 

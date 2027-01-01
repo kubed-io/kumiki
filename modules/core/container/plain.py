@@ -53,6 +53,8 @@ def why_not(
     register = f"Register {name} with @provide"
     if is_kit(cls):
         register = "Give it a default, or make it an input with Field(...)"
+    if key := meanings.keys.of_type(cls):
+        return f"{name} is a config key. Ask for it as {key}: Property[{name}]"
     if kind := _kind(cls):
         return f"{name} is {kind}. Register what gives it with @provide"
     if (symbol := meanings.registered_as(cls)) is not None:

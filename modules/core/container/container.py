@@ -50,6 +50,7 @@ from ..registry.annotations import _parameters, is_kit, takes_the_rest
 from ..registry.changes import Change
 from ..registry.hooks import Hook, check_called_once, check_moment
 from ..registry.inputs import Arguments, input_of, inputs_of
+from ..registry.keys import KeyFile
 from ..registry.named import Named
 from ..registry.plugin import BRINGING
 from ..registry.symbols import (
@@ -57,7 +58,9 @@ from ..registry.symbols import (
     SINGLETON,
     TRANSIENT,
     Label,
+    Property,
     Recipe,
+    is_asked,
     label_of,
     name_of,
     need_of,
@@ -438,7 +441,14 @@ class Container(_Keeper):
         key: Any = kind if label is None else Annotated[kind, Label(label)]
         building = _BUILD.get()
         asker = building.meaning.recipe.factory if building else None
+        if is_asked(key) and label_of(key) is not None:
+            self.meanings.keys.check(key, asker)
         return await self.resolve(key, (), asker)
+
+    def warn_of_the_file(self) -> None:
+        """Says which names in the config file are no key, if it was read."""
+        if (file := self.built.get(KeyFile)) is not None:
+            self.meanings.keys.warn(file)
 
     def names(self, kind: Any) -> list[str]:
         """The labels that there are of ``kind``. Loads nothing."""
@@ -686,6 +696,8 @@ class Container(_Keeper):
                 # and never the parameter's default (RULE-27).
                 need = wanted
             if need is not None:
+                if type_of(wanted) is Property:
+                    self.meanings.keys.check(parameter.annotation, factory)
                 yield parameter.name, need
             elif parameter.default is parameter.empty:
                 if optional:
@@ -715,6 +727,8 @@ class Container(_Keeper):
         for name, wanted in self._asked(factory, meaning):
             if wanted is None:
                 kwargs[name] = None
+            elif wanted is registry.THE_CONTAINER:
+                kwargs[name] = self
             elif is_kit(wanted):
                 kwargs[name] = wanted(**self._arguments_now(wanted, path))
             elif not isinstance(wanted, Meaning):

@@ -11,7 +11,7 @@ import sys
 from typing import Annotated, Any
 
 from .registry import Recorded
-from .symbols import Label, label_of, name_of, symbol_of
+from .symbols import Label, Property, label_of, name_of, symbol_of
 
 
 class Change(Recorded):
@@ -87,4 +87,7 @@ def _check(kind: Any, name: str) -> None:
 
 
 def _labelled(kind: Any, label: str | None) -> Any:
-    return symbol_of(kind if label is None else Annotated[kind, Label(label)])
+    symbol = symbol_of(kind if label is None else Annotated[kind, Label(label)])
+    if symbol is Property:
+        raise TypeError("a config key is only ever asked for by its name")
+    return symbol

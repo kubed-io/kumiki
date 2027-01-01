@@ -121,6 +121,7 @@ class Command:
         and an error when some of it is wrong or something is left."""
         box = self._container
         line = box.values.get(Arguments) or Arguments()
+        box.meanings.keys.take(line)  # a plugin that came since can have more
         left = [each for each in parameters if each.name not in given]
         needs = [need_of(each.annotation)[0] for each in left]
         for who, inputs in box.meanings.takers(self._builds, needs):
@@ -133,6 +134,9 @@ class Command:
         """What it gives. While one that isn't async runs, nothing else does, so a
         signal has to break into it."""
         box = self._container
+        if (line := box.values.get(Arguments)) and not self._stands_in:
+            line.running = True
+            box.warn_of_the_file()
         function = await self._bind() if self._bind else self.function
         kwargs = await box._arguments(
             function, (), box._refuse_session, given=given, who=self.name

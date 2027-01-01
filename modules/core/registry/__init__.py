@@ -5,10 +5,20 @@ from __future__ import annotations
 from .changes import move, remove
 from .hooks import hook
 from .inputs import Arguments
+from .keys import config, key
 from .plugin import Plugin
 from .registry import Classifier, provide, wrap
 from .running import Command, after, before, command, commands, worker
-from .symbols import SESSION, SINGLETON, TRANSIENT, Host, Label, Recipe, name_of
+from .symbols import (
+    SESSION,
+    SINGLETON,
+    TRANSIENT,
+    Host,
+    Label,
+    Property,
+    Recipe,
+    name_of,
+)
 from .traits import trait_of, traits
 
 __all__ = [
@@ -21,12 +31,15 @@ __all__ = [
     "Host",
     "Label",
     "Plugin",
+    "Property",
     "Recipe",
     "after",
     "before",
     "command",
     "commands",
+    "config",
     "hook",
+    "key",
     "move",
     "name_of",
     "provide",

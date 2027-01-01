@@ -5,7 +5,7 @@ from __future__ import annotations
 from importlib.metadata import version
 
 from .errors import ConfigError
-from .keys import Flag, Found, Key, keys_schema
+from .keys import Flag, Found, Key, Setting, keys_schema
 from .references import Resolver
 from .schema import config_schema
 from .sections import Config, Field, NoDecode, config
@@ -23,6 +23,7 @@ __all__ = [
     "Key",
     "NoDecode",
     "Resolver",
+    "Setting",
     "Source",
     "config",
     "config_schema",

@@ -12,13 +12,13 @@ from ..errors.errors import ConfigError
 from ..loading.one_key import _load_key
 from ..references.resolver import Resolver
 from ..schema.keys import _schema_of_keys
-from ..sections.annotations import _is_switch, _model_typed
+from ..sections.annotations import _model_typed
 from ..sections.field import _UNSET, Field
-from ..sections.items import _Item
 from ..sections.section import _check_key
 from ..sources.file import ConfigFile
 from ..sources.source import Source
 from .composed import _composed
+from .settings import Setting, _settings_of
 
 
 class Flag(NamedTuple):
@@ -99,12 +99,17 @@ class Key:
         return f"Key({self.name!r}, {self.type!r})"  # never the default
 
     @property
+    def settings(self) -> tuple[Setting, ...]:
+        """Every part of this key that an env var or a flag sets. It reads no value."""
+        return _settings_of(self._composition.items)
+
+    @property
     def flags(self) -> tuple[Flag, ...]:
         """Every flag that sets a part of this key."""
         return tuple(
-            Flag(item.arg, _flag_kind(item), item.path, item.info.description)
-            for item in self._composition.items
-            if item.arg is not None
+            Flag(each.arg, each.kind, each.path, each.doc)
+            for each in self.settings
+            if each.arg is not None
         )
 
     def read(
@@ -150,12 +155,6 @@ class Key:
         whole = _schema_of_keys(self._composition)
         alone = whole["properties"][self.name]
         return {**alone, "$defs": whole["$defs"]} if "$defs" in whole else alone
-
-
-def _flag_kind(item: _Item) -> Literal["value", "switch", "repeated"]:
-    if item.takes == "array":
-        return "repeated"
-    return "switch" if _is_switch(item.info.annotation) else "value"
 
 
 def keys_schema(keys: Iterable[Key]) -> dict[str, Any]:

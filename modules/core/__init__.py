@@ -11,6 +11,8 @@ from importlib.metadata import version
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from kubed.config import Config, Field
+
     from .app import (
         App,
         CommandEnded,
@@ -40,12 +42,15 @@ if TYPE_CHECKING:
         Host,
         Label,
         Plugin,
+        Property,
         Recipe,
         after,
         before,
         command,
         commands,
+        config,
         hook,
+        key,
         move,
         name_of,
         provide,
@@ -69,6 +74,7 @@ __all__ = [
     "Command",
     "CommandEnded",
     "CommandStarting",
+    "Config",
     "Conflict",
     "Connection",
     "ConnectionProvider",
@@ -76,6 +82,7 @@ __all__ = [
     "Container",
     "Denied",
     "Exit",
+    "Field",
     "Group",
     "Host",
     "Implementations",
@@ -85,6 +92,7 @@ __all__ = [
     "NotFound",
     "Plugin",
     "Plugins",
+    "Property",
     "Recipe",
     "RoundEnded",
     "RoundStarting",
@@ -96,7 +104,9 @@ __all__ = [
     "before",
     "command",
     "commands",
+    "config",
     "hook",
+    "key",
     "known",
     "move",
     "name_of",
@@ -130,13 +140,16 @@ _HOMES = {
     **dict.fromkeys(("Container", "Stopping"), "container"),
     **dict.fromkeys(("Group", "Implementations"), "extensions"),
     **dict.fromkeys(("Connection", "ConnectionProvider", "Connections"), "resources"),
+    **dict.fromkeys(("Config", "Field"), "kubed.config"),
 }
 
 
 def __getattr__(name: str):
     if name not in _HOMES:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    value = getattr(import_module(f".{_HOMES[name]}", __name__), name)
+    home = _HOMES[name]
+    home = home if home.startswith("kubed.") else f"{__name__}.{home}"
+    value = getattr(import_module(home), name)
     globals()[name] = value
     return value
 

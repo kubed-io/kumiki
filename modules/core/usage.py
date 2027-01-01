@@ -27,8 +27,9 @@ async def usage(
     for that command, and isn't looked at.
     """
     line, path, name = Arguments(list(words)), [], ""
-    names = container.names(Command)
+    names, keys = container.names(Command), container.meanings.keys
     while True:
+        keys.lift(line)  # wherever they stand. A command may have brought more
         if path:
             for _, inputs in path[-1].takes():
                 line.read(name, [each for each in inputs if each.flags])
@@ -44,7 +45,7 @@ async def usage(
     lost = word if word and below and not takes_it else None
     full = {word: f"{name} {word}".strip() for word in below}
     commands = [(word, await _summary(container, full[word])) for word in below]
-    return "\n".join(_said(program, name, path, commands)), lost
+    return "\n".join(_said(program, name, path, commands, keys.inputs())), lost
 
 
 async def _summary(container: Any, name: str) -> str:
@@ -65,7 +66,11 @@ def _next_words(names: Iterable[str], name: str) -> list[str]:
 
 
 def _said(
-    program: str, name: str, path: list[Command], commands: list[tuple[str, str]]
+    program: str,
+    name: str,
+    path: list[Command],
+    commands: list[tuple[str, str]],
+    of_keys: list[Input],
 ) -> Iterator[str]:
     leaf = path[-1] if path else None
     own = leaf.own_inputs() if leaf else []
@@ -75,9 +80,10 @@ def _said(
     shared = [each for flags, each in every.items() if flags not in mine]
     places = [each for each in own if not each.flags]
     flags = [each for each in own if each.flags]
+    everywhere = [each for each in of_keys if each.flags not in every]
     usual = [each.said + ("..." if each.many else "") for each in places]
     rest = ["<command>"] if commands else []
-    ends = ["[flags]"] if flags or shared else []
+    ends = ["[flags]"] if flags or shared or everywhere else []
     yield " ".join(["usage:", program, *name.split(), *usual, *rest, *ends])
     if leaf and leaf.doc:
         yield f"\n{leaf.doc}"
@@ -85,6 +91,7 @@ def _said(
     yield from _table("arguments", map(_row, places))
     yield from _table("flags", map(_row, flags))
     yield from _table("shared flags", map(_row, shared))
+    yield from _table("global flags", map(_row, everywhere))
 
 
 def _table(title: str, rows: Iterable[tuple[str, str]]) -> Iterator[str]:
@@ -109,9 +116,12 @@ def _row(each: Input) -> tuple[str, str]:
         notes.append(f"env {each.env}")
     if each.default is inspect.Parameter.empty:
         notes.append("required")
-    elif each.default not in (None, True, False, "", [], (), {}):
+    elif not (isinstance(each.default, bool) or each.default in _NOTHING):
         notes.append(f"default {getattr(each.default, 'value', each.default)}")
     return name, " ".join([each.doc, f"[{', '.join(notes)}]" if notes else ""]).strip()
+
+
+_NOTHING = (None, "", [], (), {}, set(), frozenset())
 
 
 def _kind(shape: Any) -> str:
@@ -122,5 +132,7 @@ def _kind(shape: Any) -> str:
         return "|".join(str(each.value) for each in shape)
     if typing.get_origin(shape) in (list, tuple, set):
         return f"{_kind(next(iter(typing.get_args(shape)), str))}..."
+    if hasattr(shape, "get_secret_value"):
+        return "SECRET"
     plain = {str: "TEXT", int: "NUMBER", float: "NUMBER"}
     return plain.get(shape, getattr(shape, "__name__", "VALUE").upper())

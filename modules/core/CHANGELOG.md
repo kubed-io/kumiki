@@ -21,6 +21,12 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Replace what a plugin registers with your app's own, whichever is loaded first: `Container(app="my_app")`.
 - Do without what a plugin or the core brings, or call it something else: `remove(Redis)`, `remove(Command, "serve")`, `move(Command, "serve", "run")`. It holds whenever the plugin is loaded, and whoever asks by the old label gets the same thing. `container.remove` and `container.move` are for one app alone.
 - Load plugins with your app. A package lists its `Plugin` in `plugins.kubed.io`, and `App` loads all that are installed before the first command. Nothing is built for it. With `App(autoload=False)`, load one by name or by class: `app.load("broker")`, `app.load(OurPlugin)`. Anything can decide, by needing `Plugins`.
+- Declare a key of your app's config with `key("description", str, "nothing yet")`, or a class of them with `@config("rabbitmq")`. Each is set by the config file, an env var or a flag, and a plugin's are there once it is loaded.
+- Ask for a key by the parameter's name: `description: Property[str]`, which a type checker sees as a `str`. It is read and checked when it is asked for, once in a run. `container.names(Property)` lists them all and reads none.
+- Put the flag of a key anywhere in the line: `app --description x show` and `app show --description x`. Name the config file with `--config-file` or `CONFIG_FILE`. A name in it that no key has is a warning.
+- Set a key from code, over every source, with `container.provide(Annotated[Property, Label("description")], "x")`, and take away or rename a plugin's with `remove(Property, "rabbitmq")` and `move(Property, "rabbitmq", "broker")`.
+- See which value of the config is wrong and where it came from, in one line that never shows the value. It is a `SetupError`, so the app ends with 2.
+- See the keys' flags under "global flags" in every `--help`, with their docs, env vars and defaults, and never the default of a secret.
 - Import a plugin's modules without loading it. What they register counts once the plugin is loaded, and only in the app that loaded it.
 - Give a plugin a lifecycle: `on_load()`, and methods with `@before("serve")`, `@after()` or `@hook(Stopping)`. Its methods with `@provide` make things for the app that loaded it.
 - Do something before or after a command, whoever wrote it: `@before("serve")`, `@after(deploy)`, or `@before()` for every one. An app that wants phases makes them of commands: `app.run("init")`, then `app.run("start")`.
@@ -60,6 +66,8 @@ All notable changes to `kubed-core` are listed here, in the format of
 ### Fixed
 
 - A session isn't closed by its `ttl` while a call still uses it.
+- A flag that is mistyped is named without what comes after it, which could be a secret.
+- `Container.build_now` hands a factory of the core the container itself.
 - Two tasks that ask for two things that need each other get the error that names the loop. They waited forever.
 - Closing the container goes on when a session fails to close, and ends a build that is under way.
 - Two threads that build with `build_now` at once get the same singleton, and it is built without the context of whoever asked.

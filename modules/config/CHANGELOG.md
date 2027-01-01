@@ -12,6 +12,6 @@ All notable changes to `kubed-config` are listed here, in the format of
 ## [Unreleased]
 
 - Declare typed config sections with `@config` and `Field`, and write their JSON Schema with `config_schema`.
-- Read one top-level key by itself with `Key`, from its default, a `ConfigFile`, its env vars and its flags. A setting that states no name gets one from its place, such as `REDIS_URL`.
+- Read one top-level key by itself with `Key`, from its default, a `ConfigFile`, its env vars and its flags. A setting that states no name gets one from its place, such as `REDIS_URL`. `Key.settings` lists the env var, the flag, the type and the default of each part, and never the default of a secret.
 - Write the schema of many keys with `keys_schema`, and find the names in a file that no key has with `unknown_keys`.
 - Bring your own reference schemes, such as `op://`, with `Resolver`.
