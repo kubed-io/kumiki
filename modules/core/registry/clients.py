@@ -55,7 +55,7 @@ def client(
     a client. One is shared by all who ask for it.
 
         @client(start="connect", stop="aclose")
-        def broker(broker: Property[BrokerConfig]) -> Broker:
+        def broker(broker: BrokerSettings) -> Broker:
             return Broker(broker.url)
 
     Its name is the function's, or the one that is given: ``@client("broker")``.

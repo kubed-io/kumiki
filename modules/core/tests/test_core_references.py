@@ -18,9 +18,9 @@ from kubed.core import (
     KubedError,
     Label,
     NotFound,
-    Property,
     Reference,
     References,
+    Setting,
     Unavailable,
     known,
     reference,
@@ -49,9 +49,9 @@ OP = (
 import asyncio
 class Plug(KubedModule): ...
 VAULT = {"op://v/a": "s3cret-a", "op://v/b": "s3cret-b"}
-@config("onepassword")
-class OpConfig(Config):
-    token: SecretStr = SecretStr("t0ken")
+@setting("onepassword")
+class OpConfig:
+    token: SecretStr = setting(default=SecretStr("t0ken"))
 class OnePassword:
     def __init__(self, token): self.token = token
     async def read(self, uri):
@@ -61,7 +61,7 @@ class OnePassword:
         if isinstance(VAULT[uri], Exception): raise VAULT[uri]
         return VAULT[uri]
 @provide
-async def connect(onepassword: Property[OpConfig]) -> OnePassword:
+async def connect(onepassword: OpConfig) -> OnePassword:
     await asyncio.sleep(0)
     SEEN.append("signed in")
     return OnePassword(onepassword.token.get_secret_value())
@@ -72,13 +72,13 @@ async def op(uri: str, client: OnePassword) -> str: return await client.read(uri
 DB = (
     MORE
     + """
-@config("db")
-class Db(Config):
-    user: str = "me"
-    password: SecretStr = SecretStr("")
-    other: SecretStr | None = None
-    port: int = Field(1, references=True)
-key("plain", str, "p")
+@setting("db")
+class Db:
+    user: str = setting(default="me")
+    password: SecretStr = setting(default=SecretStr(""))
+    other: SecretStr | None = setting(default=None)
+    port: int = setting(default=1, references=True)
+setting("plain", str, default="p")
 """
 )
 
@@ -120,7 +120,7 @@ def test_from_a_file_a_flag_and_an_env_var_in_a_whole_run(op, tmp_path, capsys):
     file = tmp_path / "config.yaml"
     file.write_text("db: {password: 'op://v/a', port: 'op://v/port'}")
     app, plug = op(
-        "@command\ndef show(db: Property[Db]):\n"
+        "@command\ndef show(db: Db):\n"
         "    return f'{db.password.get_secret_value()} {db.other.get_secret_value()} {db.port}'",
         DB_OTHER="env://WORD",
         WORD="w",
@@ -135,7 +135,7 @@ def test_from_a_file_a_flag_and_an_env_var_in_a_whole_run(op, tmp_path, capsys):
 
 async def test_each_reference_is_asked_for_once_and_the_client_is_shared(op):
     app, plug = op(
-        "key('many', list[SecretStr], [])\n",
+        "setting('many', list[SecretStr], default=[])\n",
         DB_PASSWORD="op://v/a",
         DB_OTHER="op://v/a",
         MANY='["op://v/b", "as it is"]',
@@ -168,8 +168,8 @@ async def test_what_can_answer(op, answer):
 
 async def test_plain_text_follows_when_it_says_so(op):
     app, _ = op(
-        "key('motto', Annotated[str, Field(references=True)], 'none')\n"
-        "def ask(motto: Property[str]): return motto",
+        "setting('motto', Annotated[str, Field(references=True)], default='none')\n"
+        "def ask(motto: Setting[str]): return motto",
         MOTTO="op://v/a",
     )
     import acme.main as main
@@ -179,7 +179,7 @@ async def test_plain_text_follows_when_it_says_so(op):
 
 def test_a_value_stays_for_as_long_as_the_app_is_there(op, capsys):
     app, plug = op(
-        "@command\ndef show(db: Property[Db]): return db.password.get_secret_value()",
+        "@command\ndef show(db: Db): return db.password.get_secret_value()",
         DB_PASSWORD="op://v/a",
     )
     app.run("show")
@@ -211,7 +211,7 @@ async def test_one_that_was_moved_answers_by_both_names(op):
     )
     with pytest.raises(Misconfigured, match=r"no item at onep://x"):
         await value(app, "db")
-    app.container.provide(Annotated[Property, Label("db")], None)  # not built, so free
+    app.container.provide(Annotated[Setting, Label("db")], None)  # not built, so free
     references = await app.container.get(References)
     assert await references.get("op://v/b") == "s3cret-b"
 
@@ -279,7 +279,7 @@ async def test_a_client_whose_own_key_needs_it(op, first):
         with pytest.raises(Miswired, match="is a cycle") as failed:
             await value(app, first)
     said = str(failed.value)
-    for step in ("the config key 'onepassword'", "labelled 'op'", "OnePassword"):
+    for step in ("the setting 'onepassword'", "labelled 'op'", "OnePassword"):
         assert step in said
     assert "for onepassword.token (env ONEPASSWORD_TOKEN)" in in_full(failed.value)
     assert plug.SEEN == []
@@ -287,11 +287,11 @@ async def test_a_client_whose_own_key_needs_it(op, first):
 
 async def test_two_that_need_each_other(op):
     other = """
-@config("vault")
-class VaultConfig(Config):
-    token: SecretStr = SecretStr("")
+@setting("vault")
+class VaultConfig:
+    token: SecretStr = setting(default=SecretStr(""))
 @reference("vault")
-def vault(uri, vault: Property[VaultConfig]): return "x"
+def vault(uri, vault: VaultConfig): return "x"
 """
     app, _ = op(
         other, ONEPASSWORD_TOKEN="vault://t", VAULT_TOKEN="op://v/a", DB_PASSWORD="x"
@@ -305,7 +305,7 @@ def vault(uri, vault: Property[VaultConfig]): return "x"
 async def test_who_answers_asks_by_hand_for_the_key_itself(op):
     plug = (
         "class Plug(KubedModule): ...\n@reference('op')\nasync def op(uri, box: Container):\n"
-        "    return (await box.get(Property, 'db')).user"
+        "    return (await box.get(Setting, 'db')).user"
     )
     app, _ = op(plug=MORE + plug, DB_PASSWORD="op://v/a")
     async with asyncio.timeout(5):
@@ -344,7 +344,7 @@ async def test_a_kind_stays_what_it_is(op):
         await value(app, "db")
     assert in_full(failed.value) == (
         "it is down; example.com; for db.password (env DB_PASSWORD): op://v/a; "
-        "while building the config key 'db'"
+        "while building the setting 'db'"
     )
     assert down.detail == "example.com"  # it may be somebody else's too
 
@@ -382,14 +382,13 @@ async def test_credentials_in_a_reference_are_masked(op):
 
 async def test_build_now_says_that_it_cannot(op):
     app, _ = op(
-        "def ask(db: Property[Db]): return db\n"
-        "def easy(plain: Property[str]): return plain",
+        "def ask(db: Db): return db\ndef easy(plain: Setting[str]): return plain",
         DB_PASSWORD="op://v/a",
     )
     import acme.main as main
 
     assert app.container.build_now(main.easy) == "p"
-    with pytest.raises(Missing, match="config key 'db' needs the event loop"):
+    with pytest.raises(Missing, match="setting 'db' needs the event loop"):
         app.container.build_now(main.ask)
     db = await value(app, "db")
     assert app.container.build_now(main.ask) is db
@@ -399,7 +398,7 @@ def test_a_worker_waits_for_one_that_is_down(op, caplog):
     """RULE-61: what is out of reach at the start may come."""
     app, _ = op(
         "from kubed.core import Run, Workers, worker\n"
-        "@worker(every=0.01)\ndef work(app: Run, db: Property[Db]):\n"
+        "@worker(every=0.01)\ndef work(app: Run, db: Db):\n"
         "    SEEN.append(db.password.get_secret_value())\n    app.stop()\n"
         "@command\nasync def go(workers: Workers): await workers.run()",
         plug=OP.replace(
@@ -421,44 +420,45 @@ def test_a_worker_waits_for_one_that_is_down(op, caplog):
 
 async def test_a_secret_can_be_asked_again(op):
     app, plug = op(DB_PASSWORD="op://v/a", DB_OTHER="env://WORD", WORD="one")
-    db, references = await value(app, "db"), await app.container.get(References)
+    db = await app.container.get(Setting, "db")
+    held = db.value.password
     plug.VAULT["op://v/a"] = "changed"
-    assert db.password.get_secret_value() == "s3cret-a"  # by itself nothing reloads
-    assert await references.again(db.password) == "changed"
-    assert db.password.get_secret_value() == "changed"
-    assert (await value(app, "db")) is db
-    assert await references.again(db.other) == "one"
-    assert await references.again(SecretStr("as it is")) == "as it is"
+    assert held.get_secret_value() == "s3cret-a"  # by itself nothing reloads
+    assert await db.resolve() is db.value is await value(app, "db")
+    assert db.value.password is held and held.get_secret_value() == "changed"
+    assert db.value.other.get_secret_value() == "one"
     assert plug.SEEN == ["signed in", "op://v/a", "op://v/a"]
 
 
 async def test_bytes_stay_bytes(op):
-    app, _ = op("key('raw', SecretBytes)", RAW="op://v/a")
-    references = await app.container.get(References)
-    assert await references.again(await value(app, "raw")) == b"s3cret-a"
+    app, _ = op("setting('raw', SecretBytes)", RAW="op://v/a")
+    raw = await app.container.get(Setting, "raw")
+    assert (await raw.resolve()).get_secret_value() == b"s3cret-a"
 
 
 async def test_what_is_gone_when_it_is_asked_again(op):
     app, plug = op(DB_PASSWORD="op://v/a")
-    db, references = await value(app, "db"), await app.container.get(References)
+    db = await app.container.get(Setting, "db")
     plug.VAULT["op://v/a"] = Unavailable("down")
     with pytest.raises(Unavailable):
-        await references.again(db.password)
-    assert db.password.get_secret_value() == "s3cret-a"  # the last one still holds
+        await db.resolve()
+    secret = db.value.password
+    assert secret.get_secret_value() == "s3cret-a"  # the last one still holds
     del plug.VAULT["op://v/a"]
     with pytest.raises(Misconfigured, match=r"db.password \(env DB_PASSWORD\): no it"):
-        await references.again(db.password)
+        await db.resolve()
 
 
 async def test_one_that_may_be_missing(op):
     app, plug = op(
-        "@config('may')\nclass May(Config):\n"
-        "    word: SecretStr | None = Field(None, references='optional')",
+        "@setting('may')\nclass May:\n"
+        "    word: SecretStr | None = setting(default=None, references='optional')",
         MAY_WORD="op://v/new",
     )
-    may, references = await value(app, "may"), await app.container.get(References)
+    may = await app.container.get(Setting, "may")
+    await may.resolve()  # which is still no error
     plug.VAULT["op://v/new"] = "here"
-    assert await references.again(may.word) == "here"
+    assert (await may.resolve()).word.get_secret_value() == "here"
 
 
 # --- Asking by the URI --------------------------------------------------------------------

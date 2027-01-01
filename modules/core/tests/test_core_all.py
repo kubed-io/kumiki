@@ -18,8 +18,8 @@ from kubed.core import (
     Client,
     Container,
     Label,
-    Property,
     Recipe,
+    Setting,
 )
 from kubed.core.errors import Missing, Miswired, Unavailable
 
@@ -232,7 +232,7 @@ async def test_the_error_says_why_there_is_none():
 
 
 async def test_no_key_of_the_config_is_meant():
-    for kind in (Property, Property[int]):
+    for kind in (Setting, Setting[int]):
         assert not Container().needs_of(asking(dict[str, kind]))
 
 
@@ -347,9 +347,9 @@ SEEN = []
 class Redis:
     def __init__(self, url): self.url = url
 class Plug(KubedModule): ...
-key("url", str, "url")
+setting("url", str, default="url")
 @client(ping=lambda it: None)
-def redis(url: Property[str]) -> Redis: return Redis(url)
+def redis(url: Setting[str]) -> Redis: return Redis(url)
 """
 ALL = "@each(Redis)\ndef several(): SEEN.append(1); return {'a': 'url-a', 'b': 'url-b'}"
 
@@ -388,7 +388,7 @@ async def test_those_of_an_each(app):
 @pytest.mark.parametrize("default", ["", ", default='a'"])
 async def test_the_one_that_says_how_is_none_of_them(app, default):
     app, module = app(
-        "remove(Property, 'url')\n" + ALL.replace("Redis)", f"Redis{default})")
+        "remove(Setting, 'url')\n" + ALL.replace("Redis)", f"Redis{default})")
     )
     assert list(await app.container.get_all(module.Redis)) == ["a", "b"]
 

@@ -90,7 +90,7 @@ WAYS = {
 @pytest.mark.parametrize("source", WAYS.values(), ids=WAYS)
 async def test_it_is_a_command_whatever_put_its_class_there(make, source):
     app, _ = make(source)
-    assert app.container.names(Command) == ["schema", "go"]
+    assert app.container.names(Command) == ["schema", "validate", "go"]
     assert not app.container.built
     assert await call(app, "go", word="off") == "go off with Db"
 
@@ -115,9 +115,9 @@ async def test_a_module_counts_once_it_is_loaded(make, written):
         """,
     )
     app, _ = make("")
-    assert app.container.names(Command) == ["schema"]
+    assert app.container.names(Command) == ["schema", "validate"]
     app.load(plug.Plug)
-    assert app.container.names(Command) == ["schema", "sync"]
+    assert app.container.names(Command) == ["schema", "validate", "sync"]
     assert await call(app, "sync") == "Plug"
     assert await use(app, written.load("toolkit", LIBRARY), it="x") == ("x", "Plug")
 
@@ -319,7 +319,7 @@ async def test_it_is_removed_and_moved_as_anything_is(make, written):
 def test_they_go_when_their_class_is_removed(make, written):
     plug = written.load("plug.module", MODULE).Plug
     app, module = make("from plug.module import Broker\nremove(Broker)", plug)
-    assert app.container.names(Command) == ["schema"]
+    assert app.container.names(Command) == ["schema", "validate"]
     assert app.container.records(module.Tool) == []
 
 
@@ -411,7 +411,7 @@ def test_with_commands_a_method_has_one_name(make):
     app, _ = make(
         "@commands\n@service\nclass Flow:\n    @command\n    def go(self): ..."
     )
-    assert app.container.names(Command) == ["schema", "flow go", "flow"]
+    assert app.container.names(Command) == ["schema", "validate", "flow go", "flow"]
 
 
 def test_a_hook_can_mean_it_by_the_method(make):
@@ -447,7 +447,7 @@ def test_a_class_that_nothing_puts_there_is_named(make, capsys, caplog):
     source = "@worker\nasync def w(app: Run): app.stop(); await asyncio.sleep(9)\n"
     app, _ = make(RUN + source + FLOW)
     with pytest.raises(
-        KubedError, match=rf"no command 'go': it has schema, up\. .*{NEEDS}"
+        KubedError, match=rf"no command 'go': it has schema, validate, up\. .*{NEEDS}"
     ):
         app.run("go")
     assert app.run("--help") == 0

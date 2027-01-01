@@ -8,10 +8,10 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 import pytest
-from app_ends import again
+from app_ends import OURS, again
 from test_core_keys import HEAD, PAGE, RABBIT, make, nothing_set, value
 
-from kubed.core import App, ConfigService, Label, Property
+from kubed.core import App, ConfigService, Label, Setting
 from kubed.core.errors import Misconfigured, Missing, Miswired, TooLate
 
 pytestmark = pytest.mark.unit
@@ -19,24 +19,26 @@ pytestmark = pytest.mark.unit
 SOURCE = (
     PAGE
     + """
+from dataclasses import dataclass
 from pydantic import SecretStr
 from kubed.core import ConfigService, each, reference
-@config("server")
-class Server(Config):
-    host: str = "127.0.0.1"
-    port: int = 80
-key("only", str, env=False, arg=False, file=False)
-key("flag", str, "x", env=False, file=False)
-key("rabbits", dict[str, Server], {})
-key("token", SecretStr, SecretStr(""))
+@setting("server")
+@dataclass
+class Server:
+    host: str = setting(default="127.0.0.1")
+    port: int = setting(default=80)
+setting("only", str, env=False, arg=False, file=False)
+setting("flag", str, default="x", env=False, file=False)
+setting("rabbits", dict[str, Server], default={})
+setting("token", SecretStr, default=SecretStr(""))
 class Connection:
     def __init__(self, server): self.server = server
 @provide
-def connection(server: Property[Server]) -> Connection: return Connection(server)
+def connection(server: Server) -> Connection: return Connection(server)
 @command
-def show(server: Property[Server], description: Property[str]): return f"{description} {server.host}:{server.port}"
+def show(server: Server, description: Setting[str]): return f"{description} {server.host}:{server.port}"
 @command
-def need(only: Property[str], flag: Property[str]): return f"{only} {flag}"
+def need(only: Setting[str], flag: Setting[str]): return f"{only} {flag}"
 """
 )
 
@@ -100,14 +102,16 @@ def test_one_that_only_code_sets(app, said, monkeypatch, tmp_path, caplog):
     monkeypatch.setenv("ONLY", "env")
     monkeypatch.setenv("FLAG", "env")
     for _ in range(2):
-        with pytest.raises(Misconfigured, match="only code sets it: it has to, before"):
+        with pytest.raises(
+            Misconfigured, match="only code can set it, and has to before"
+        ):
             _ = app.config.only
     app.config["only"] = "code"
     assert said(app, "need", "--flag", "line") == "code line"
     told = [each for each in caplog.messages if "c.yaml" in each]
     assert len(told) == 2
     assert "has 'only', 'flag', which the config file can't set" in told[0]
-    assert "has 'nope', and there is no such config key" in told[1]
+    assert "has 'nope', and there is no such setting" in told[1]
     with pytest.raises(Exception, match="doesn't take --only"):
         again(app).run("need", "--only", "x")
 
@@ -130,17 +134,17 @@ def test_what_is_off_is_not_in_help(app, said):
         ),
         ("server", 1, Misconfigured, "server (code)"),
         ("token", "op://s3cret", Misconfigured, "can't be a reference"),
-        ("nope.a", 1, Missing, "no config key 'nope' to set: the keys are"),
-        ("", 1, Missing, "no config key ''"),
+        ("nope.a", 1, Missing, "no setting 'nope' to set: the settings are"),
+        ("", 1, Missing, "no setting ''"),
         ("descripton", 1, Missing, "Is it 'description'? A new one"),
     ],
 )
 def test_what_can_not_be_set_says_so_at_once(app, path, value, kind, said):
-    before = app.container.names(Property)
+    before = app.container.names(Setting)
     with pytest.raises(kind) as failed:
         app.config[path] = value
     assert said in str(failed.value) and "s3cret" not in str(failed.value)
-    assert app.container.names(Property) == before
+    assert app.container.names(Setting) == before
     assert app.config.server.port == 80
 
 
@@ -152,7 +156,7 @@ def test_by_attribute_it_says_how(app):
 def test_the_settings_of_an_each(make):
     app, module = make(
         SOURCE
-        + "@each(Connection)\ndef rabbits(rabbits: Property[dict[str, Server]]): return rabbits"
+        + "@each(Connection)\ndef rabbits(rabbits: Setting[dict[str, Server]]): return rabbits"
     )
     app.config["rabbits"] = {"orders": {"port": 1}, "mail": module.Server(port=2)}
 
@@ -171,8 +175,8 @@ def test_what_wraps_a_key_has_what_code_set(make):
     app, _ = make(
         SOURCE
         + """
-@wrap(symbol=Annotated[Property, Label("description")])
-def louder(description: Annotated[Property[str], Label("description")]): return description.upper()
+@wrap(symbol=Annotated[Setting, Label("description")])
+def louder(description: Annotated[Setting[str], Label("description")]): return description.value.upper()
 """
     )
     app.config["description"] = "x"
@@ -182,7 +186,7 @@ def louder(description: Annotated[Property[str], Label("description")]): return 
 
 
 def test_a_key_that_was_moved(make):
-    app, _ = make("move(Property, 'rabbitmq', 'broker')", plug=RABBIT)
+    app, _ = make("move(Setting, 'rabbitmq', 'broker')", plug=RABBIT)
     app.config["rabbitmq.url"] = "x"
     app.config["broker.size"] = 1
     assert (app.config.broker.url, app.config.broker.size) == ("x", 1)
@@ -212,7 +216,7 @@ def test_two_apps_have_their_own(app):
 
 
 def test_what_code_had_put_there_as_a_thing(app):
-    symbol = Annotated[Property, Label("description")]
+    symbol = Annotated[Setting, Label("description")]
     app.container.provide(symbol, "provided")
     app.config["description"] = "set"
     assert app.config.description == "set"
@@ -224,7 +228,6 @@ def test_what_code_had_put_there_as_a_thing(app):
 
 
 def test_the_level_of_the_log(make, capsys, monkeypatch):
-    from kubed.core.logs.key import OURS
     from kubed.core.registry import registry
 
     monkeypatch.setattr(registry, "CLASSIFIERS", [*registry.CLASSIFIERS, OURS])
@@ -257,7 +260,7 @@ async def test_a_new_name_is_a_key_that_code_alone_sets(
     (tmp_path / "c.yaml").write_text("greeting: file")
     monkeypatch.setenv("CONFIG_FILE", str(tmp_path / "c.yaml"))
     monkeypatch.setenv("GREETING", "env")
-    app, module = make(SOURCE + "def greet(greeting: Property[str]): return greeting")
+    app, module = make(SOURCE + "def greet(greeting: Setting[str]): return greeting")
     config = await app.container.get(ConfigService)
     config.set("greeting", "hi")
     config.set("greeting", "hello")
@@ -301,7 +304,7 @@ def it(box: Container, config: ConfigService): return config.get_now("sizes")
     monkeypatch.setenv("ALL_SIZES", "[2, 3]")
     assert app.run("it") == 0
     assert app.config.sizes == [2, 3]
-    assert "sizes" not in other.container.names(Property)
+    assert "sizes" not in other.container.names(Setting)
     with pytest.raises(TooLate, match="'sizes' was read already"):
         app.run("it")
 
@@ -309,13 +312,13 @@ def it(box: Container, config: ConfigService): return config.get_now("sizes")
 async def test_it_is_as_one_at_the_top_of_a_file(app, monkeypatch):
     config = await app.container.get(ConfigService)
     config.register("region", str, doc="Where.", file=False)
-    with pytest.raises(Misconfigured, match=r"region .*from --region or REGION"):
+    with pytest.raises(Misconfigured, match=r"region isn't set: REGION or --region"):
         await config.get("region")
     assert "region" not in config.schema()["properties"]
     monkeypatch.setenv("REGION", "north")
-    assert await app.container.get(Property[str], "region") == "north"
+    assert await app.container.get(Setting[str], "region") == "north"
     with pytest.raises(Exception, match="asks for int"):
-        await app.container.get(Property[int], "region")
+        await app.container.get(Setting[int], "region")
     for name, kind in (("path", TypeError), ("help", ValueError), ("a.b", ValueError)):
         with pytest.raises(kind):
             config.register(name, str, "")
@@ -324,7 +327,7 @@ async def test_it_is_as_one_at_the_top_of_a_file(app, monkeypatch):
 def test_registering_one_that_is_there(app):
     config = app._the_config()
     with pytest.raises(
-        Missing, match="the app registers the config key 'description' twice"
+        Missing, match="the app registers the setting 'description' twice"
     ):
         config.register("description", int, 1)
     assert app.config.description == "nothing yet"
@@ -360,10 +363,10 @@ def test_its_flag_may_be_among_what_the_app_was_started_with(make):
 
 
 def test_key_within_a_function_says_what_to_use():
-    from kubed.core import key
+    from kubed.core import setting
 
     with pytest.raises(TypeError, match=r"There it is config.register\(...\)"):
-        key("x", str)
+        setting("x", str)
 
 
 # --- What needs logic of its own -----------------------------------------------------------
@@ -378,12 +381,12 @@ def test_a_function_gives_the_value_whatever_the_places_have(
     app, _ = make(
         SOURCE
         + """
-@provide(symbol=Annotated[Property, Label("rabbitmq")])
-async def mine(server: Property[Server]): return {"port": server.port}
-@provide(symbol=Annotated[Property, Label("date")])
+@provide(symbol=Annotated[Setting, Label("rabbitmq")])
+async def mine(server: Server): return {"port": server.port}
+@provide(symbol=Annotated[Setting, Label("date")])
 def date() -> str: return "today"
 @command
-def asks(rabbitmq: Property[dict], date: Property[str]): return f"{rabbitmq} {date}"
+def asks(rabbitmq: Setting[dict], date: Setting[str]): return f"{rabbitmq} {date}"
 """,
         plug=RABBIT,
     )

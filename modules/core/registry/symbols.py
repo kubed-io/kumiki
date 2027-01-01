@@ -8,7 +8,9 @@ import sys
 import types
 import typing
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Annotated, Any, TypeVar
+from typing import Annotated, Any, TypeVar
+
+from ..settings.held import Setting
 
 T = TypeVar("T")
 
@@ -45,58 +47,35 @@ class Label:
     name: str
 
 
-class _Asked:
-    """Marks a type that is asked of a key of the config, and isn't its symbol."""
-
-
-if TYPE_CHECKING:
-    Property = Annotated[T, _Asked()]
-else:
-
-    class Property:
-        """A top-level key of the config. Its name is the label.
-
-        A parameter asks for one by its own name, ``description: Property[str]``, or by
-        another, ``Annotated[Property[str], Label("description")]``. A type checker sees
-        what is in the brackets. ``Property`` alone is every key: ``names(Property)``.
-        """
-
-        def __class_getitem__(cls, kind: Any) -> Any:
-            return Annotated[kind, _Asked()]
-
-
 def is_asked(annotation: Any) -> bool:
-    """Whether it is a ``Property[...]``, and so needs the name of a key."""
-    extras = getattr(annotation, "__metadata__", None)
-    return bool(extras) and any(isinstance(extra, _Asked) for extra in extras)
+    """Whether it is a ``Setting[...]``, and so needs the name of one."""
+    bare = type_of(annotation)
+    return bare is Setting or typing.get_origin(bare) is Setting
 
 
 def by_name(annotation: Any, name: str) -> Any:
-    """``annotation`` of the parameter ``name``. A ``Property[...]`` in it gets that as
-    its label, unless it has one. What may be ``None`` is so on the outside."""
-    if isinstance(annotation, type):  # as most are, and every need of every call asks
-        return annotation
+    """``annotation`` of the parameter ``name``. A ``Setting[...]`` in it gets that as
+    its label, unless it has one."""
+    if isinstance(annotation, type) and annotation is not Setting:
+        return annotation  # as most are, and every need of every call asks
     alone = type_of(annotation) if not is_asked(annotation) else annotation
     parts = typing.get_args(alone) if is_union(alone) else (annotation,)
     if not any(map(is_asked, parts)):
         return annotation
     name = label_of(annotation) or name
-    given = []
-    for each in parts:
-        if is_asked(each) and label_of(each) is None:
-            each = Annotated[each, Label(name)]
-        given.append(each)
-        if is_asked(each) and types.NoneType in _held(type_of(each)):
-            given.append(None)
+    given = [
+        Annotated[each, Label(name)]
+        if is_asked(each) and label_of(each) is None
+        else each
+        for each in parts
+    ]
     return typing.Union[tuple(given)]  # noqa: UP007 - there is no other for a tuple
 
 
 def asked_of(annotation: Any) -> Any:
-    """The type that is asked of a key, by what ``by_name`` gives."""
-    if is_asked(annotation):
-        return type_of(annotation)
-    (asked,) = filter(is_asked, _held(annotation))
-    return typing.Union[type_of(asked), None]  # noqa: UP007 - it can be a string
+    """The type that is asked of a setting's value, by what ``by_name`` gives."""
+    asked = next(filter(is_asked, (annotation, *_held(annotation))))
+    return next(iter(typing.get_args(type_of(asked))), Any)
 
 
 def _held(annotation: Any) -> tuple[Any, ...]:
@@ -120,17 +99,15 @@ def symbol_of(annotation: Any) -> Any:
     """What an annotation asks for: its type, with its label when it has one. Whatever
     else ``Annotated`` holds is left out, so one symbol is always one key."""
     if not hasattr(annotation, "__metadata__"):
-        return annotation
+        return Setting if typing.get_origin(annotation) is Setting else annotation
     label = label_of(annotation)
-    bare = Property if is_asked(annotation) else type_of(annotation)
+    bare = Setting if is_asked(annotation) else type_of(annotation)
     return bare if label is None else Annotated[bare, Label(label)]
 
 
 def need_of(annotation: Any) -> tuple[Any, bool]:
     """The symbol that a parameter asks for, and whether it may be ``None`` (RULE-37).
     A union of two types is itself, since neither is what it asks for."""
-    if is_asked(annotation):
-        return symbol_of(annotation), False  # what ``by_name`` left here can't be None
     held = _held(type_of(annotation))
     real = [each for each in held if each is not types.NoneType]
     if len(real) != 1:
@@ -150,7 +127,7 @@ def all_of(annotation: Any) -> Any:
     if name is not str or is_asked(kind) or label_of(kind) is not None:
         return None
     kind = type_of(kind)
-    if kind in (Property, Any) or is_union(kind):
+    if kind in (Setting, Any) or is_union(kind):
         return None
     plain = isinstance(kind, type) and kind.__module__ == "builtins"
     return None if plain else kind
@@ -173,8 +150,8 @@ def label_of(symbol: Any) -> str | None:
 
 def name_of(key: Any) -> str:
     if (label := label_of(key)) is not None:
-        if type_of(symbol_of(key)) is Property:
-            return f"the config key {label!r}"
+        if is_asked(key):
+            return f"the setting {label!r}"
         return f"{name_of(type_of(key))} labelled {label!r}"
     if typing.get_origin(key) is not None:  # a subscripted key names its argument too
         return repr(key)

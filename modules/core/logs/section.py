@@ -1,94 +1,158 @@
-"""The section ``logging`` of the config."""
+"""The setting ``logging``, which every app has."""
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
-from typing import Annotated, Any
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import field_validator
-from pydantic_core import PydanticCustomError
+from ..errors import Misconfigured
+from ..registry.inputs import Arguments
+from ..registry.symbols import Recipe
+from ..settings.declared import (
+    Reading,
+    declared_by,
+    key_file,
+    symbol,
+)
+from ..settings.definition import setting
+from ..settings.held import Setting, value_of
 
-from kubed.config import Config, Field, NoDecode
+if TYPE_CHECKING:
+    from ..container import Container
 
-from .formats import Text
-from .key import FORMAT, LEVEL, LEVELS, Level, Setting
-
-
-def _as(one: Setting) -> Any:
-    return Field(one.default, doc=one.doc, env=one.env, arg=one.arg)
-
-
-class Logging(Config):
-    """What is logged, and how it looks.
-
-    An app that wants another default declares the section again:
-
-        @config("logging")
-        class Quieter(Logging):
-            level: Level = Field("WARNING", env="LOG_LEVEL", arg="--log-level")
-    """
-
-    level: Level = _as(LEVEL)
-    format: str = _as(FORMAT)
-    levels: Annotated[dict[str, Level], NoDecode] = _as(LEVELS)
-
-    @field_validator("level", mode="before")
-    @classmethod
-    def _in_any_case(cls, value: Any) -> Any:
-        return _upper(value)
-
-    @field_validator("format")
-    @classmethod
-    def _name_or_pattern(cls, value: str) -> str:
-        if value.lower() in ("text", "json"):
-            return value.lower()
-        try:
-            if "%(" not in value:
-                raise ValueError
-            logging.PercentStyle(value).validate()
-            Text(value).format(logging.makeLogRecord(_ANY))
-        except (ValueError, TypeError):
-            raise _wrong(
-                "it is neither text, json nor a pattern such as '%(name)s: %(message)s'"
-            ) from None
-        return value
-
-    @field_validator("levels", mode="before")
-    @classmethod
-    def _typed_by_a_person(cls, value: Any) -> Any:
-        if isinstance(value, str):
-            value = _read(value)
-        if not isinstance(value, dict):
-            return value
-        levels = {_strip(name): _upper(level) for name, level in value.items()}
-        if "" in levels:
-            raise _wrong("the name of a logger is missing")
-        return levels
+Level = Literal["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"]
 
 
-def _wrong(text: str) -> PydanticCustomError:
-    return PydanticCustomError("logging", text)  # type: ignore[arg-type]
+def _level(text: str) -> str:
+    return text.strip().upper()
 
 
-_ANY = {"msg": "", "levelname": "INFO", "name": "any"}
-
-
-def _read(text: str) -> Any:
+def _levels(text: str) -> Any:
     if text.lstrip().startswith("{"):
         try:
             return json.loads(text)
         except ValueError:
-            raise _wrong("it isn't valid JSON") from None
+            raise ValueError("it isn't valid JSON") from None
     pairs = [each.partition("=") for each in text.split(",") if each.strip()]
     if not all(sign for _, sign, _ in pairs):
-        raise _wrong("it is written as name=level,name=level, or as JSON")
+        raise ValueError("it is written as name=level,name=level, or as JSON")
     return {name: level for name, _, level in pairs}
 
 
-def _strip(value: Any) -> Any:
-    return value.strip() if isinstance(value, str) else value
+@setting("logging")
+class Logging:
+    """What is logged, and how it looks.
+
+    An app that wants another default says that: ``setting("logging.level",
+    default="WARNING")``.
+    """
+
+    level: Level = setting(
+        default="INFO",
+        doc="The level that everything is logged from.",
+        read=_level,
+        env="LOG_LEVEL",
+        arg="--log-level",
+    )
+    format: str = setting(
+        default="text",
+        doc="How a line looks: text, json, or a pattern with %(message)s in it.",
+        env="LOG_FORMAT",
+        arg="--log-format",
+    )
+    levels: dict[str, str] = setting(
+        default={},
+        doc="The level of single loggers, as in httpx=debug,acme=warning.",
+        read=_levels,
+        env="LOG_LEVELS",
+        arg="--log-levels",
+    )
+
+    def __init__(self) -> None:
+        self.format = _name_or_pattern(self.format)
+        self.levels = {n.strip(): _level(each) for n, each in self.levels.items()}
+        if "" in self.levels:
+            raise ValueError("levels: the name of a logger is missing")
+        known = ("CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG")
+        for name, level in self.levels.items():
+            if level not in known:
+                raise ValueError(
+                    f"levels: that of {name} is none of {', '.join(known)}"
+                )
 
 
-def _upper(value: Any) -> Any:
-    return value.strip().upper() if isinstance(value, str) else value
+def _name_or_pattern(value: str) -> str:
+    if value.lower() in ("text", "json"):
+        return value.lower()
+    from .formats import Text
+
+    try:
+        if "%(" not in value:
+            raise ValueError
+        logging.PercentStyle(value).validate()
+        Text(value).format(logging.makeLogRecord(_ANY))
+    except (ValueError, TypeError):
+        raise ValueError(
+            "format is neither text, json nor a pattern such as '%(name)s: %(message)s'"
+        ) from None
+    return value
+
+
+_ANY = {"msg": "", "levelname": "INFO", "name": "any"}
+
+NAME = "logging"
+SYMBOL: Any = symbol(NAME)
+
+
+def source_of(container: Container) -> Any:
+    """What the setting comes from by now: a value or a recipe, or None when the app or
+    a module took it away."""
+    if not container.meanings.has(SYMBOL):
+        return None
+    for given in (container.overrides, container.values):
+        if SYMBOL in given:
+            return given[SYMBOL]
+    meaning = container.meanings.of(SYMBOL)
+    return meaning and meaning.recipe
+
+
+def value_from(container: Container, source: Any, words: Sequence[str]) -> Any:
+    """What ``source`` gives for a run with ``words``.
+
+    It is read beside the container, which would keep it: a module that is loaded later
+    can still bring another.
+    """
+    if not isinstance(source, Recipe):
+        return value_of(source)
+    reading: Any = source.factory
+    if (declared := declared_by(source)) is None or _needs_something(reading):
+        return container.build_now(_giving)
+    settings, values = container.meanings.settings, container.values
+    settings.by_code.beside.add(declared)
+    line, was = Arguments(words), values.get(Arguments)
+    line.lift(settings.owned_by(settings.bound(declared)))
+    values[Arguments] = line
+    try:
+        found = reading(_box=container, _file=key_file(container))
+    finally:
+        values.pop(Arguments)
+        if was is not None:
+            values[Arguments] = was
+    if inspect.iscoroutine(found):
+        found.close()
+        raise Misconfigured(
+            f"{NAME} has a reference that something in the container answers, and what "
+            "is logged is known before that is built"
+        )
+    return found.value
+
+
+def _needs_something(reading: Reading) -> bool:
+    return len(reading.__signature__.parameters) > 2
+
+
+def _giving(logging: Setting[Any]) -> Any:
+    return logging.value

@@ -27,9 +27,9 @@ async def usage(
     for that command, and isn't looked at.
     """
     line, path, name = Arguments(list(words)), [], ""
-    names, keys = container.names(Command), container.meanings.keys
+    names, settings = container.names(Command), container.meanings.settings
     while True:
-        keys.lift(line)  # wherever they stand. A command may have brought more
+        settings.lift(line)  # wherever they stand. A command may have brought more
         if path:
             for _, inputs in path[-1].takes():
                 line.read(name, [each for each in inputs if each.flags])
@@ -45,21 +45,25 @@ async def usage(
     lost = word if word and below and not takes_it else None
     full = {word: f"{name} {word}".strip() for word in below}
     commands = [(word, await _summary(container, full[word])) for word in below]
-    places = [] if path else keys.inputs_by_word()
-    return "\n".join(_said(program, name, path, commands, keys.inputs(), places)), lost
+    places = [] if path else settings.inputs_by_word()
+    return "\n".join(
+        _said(program, name, path, commands, settings.inputs(), places)
+    ), lost
 
 
 def usage_of_the_app(container: Any, program: str, runs: Sequence[str]) -> str:
     """What an app can be started with whose main function says what is run: the words
-    and flags of its keys, and no flag of a command. It is called with what ``runs``
+    and flags of its settings, and no flag of a command. It is called with what ``runs``
     first, which says what the app does when no word of the line does."""
-    keys, names = container.meanings.keys, container.names(Command)
-    places, path, commands = keys.inputs_by_word(), [], []
+    settings, names = container.meanings.settings, container.names(Command)
+    places, path, commands = settings.inputs_by_word(), [], []
     if places:  # one of them may be the name of a command
         commands = [(n, _first(_get(container, n).doc)) for n in _next_words(names, "")]
     elif runs and runs[0] in names:
         path = [_get(container, runs[0])]
-    return "\n".join(_said(program, "", path, commands, keys.inputs(), places, True))
+    return "\n".join(
+        _said(program, "", path, commands, settings.inputs(), places, True)
+    )
 
 
 def _get(container: Any, name: str) -> Command:
@@ -88,20 +92,20 @@ def _said(
     name: str,
     path: list[Command],
     commands: list[tuple[str, str]],
-    of_keys: list[Input],
+    of_settings: list[Input],
     words: list[Input],
-    only_keys: bool = False,
+    only_settings: bool = False,
 ) -> Iterator[str]:
     leaf = path[-1] if path else None
-    own = leaf.own_inputs() if leaf and not only_keys else []
-    used = [] if only_keys else path
+    own = leaf.own_inputs() if leaf and not only_settings else []
+    used = [] if only_settings else path
     takes = [inputs for each in reversed(used) for _, inputs in each.takes()]
     every = {each.flags: each for inputs in takes for each in inputs if each.flags}
     mine = {each.flags for each in own}
     shared = [each for flags, each in every.items() if flags not in mine]
     places = [*words, *(each for each in own if not each.flags)]
     flags = [each for each in own if each.flags]
-    everywhere = [each for each in of_keys if each.flags not in every]
+    everywhere = [each for each in of_settings if each.flags not in every]
     typed = [each for each in places if each.line]  # and not by an env var alone
     usual = [each.said + ("..." if each.many else "") for each in typed]
     rest = ["<command>"] if commands and not words else []

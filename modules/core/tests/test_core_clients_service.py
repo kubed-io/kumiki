@@ -247,9 +247,9 @@ async def test_those_of_an_each(make):
             def __init__(self, url): self.url = url
             def start(self): SEEN.append(f"start {self.url}")
             def stop(self): SEEN.append(f"stop {self.url}")
-        key("url", str, "one")
+        setting("url", str, default="one")
         @client
-        def broker(url: Property[str]) -> Broker: return Broker(url)
+        def broker(url: Setting[str]) -> Broker: return Broker(url)
         @each(Broker)
         def brokers(): return {"a": "url-a", "b": "url-b"}
         """

@@ -15,6 +15,8 @@ from json import dumps
 from typing import Any
 from urllib.parse import quote
 
+from ..settings.held import Setting
+from ..settings.walk import secrets_in
 from .told import KEPT, Told, text_of
 
 MASK = "***"
@@ -53,8 +55,18 @@ def _pattern(text: str) -> str:
 KNOWN = _Known()
 
 
-def keep(value: Any) -> None:
-    """Takes the secrets that are in ``value``, a key of the config, at any depth."""
+def keep(value: Any, *, all_of_it: bool = False) -> None:
+    """Takes the secrets that are in ``value``, a setting or what one is, at any depth.
+    With ``all_of_it`` it is one as a whole, whatever its type is."""
+    hidden: list[Any] = [value] if all_of_it else []
+    if isinstance(value, Setting):
+        if value._about.sensitive is not False:
+            hidden += secrets_in(value.value, value._about.hidden)
+        value = value.value
+    for secret in hidden:
+        if not hasattr(secret, "get_secret_value"):
+            for each in _leaves(secret):
+                KNOWN.add(str(each))
     for secret in _secrets_in(value, set()):
         held = getattr(secret, "_held", None)
         if held is not None:  # it is read each time, so each text is heard of then

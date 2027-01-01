@@ -1,8 +1,8 @@
 """``AppArguments``: what an app was started with, whatever its commands are given.
 
-The flags of config keys among them count for the whole life of the app, and a word for
-the key that says which one it is: ``key("entrypoint", str, arg=1)``. Everything else is
-left, for the main function to hand to a command, or for nobody.
+The flags of settings among them count for the whole life of the app, and a word for
+the setting that says which one it is: ``setting("entrypoint", str, arg=1)``. Everything
+else is left, for the main function to hand to a command, or for nobody.
 """
 
 from __future__ import annotations
@@ -19,11 +19,11 @@ class AppArguments(Arguments):
 
     def __init__(self, words: Sequence[str] = ()) -> None:
         super().__init__(words)
-        self.help = "--help" in self.left  # which no key and no word is
+        self.help = "--help" in self.left  # which no setting and no word is
         self.left = [each for each in self.left if each != "--help"]
         self.told = False  # of what nothing takes
         self.at_the_end: weakref.finalize[..., AppArguments] | None = None  # the same
-        # The words that a run was given too. They are the run's then, and no key's.
+        # The words that a run was given too. They are the run's then, and no setting's.
         self._handed: list[str] = []
 
     @property
@@ -39,7 +39,7 @@ class AppArguments(Arguments):
         found = words[number - 1 :] if many else words[number - 1 : number]
         if unsure and (many or not found):
             raise Invalid(
-                f"{without_values(self.flags[:1])} is no flag of a config key, so "
+                f"{without_values(self.flags[:1])} is no flag of a setting, so "
                 f"nobody can tell which word is the one for {whose}: words go before it"
             )
         if any(each is word for each in found for word in self._handed):
@@ -63,7 +63,7 @@ class AppArguments(Arguments):
 
     def hand_over(self, words: Sequence[str], number: int, whose: str | None) -> None:
         """A run is given ``words``. An error when the one with this ``number`` is among
-        them and a key, ``whose``, was read from it: it can't be both."""
+        them and a setting, ``whose``, was read from it: it can't be both."""
         found = self._words()[0][number - 1 : number]
         # The very one, and not one that reads alike: the main function may name a
         # command that somebody has typed too. Of one letter, all are the same.
@@ -75,7 +75,8 @@ class AppArguments(Arguments):
 
 def _both(number: int, whose: str) -> Miswired:
     return Miswired(
-        f"word {number} of the line is the config key {whose!r}, and app.run was given "
-        "it as part of a command too. Run what the key says, as in "
-        f"app.run(app.config.{whose}), or give the key a flag in place of arg={number}"
+        f"word {number} of the line is the setting {whose!r}, and app.run was given "
+        "it as part of a command too. Run what the setting says, as in "
+        f"app.run(app.config.{whose}), or give the setting a flag in place of "
+        f"arg={number}"
     )

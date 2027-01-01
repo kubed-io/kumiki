@@ -8,7 +8,6 @@ from .each import each
 from .given import AppArguments
 from .hooks import hook
 from .inputs import Arguments
-from .keys import config, key
 from .module import KubedModule
 from .records import record
 from .references import Reference, References, reference
@@ -21,7 +20,6 @@ from .symbols import (
     TRANSIENT,
     Host,
     Label,
-    Property,
     Recipe,
     name_of,
     place_of,
@@ -41,7 +39,6 @@ __all__ = [
     "Host",
     "KubedModule",
     "Label",
-    "Property",
     "Recipe",
     "Reference",
     "References",
@@ -50,10 +47,8 @@ __all__ = [
     "client",
     "command",
     "commands",
-    "config",
     "each",
     "hook",
-    "key",
     "move",
     "name_of",
     "place_of",

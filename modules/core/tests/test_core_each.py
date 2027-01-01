@@ -7,7 +7,7 @@ from typing import Annotated, Any
 
 import pytest
 
-from kubed.core import App, Container, Label, Property, Recipe, each
+from kubed.core import App, Container, Label, Recipe, Setting, each
 from kubed.core.errors import Missing, Miswired, TooLate
 
 pytestmark = pytest.mark.unit
@@ -24,32 +24,34 @@ class Tracer: ...
 HEAD = """
 from __future__ import annotations
 from collections.abc import AsyncIterator, Iterator
+from dataclasses import dataclass
 from typing import Annotated
 from rabbit_sdk import SEEN, Connection, Tracer
 from kubed.core import (
-    SESSION, TRANSIENT, Config, Container, Label, KubedModule, Property, client, command,
-    config, each, key, move, provide, remove, wrap,
+    SESSION, TRANSIENT, Container, KubedModule, Label, Setting, client, command,
+    each, move, provide, remove, setting, wrap,
 )
 def called(name): return Annotated[Connection, Label(name)]
 """
 RABBIT = """
 class Plug(KubedModule): ...
-@config("rabbitmq")
-class RabbitConfig(Config):
-    url: str = "amqp://localhost"
+@setting("rabbitmq")
+@dataclass
+class RabbitConfig:
+    url: str = setting(default="amqp://localhost")
 @provide
-def connection(rabbitmq: Property[RabbitConfig]) -> Connection:
+def connection(rabbitmq: RabbitConfig) -> Connection:
     made = Connection(rabbitmq.url)
     return made
 """
 MANY = """
 from rabbit_plug import RabbitConfig
-key("rabbits", dict[str, RabbitConfig], {
+setting("rabbits", dict[str, RabbitConfig], default={
     "orders": {"url": "amqp://orders"}, "logs": {"url": "amqp://logs"},
     "rest": {"url": "amqp://rest"},
 })
 @each(Connection)
-def rabbits(rabbits: Property[dict[str, RabbitConfig]]):
+def rabbits(rabbits: Setting[dict[str, RabbitConfig]]):
     SEEN.append("listed")
     return rabbits
 """
@@ -100,7 +102,7 @@ def needing(key: Any) -> Any:
 
 
 async def test_only_those_that_are_asked_for_are_opened_each_once(make, sdk):
-    box = make('remove(Property, "rabbitmq")' + MANY).container
+    box = make('remove(Setting, "rabbitmq")' + MANY).container
     assert sdk.SEEN == []
     orders, again = await asyncio.gather(
         *(box.get(sdk.Connection, "orders") for _ in range(2))
@@ -156,9 +158,9 @@ async def test_what_is_registered_under_the_name_goes_first(make, sdk):
 @pytest.mark.parametrize(
     "listing",
     [
-        "@each(Connection)\nasync def many(rabbits: Property[list[Named]], tracer: Tracer): return rabbits",
-        "@each(Connection)\ndef many(rabbits: Property[list[Named]]): return {r.name: r for r in rabbits}",
-        "@each(Connection)\ndef many(rabbits: Property[list[Named]]): return (r for r in rabbits)",
+        "@each(Connection)\nasync def many(rabbits: Setting[list[Named]], tracer: Tracer): return rabbits",
+        "@each(Connection)\ndef many(rabbits: Setting[list[Named]]): return {r.name: r for r in rabbits}",
+        "@each(Connection)\ndef many(rabbits: Setting[list[Named]]): return (r for r in rabbits)",
     ],
     ids=["async list", "dict", "generated"],
 )
@@ -166,8 +168,8 @@ async def test_a_list_whose_settings_have_a_name(make, sdk, listing):
     source = f"""
 from rabbit_plug import RabbitConfig
 class Named(RabbitConfig):
-    name: str
-key("rabbits", list[Named], [{{"name": "orders", "url": "amqp://example.com"}}])
+    name: str = setting()
+setting("rabbits", list[Named], default=[{{"name": "orders", "url": "amqp://example.com"}}])
 @provide
 def tracer() -> Tracer: return Tracer()
 {listing}
@@ -202,31 +204,33 @@ def module(parameters: str) -> str:
     return f"""
 from typing import Protocol
 class Plug(KubedModule): ...
-class Base(Config):
-    url: str = "base"
+@setting
+class Base:
+    url: str = setting(default="base")
 class RabbitConfig(Base): ...
 class Spans(Protocol):
     def span(self): ...
-config("base")(Base)
-config("rabbitmq")(RabbitConfig)
+setting("base")(Base)
+setting("rabbitmq")(RabbitConfig)
 @provide
 def spans() -> Spans: return "spans"
 @provide
 def tracer() -> Tracer: return Tracer()
 @provide
 def connection({parameters}) -> Connection:
-    return Connection(rabbitmq.url, **{{k: v for k, v in locals().items() if k != "rabbitmq"}})
+    url = getattr(rabbitmq, "value", rabbitmq).url
+    return Connection(url, **{{k: v for k, v in locals().items() if k not in ("rabbitmq", "url")}})
 """
 
 
 @pytest.mark.parametrize(
     "parameters",
     [
-        "tracer: Tracer, rabbitmq: Property[RabbitConfig]",
-        "spans: Spans, rabbitmq: Property[Base]",
-        "base: Property[Base], rabbitmq: Property[RabbitConfig]",
-        "rabbitmq: Property[RabbitConfig | None], size: int = 3",
-        "rabbitmq: Annotated[Property[RabbitConfig], Label('rabbitmq')]",
+        "tracer: Tracer, rabbitmq: Setting[RabbitConfig]",
+        "spans: Spans, rabbitmq: Setting[Base]",
+        "base: Base, rabbitmq: Setting[RabbitConfig]",
+        "rabbitmq: Setting[RabbitConfig | None], size: int = 3",
+        "rabbitmq: Annotated[Setting[RabbitConfig], Label('rabbitmq')]",
     ],
 )
 async def test_by_its_type_and_the_nearest_wins(make, sdk, parameters):
@@ -239,7 +243,7 @@ async def test_by_its_type_and_the_nearest_wins(make, sdk, parameters):
 @pytest.mark.parametrize(
     ("parameters", "said"),
     [
-        ("rabbitmq: Property[RabbitConfig], base: Property[RabbitConfig]",
+        ("rabbitmq: RabbitConfig, base: Setting[RabbitConfig]",
          "'rabbitmq' and 'base' could each get the settings of 'orders'"),
         ("rabbitmq: Tracer", "none is for the settings of 'orders'"),
     ],
@@ -260,7 +264,7 @@ async def test_when_two_fit_or_none(make, sdk, parameters, said):
 async def test_the_apps_own_way_makes_them(make, sdk):
     own = """
 @provide
-def connection(rabbitmq: Property[RabbitConfig]) -> Connection:
+def connection(rabbitmq: RabbitConfig) -> Connection:
     return Connection(f"mine {rabbitmq.url}")
 """
     box = make(MANY + own).container
@@ -285,15 +289,16 @@ async def test_an_app_can_say_what_the_type_alone_is(make, sdk, default):
 
 async def test_a_class_of_the_apps_own(make, written):
     app = make("""
-class TenantConfig(Config):
-    url: str = "x"
+@setting
+class TenantConfig:
+    url: str = setting(default="x")
 @provide
 class Tenant:
     def __init__(self, settings: TenantConfig, container: Container):
         self.settings = settings
-key("tenants", dict[str, TenantConfig], {"a": {"url": "its"}})
+setting("tenants", dict[str, TenantConfig], default={"a": {"url": "its"}})
 @each(Tenant)
-def tenants(tenants: Property[dict[str, TenantConfig]]): return tenants
+def tenants(tenants: Setting[dict[str, TenantConfig]]): return tenants
 """)
     import acme.main
 
@@ -302,10 +307,11 @@ def tenants(tenants: Property[dict[str, TenantConfig]]): return tenants
 
 async def test_a_class_that_nothing_registers(make):
     app = make("""
-class TenantConfig(Config): url: str = "x"
-config("tenant")(TenantConfig)
+@setting("tenant")
+@dataclass
+class TenantConfig: url: str = setting(default="x")
 class Tenant:
-    def __init__(self, tenant: Property[TenantConfig]): self.url = tenant.url
+    def __init__(self, tenant: TenantConfig): self.url = tenant.url
 @each(Tenant)
 def tenants(): return {"a": TenantConfig(url="its")}
 """)
@@ -424,7 +430,7 @@ async def test_it_needs_the_loop(make, sdk):
 
 
 async def test_the_type_alone_when_its_key_is_gone(make, sdk):
-    box = make('remove(Property, "rabbitmq")' + MANY).container
+    box = make('remove(Setting, "rabbitmq")' + MANY).container
     with pytest.raises(Missing) as failed:
         await box.get(sdk.Connection)
     said = str(failed.value)
@@ -432,7 +438,7 @@ async def test_the_type_alone_when_its_key_is_gone(make, sdk):
     assert "@each(Connection, default=...)" in said
 
 
-@pytest.mark.parametrize("gone", ["", 'remove(Property, "rabbitmq")'])
+@pytest.mark.parametrize("gone", ["", 'remove(Setting, "rabbitmq")'])
 @pytest.mark.parametrize("how", ["decorator", "container"])
 async def test_the_default_is_one_of_them(make, sdk, how, gone):
     source = gone + MANY
@@ -519,7 +525,7 @@ async def test_listing_reads_nothing_unless_it_is_asked_to(make, sdk):
     assert box.names(sdk.Connection) == ["a"]
     assert sdk.SEEN == [] and box.built == {}
     assert await box.all_names(sdk.Connection) == ["a", "orders", "logs", "rest"]
-    assert await box.all_names(Property) == box.names(Property)
+    assert await box.all_names(Setting) == box.names(Setting)
     assert sdk.SEEN == ["listed"]
 
 
@@ -644,7 +650,7 @@ async def test_a_module_that_failed_to_load_leaves_no_names(make, written, sdk):
 
 async def test_a_pattern_with_a_trait_that_has_needs(make, sdk):
     app = make("""
-from kubed.core import Host, traits, trait_of
+from kubed.core import Host, trait_of, traits
 class Sized:
     def __init__(self, of: Host[object], tracer: Tracer): self.tracer = tracer
     def size(self): return type(self.tracer).__name__
@@ -691,7 +697,7 @@ def test_what_it_is_put_on():
     with pytest.raises(TypeError, match="takes a type that is made"):
         each(Annotated[int, Label("a")])
     with pytest.raises(TypeError, match="takes a type that is made"):
-        each(Property)
+        each(Setting)
     with pytest.raises(TypeError, match="is defined inside a function"):
 
         @each(int)

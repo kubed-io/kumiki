@@ -51,7 +51,7 @@ from .errors import (
 )
 from .interfaces import Server, Worker
 from .leaving import held
-from .logs import key  # noqa: F401 - the core's own key
+from .logs import section  # noqa: F401 - the core's own setting
 from .modules import Modules
 from .registry import registry
 from .registry.given import AppArguments
@@ -64,6 +64,9 @@ from .registry.running import (
     implied,
 )
 from .run import APP, Run
+from .settings.fields import is_setting_class
+from .settings.held import Setting, hidden_in, value_of
+from .settings.walk import as_json, told
 from .usage import usage
 
 M = TypeVar("M", bound=KubedModule)
@@ -106,7 +109,7 @@ class App:
     off it loads none, and whatever decides calls ``load`` (RULE-91).
 
     ``args`` is what the app was started with: by default the arguments of the process,
-    as for ``argparse``. The flags of config keys among them count for ``app.config``
+    as for ``argparse``. The flags of settings among them count for ``app.config``
     and for whatever it runs. A test gives its own, or ``args=[]``, since those of the
     process are pytest's.
     """
@@ -171,7 +174,7 @@ class App:
         ``app.run(*sys.argv[1:])``. What the container has of type ``Command`` with that
         name is called: the app's, one of a module that is loaded, or the core's. What
         is ``given`` goes before the command line, an env var and a default. A flag of a
-        config key counts from the app's own ``args`` too, after those in ``words``.
+        setting counts from the app's own ``args`` too, after those in ``words``.
 
         With ``--help`` anywhere in it, nothing is run, and what the words lead to is
         explained. When the app was started with it, and it isn't in ``words``, what the
@@ -193,14 +196,14 @@ class App:
 
     def _explains(self, words: Sequence[str]) -> bool:
         """Says once what the app can be started with, when somebody asks for that. With
-        a word that no key takes, they ask about a command, and the main function has to
-        hand the line to it."""
+        a word that no setting takes, they ask about a command, and the main function
+        has to hand the line to it."""
         from .usage import usage_of_the_app
 
         self._load_modules()
-        keys = self.container.meanings.keys
-        keys.given()
-        if self._args.more_than(max(keys.there().words, default=0)):
+        settings = self.container.meanings.settings
+        settings.given()
+        if self._args.more_than(max(settings.there().words, default=0)):
             return False
         if not self._explained:
             self._explained = True
@@ -215,9 +218,9 @@ class App:
             app.run(app.config.entrypoint)
             port = app.config.server.port
 
-        A key is read when it is asked for, and stays as it is from then on. Until then
-        code can set it: ``app.config["server.port"] = 9000``. Whatever the container
-        fills in needs the ``ConfigService`` for the same.
+        A setting is read when it is asked for, and stays as it is from then on. Until
+        then code can set it: ``app.config["server.port"] = 9000``. Whatever the
+        container fills in needs the ``ConfigService`` for the same.
         """
         from .serving.config import AppConfig
 
@@ -226,7 +229,7 @@ class App:
         return AppConfig(self)
 
     def _configured(self, path: str) -> Any:
-        self.container.meanings.keys.given()  # or a wrong line is a key's fault
+        self.container.meanings.settings.given()  # or a wrong line is a setting's fault
         config = self._the_config()
         if _in_a_loop():  # within a command, which can't wait for what isn't async
             return config.get_now(path)
@@ -425,8 +428,8 @@ class App:
     async def _running(self, words: tuple[str, ...], given: dict[str, Any]) -> int:
         box, failed = self.container, None
         line = Arguments(words)
-        box.meanings.keys.take(line)  # they may stand before the command's name
-        box.meanings.keys.hand_over(line)
+        box.meanings.settings.take(line)  # they may stand before the command's name
+        box.meanings.settings.hand_over(line)
         names = list(dict.fromkeys(n.partition(" ")[0] for n in box.names(Command)))
         name = line.left.pop(0) if line.left else line.word()
         if name not in names:
@@ -511,9 +514,11 @@ def _exit_code(result: Any) -> int:
     a number, as it would be a surprise for ``count`` to fail with 21."""
     if result is None or isinstance(result, Exit):
         return result or Exit.OK
+    if isinstance(result, Setting) or is_setting_class(type(result)):
+        result = told(value_of(result), hidden_in(result))
     if not isinstance(result, str):
         from pydantic_core import to_json
 
-        result = to_json(result, indent=2).decode()
+        result = to_json(result, indent=2, fallback=as_json).decode()
     print(result, flush=True)
     return Exit.OK

@@ -17,7 +17,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, TypeVar, overload
+from typing import TYPE_CHECKING, Annotated, Any, TypeVar
 
 from ..errors import Invalid, KubedError, Misconfigured, Missing, NotFound
 from . import registry
@@ -26,8 +26,6 @@ from .hooks import check_called_once
 from .symbols import Label, place_of, symbol_of
 
 if TYPE_CHECKING:
-    from pydantic import SecretBytes, SecretStr
-
     # One value that was given as a URI. ``Reference`` here is who answers one.
     from kubed.config import Reference as GivenReference
 
@@ -121,7 +119,7 @@ class References:
     """Reference: finds what a URI stands for, by whoever answers its scheme.
 
     Whatever wants the value at a URI that is known only then needs this. A URI that is
-    in the config needs nothing: who asks for the key has the value.
+    in the config needs nothing: who asks for the setting has the value.
     """
 
     def __init__(self, container: THE_CONTAINER) -> None:
@@ -142,25 +140,6 @@ class References:
             raise Missing(self._unanswered(scheme))
         return await self._text(await self._who(scheme), uri)
 
-    @overload
-    async def again(self, secret: SecretStr) -> str: ...
-    @overload
-    async def again(self, secret: SecretBytes) -> bytes: ...
-    async def again(self, secret: Any) -> Any:
-        """The text of a secret of the config as it is now, for one that may have
-        changed. What it was given as a reference to is asked again, and from then on
-        ``get_secret_value()`` gives this one too. One that was given as it is has no
-        other."""
-        from kubed.config import ConfigError, reference_of
-
-        given = reference_of(secret)
-        if given is not None and given.scheme not in OWN:
-            await self._ask(given)
-        try:
-            return secret.get_secret_value()
-        except ConfigError as error:
-            raise Misconfigured(str(error)) from None
-
     async def find(self, references: Iterable[GivenReference]) -> None:
         """Asks for each of these, so that ``last`` has it. Nobody is asked while one of
         them has a scheme that nobody answers.
@@ -175,7 +154,7 @@ class References:
                 if not self._is_answered(each.scheme):
                     wrong.append(f"{each}: {self._unanswered(each.scheme)}")
         if wrong:
-            hint = "a secret that is itself a URL needs references=False on its field"
+            hint = "a secret that is itself a URL needs references=False in its setting"
             raise Misconfigured("; ".join(wrong), detail=hint)
         for each in each_once:
             await self._ask(each)

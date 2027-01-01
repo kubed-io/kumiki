@@ -18,10 +18,10 @@ from dataclasses import dataclass
 from typing import Annotated, Literal
 from kubed.config import Field
 from kubed.core import (
-    App, Arguments, Command, Container, Host, Property, before, command, commands,
+    App, Arguments, Command, Container, Host, Setting, before, command, commands,
     remove, traits,
 )
-remove(Property, "logging")  # whose flags are in every help
+remove(Setting, "logging")  # whose flags are in every help
 SEEN = []
 class Client:
     def __init__(self, host: Annotated[str, Field(arg="--host", env="HOST_OF_IT")] = "example.com"):
@@ -131,7 +131,7 @@ def test_it_may_stand_anywhere(helped, line):
 def test_short_of_a_command_it_lists_the_next_words_alone(helped):
     _, said = helped("--help")
     assert said.split("\n\n")[1].split("\n")[0] == "commands:"
-    assert "  ecs     Everything of ECS\n" in said
+    assert "  ecs       Everything of ECS\n" in said
     assert "  kinds\n" in said
     assert "service" not in said
     _, said = helped("ecs --help")
@@ -180,7 +180,7 @@ def test_the_commands_of_a_module_are_listed_like_the_apps(helped, written, tmp_
     dist(tmp_path, "plug", "modules.kubed.io", {"plug": "plug:Plug"})
     _, said = helped("--help")
     assert "  far\n" in said
-    assert "  stay    Stays\n" in said
+    assert "  stay      Stays\n" in said
     _, said = helped("far go --help")
     assert said == "usage: cloud far go\n\nGoes.\n"
 

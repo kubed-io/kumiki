@@ -33,15 +33,15 @@ from __future__ import annotations
 from typing import Annotated
 from broker_sdk import SEEN, Broker, Mail
 from kubed.core import (
-    Client, Command, Container, Label, KubedModule, Property, before, client, command,
-    each, key, move, provide, remove, wrap,
+    Client, Command, Container, KubedModule, Label, Setting, before, client,
+    command, each, move, provide, remove, setting, wrap,
 )
 """
 PLUG = """
 class Plug(KubedModule): ...
-key("url", str, "broker")
+setting("url", str, default="broker")
 @client(ping="ping")
-async def broker(url: Property[str]) -> Broker:
+async def broker(url: Setting[str]) -> Broker:
     return Broker(url)
 @client
 def mail() -> Mail: return Mail("mail")
@@ -238,13 +238,13 @@ async def test_those_of_an_each(make, sdk):
 
 
 async def test_the_pattern_alone_is_no_client_when_its_key_is_gone(make, sdk):
-    box = make('remove(Property, "url")' + MANY).container
+    box = make('remove(Setting, "url")' + MANY).container
     assert box.names(Client) == ["mail"]
     assert await box.all_names(Client) == ["mail", "broker.a", "broker.b"]
 
 
 async def test_the_default_is_listed_once(make, sdk):
-    source = 'remove(Property, "url")' + MANY.replace(
+    source = 'remove(Setting, "url")' + MANY.replace(
         "each(Broker", 'each(Broker, default="a"'
     )
     box = make(source).container
@@ -255,7 +255,7 @@ async def test_the_default_is_listed_once(make, sdk):
 
 
 async def test_those_of_an_each_are_asked_when_they_are_built(make, sdk):
-    box = make('remove(Property, "url")' + MANY).container
+    box = make('remove(Setting, "url")' + MANY).container
     assert await ping_all(box) == {}
     assert sdk.SEEN == []
     await box.get(sdk.Broker, "b")

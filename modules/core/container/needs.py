@@ -11,7 +11,8 @@ from functools import cached_property
 from typing import Any
 
 from ..registry.annotations import _parameters
-from ..registry.symbols import Property, type_of
+from ..registry.symbols import type_of
+from ..settings.held import Setting
 from .container import Container, _may_be_none
 from .each import NoSuchName
 
@@ -26,7 +27,7 @@ class Needs(dict[str, Any]):
         for each in _parameters(function):
             if (need := container.meanings.need(each, function)) is not None:
                 self[each.name] = need
-                if type_of(need) is Property:
+                if type_of(need) is Setting:
                     self._keys[each.name] = each.annotation
 
     @cached_property
@@ -47,7 +48,7 @@ class Needs(dict[str, Any]):
         while self._keys:
             name, asked = next(iter(self._keys.items()))
             if name in self:
-                box.meanings.keys.check(asked, function)
+                box.meanings.settings.check(asked, function)
             del self._keys[name]
         for name, symbol in self.items():
             try:

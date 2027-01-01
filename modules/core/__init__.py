@@ -11,7 +11,7 @@ from importlib.metadata import version
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from kubed.config import Config, Field
+    from kubed.config import Field
 
     from .app import (
         App,
@@ -47,7 +47,6 @@ if TYPE_CHECKING:
         Host,
         KubedModule,
         Label,
-        Property,
         Recipe,
         Reference,
         References,
@@ -56,10 +55,8 @@ if TYPE_CHECKING:
         client,
         command,
         commands,
-        config,
         each,
         hook,
-        key,
         move,
         name_of,
         place_of,
@@ -74,7 +71,6 @@ if TYPE_CHECKING:
         wrap,
     )
     from .registry.access import public, requires
-    from .registry.later import Setting, later
     from .resources import Connection, ConnectionProvider, Connections
     from .run import Run
     from .serving import (
@@ -90,6 +86,10 @@ if TYPE_CHECKING:
         Started,
         Workers,
     )
+    from .settings.definition import setting
+    from .settings.files import file
+    from .settings.held import Setting
+    from .settings.secret import SecretStr
 
 __version__ = version("kubed-core")
 
@@ -106,7 +106,6 @@ __all__ = [
     "Command",
     "CommandEnded",
     "CommandStarting",
-    "Config",
     "ConfigService",
     "Conflict",
     "Connection",
@@ -130,7 +129,6 @@ __all__ = [
     "Modules",
     "NotFound",
     "Principal",
-    "Property",
     "Ready",
     "Recipe",
     "Reference",
@@ -138,6 +136,7 @@ __all__ = [
     "RoundEnded",
     "RoundStarting",
     "Run",
+    "SecretStr",
     "Server",
     "Setting",
     "SetupError",
@@ -151,13 +150,11 @@ __all__ = [
     "client",
     "command",
     "commands",
-    "config",
     "each",
+    "file",
     "hold",
     "hook",
-    "key",
     "known",
-    "later",
     "move",
     "name_of",
     "place_of",
@@ -169,6 +166,7 @@ __all__ = [
     "remove",
     "requires",
     "service",
+    "setting",
     "trait_of",
     "traits",
     "worker",
@@ -197,7 +195,10 @@ _HOMES = {
     **dict.fromkeys(("Principal", "acting_as"), "principal"),
     **dict.fromkeys(("public", "requires"), "registry.access"),
     "Run": "run",
-    **dict.fromkeys(("Setting", "later"), "registry.later"),
+    "setting": "settings.definition",
+    "file": "settings.files",
+    "Setting": "settings.held",
+    "SecretStr": "settings.secret",
     **dict.fromkeys(("Server", "Worker"), "interfaces"),
     "Logging": "logs.section",
     **dict.fromkeys(("hold", "quiet"), "logs.loggers"),
@@ -205,7 +206,7 @@ _HOMES = {
     "Container": "container",
     **dict.fromkeys(("Group", "Implementations"), "extensions"),
     **dict.fromkeys(("Connection", "ConnectionProvider", "Connections"), "resources"),
-    **dict.fromkeys(("Config", "Field"), "kubed.config"),
+    "Field": "kubed.config",
 }
 
 

@@ -55,7 +55,6 @@ from ..registry.annotations import _parameters, is_kit, takes_the_rest
 from ..registry.changes import Change
 from ..registry.hooks import Hook, check_called_once, check_moment
 from ..registry.inputs import Arguments, input_of, inputs_of
-from ..registry.keys import KeyFile
 from ..registry.module import BRINGING
 from ..registry.registry import shared_and_yields, yields
 from ..registry.symbols import (
@@ -63,7 +62,6 @@ from ..registry.symbols import (
     SINGLETON,
     TRANSIENT,
     Label,
-    Property,
     Recipe,
     all_of,
     is_asked,
@@ -75,6 +73,8 @@ from ..registry.symbols import (
     type_of,
 )
 from ..registry.traits import has_trait, make, trait_of
+from ..settings.declared import KeyFile
+from ..settings.held import Setting
 from .all import get_all, get_all_now, shortest, why_not_all
 from .changes import being_built
 from .each import NoSuchName, One, all_names, settings_of
@@ -305,7 +305,7 @@ class Container(_Keeper):
     def register(self, key: Any, recipe: Recipe) -> None:
         """This container's own, before what any file registers. An error once ``key``
         is built (RULE-35)."""
-        symbol = symbol_of(key)
+        symbol = self.meanings.settings.itself(symbol_of(key))
         self._check_kept(recipe)
         if self.meanings.bring(symbol, recipe):
             return
@@ -321,11 +321,12 @@ class Container(_Keeper):
     def provide(self, key: Any, value: Any) -> None:
         """``key`` resolves to ``value``, which its caller has made."""
         if (module := BRINGING.get()) is not None:
-            self.meanings.bring(
-                symbol_of(key), Recipe(_Giving(value, module), SINGLETON)
-            )
+            symbol = self.meanings.settings.itself(symbol_of(key))
+            self.meanings.bring(symbol, Recipe(_Giving(value, module), SINGLETON))
             return
-        symbol = self._replaceable(key)
+        symbol = self._replaceable(self.meanings.settings.itself(symbol_of(key)))
+        if type_of(symbol) is Setting and not isinstance(value, Setting):
+            value = Setting(label_of(symbol) or "", value)
         self.recipes.pop(symbol, None)
         self.values[symbol] = value
         self.meanings.changed()
@@ -383,7 +384,10 @@ class Container(_Keeper):
         return meaning.recipe.lifetime if meaning.recipe else None
 
     def _missing(self, key: Any, asker: Any = None) -> Missing:
-        bare = type_of(key)
+        bare, settings = type_of(key), self.meanings.settings
+        if bare is not Setting and settings.is_given(bare):
+            who = "the app" if asker is None else name_of(asker)
+            return Missing(f"{settings.why_not(bare)}. {who} asks for it")
         hint = self.hints.get(f"{getattr(bare, '__module__', '')}.{name_of(bare)}")
         return Missing(
             f"{name_of(key)} is not registered with this {self.kind}"
@@ -412,16 +416,17 @@ class Container(_Keeper):
         key: Any = kind if label is None else Annotated[kind, Label(label)]
         building = _BUILD.get()
         asker = building.meaning.recipe.factory if building else None
-        if is_asked(key) and label_of(key) is not None:
-            self.meanings.keys.check(key, asker)
-        elif kind is Property:
-            self.meanings.keys.by_code.got(key)
+        if is_asked(key) and kind is not Setting and label_of(key) is not None:
+            self.meanings.settings.check(key, asker)
+        elif kind is Setting:
+            self.meanings.settings.by_code.got(key)
         return await self.resolve(key, (), asker)
 
     def warn_of_the_file(self) -> None:
-        """Says which names in the config file are no key, if it was read."""
+        """Says which names in the config file are no setting, if it was read."""
+        self.meanings.settings.warn_of_nothing()
         if (file := self.built.get(KeyFile)) is not None:
-            self.meanings.keys.warn(file)
+            self.meanings.settings.warn(file)
 
     def names(self, kind: Any) -> list[str]:
         """The labels that there are of ``kind``. Loads and reads nothing, so those that
@@ -722,8 +727,8 @@ class Container(_Keeper):
                 continue
             need = self.meanings.need(parameter, factory)
             if need is not None:
-                if type_of(wanted) is Property:
-                    self.meanings.keys.check(parameter.annotation, factory)
+                if type_of(wanted) is Setting:
+                    self.meanings.settings.check(parameter.annotation, factory)
                 yield parameter.name, need
             elif parameter.default is parameter.empty:
                 if optional:

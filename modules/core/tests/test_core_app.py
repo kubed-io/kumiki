@@ -167,7 +167,7 @@ def test_what_a_module_decorates_is_not_the_apps_command(written, make):
     written.load("plug", "from kubed.core import command\n@command\ndef sync(): ...")
     app, _ = make("@command\ndef check(): ...")
     with pytest.raises(
-        LookupError, match=r"no command 'sync': it has schema, work, check$"
+        LookupError, match=r"no command 'sync': it has schema, validate, work, check$"
     ):
         once(app, "sync")
 
@@ -177,7 +177,7 @@ def test_a_modules_command_is_one_of_the_app(written, make, tmp_path):
     dist(tmp_path, "plug", "modules.kubed.io", {"plug": "plug:Plug"})
     app, _ = make()
     assert once(app, "sync") == 5
-    with pytest.raises(LookupError, match=r"it has schema, sync, work$"):
+    with pytest.raises(LookupError, match=r"it has schema, validate, sync, work$"):
         once(app, "other")
 
 
@@ -237,7 +237,8 @@ async def test_get_is_by_type_and_by_name(make):
     assert (await box.get(Command, "check")).function is module.check
     assert await box.get(module.Feed) is await box.get(module.Feed)
     with pytest.raises(
-        LookupError, match="the labels are 'check', 'other', 'schema', 'work'"
+        LookupError,
+        match="the labels are 'check', 'other', 'schema', 'validate', 'work'",
     ):
         await box.get(Command, "chekc")
     with pytest.raises(LookupError, match="could be any of several"):
@@ -382,7 +383,9 @@ class Mine(Server):
 
 def test_an_app_has_no_serve_without_a_server(make):
     app, _ = make()
-    with pytest.raises(LookupError, match=r"no command 'serve': it has schema, work$"):
+    with pytest.raises(
+        LookupError, match=r"no command 'serve': it has schema, validate, work$"
+    ):
         app.run("serve")
 
 
@@ -1102,4 +1105,6 @@ def test_a_script_has_what_lies_beside_it(tmp_path):
 
     assert run("hello").stdout == "Station\n"
     assert run("sell").stdout == "sold\n"
-    assert "it has schema, hello, sell" in run("theirs").stderr  # it isn't loaded
+    assert (
+        "it has schema, validate, hello, sell" in run("theirs").stderr
+    )  # it isn't loaded

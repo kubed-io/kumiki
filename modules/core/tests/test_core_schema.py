@@ -19,7 +19,7 @@ OP = """
 from kubed.core import reference
 from pydantic import SecretStr
 class Plug(KubedModule): ...
-key("token", SecretStr)
+setting("token", SecretStr)
 class Client: ...
 @provide
 def client() -> Client: raise RuntimeError("a client was built")
@@ -34,7 +34,7 @@ def schema(make, capsys):
         app, _ = make(source, **modules)
         assert app.run("schema", *words) == 0
         read = [str(each) for each in app.container.built]
-        assert not [each for each in read if "Property" in each]
+        assert not [each for each in read if "Setting" in each]
         return json.loads(capsys.readouterr().out)
 
     return schema
@@ -64,11 +64,11 @@ def test_an_editor_can_check_a_file_by_it(schema):
 
 def test_it_is_of_what_counts(schema):
     keys = schema(
-        "remove(Property, 'token')\nmove(Property, 'rabbitmq', 'broker')\n"
-        "key('name', int, 1)",
+        "remove(Setting, 'token')\nmove(Setting, 'rabbitmq', 'broker')\n"
+        "setting('name', int, default=1)",
         plug=RABBIT,
         op=OP,
-        other="class Plug(KubedModule): ...\nkey('name', str, 'x')",
+        other="class Plug(KubedModule): ...\nsetting('name', str, default='x')",
     )["properties"]
     assert set(keys) == {"$schema", "broker", "name"}
     assert keys["broker"]["properties"]["url"]["env"] == "BROKER_URL"
@@ -80,16 +80,19 @@ def test_an_app_without_a_key(schema):
 
 
 def test_what_cannot_be_one_schema(make):
-    plug = "class Plug(KubedModule): ...\nkey('name', str, 'x')\n"
+    plug = "class Plug(KubedModule): ...\nsetting('name', str, default='x')\n"
     app, _ = make(one=plug, two=plug)
     with pytest.raises(Missing, match="more than one module"):
         app.run("schema")
-    app, _ = make("key('a', str, '', env='X')\nkey('b', str, '', env='X')", name="b")
+    app, _ = make(
+        "setting('a', str, default='', env='X')\nsetting('b', str, default='', env='X')",
+        name="b",
+    )
     with pytest.raises(Miswired, match="env var X"):
         app.run("schema")
     app, _ = make(
         PAGE
-        + "from collections.abc import Callable\nkey('fn', Callable[[], int], None)",
+        + "from collections.abc import Callable\nsetting('fn', Callable[[], int], default=None)",
         name="c",
     )
     with pytest.raises(Miswired, match=r"no schema: fn: its type has no JSON Schema$"):
@@ -97,7 +100,9 @@ def test_what_cannot_be_one_schema(make):
 
 
 def test_a_secrets_default_is_left_out(schema):
-    found = schema("from pydantic import SecretStr\nkey('pin', SecretStr, 's3cret')")
+    found = schema(
+        "from pydantic import SecretStr\nsetting('pin', SecretStr, default='s3cret')"
+    )
     assert "s3cret" not in json.dumps(found)
 
 

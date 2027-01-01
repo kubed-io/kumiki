@@ -6,7 +6,7 @@ from typing import Annotated
 
 import pytest
 
-from kubed.core import App, Container, KubedError, Label, Property, Setting
+from kubed.core import App, Container, KubedError, Label
 
 pytestmark = pytest.mark.unit
 
@@ -140,34 +140,6 @@ def test_it_is_made_of_a_function_that_has_a_place(make):
         )
     with pytest.raises(TypeError, match="Tool is made of a function or a class"):
         make("from kubed.core import record\nrecord(Tool('a', 1), 'a', 1)")
-
-
-# --- A key whose class is loaded later ------------------------------------------------
-
-LATER = """
-from kubed.core import Setting, later
-def load():
-    from kubed.core import Config, Field
-    class Broker(Config):
-        url: str = Field("none", env="BROKER_URL", arg="--broker-url")
-    return Broker
-IT = Setting("broker.url", str, "BROKER_URL", "--broker-url", "Where it is.", "none")
-"""
-
-
-async def test_a_key_is_declared_later(written):
-    written.load("acme.main", LATER + "later('broker', (IT,), load)")
-    container = App("acme", file="acme.main", autoload=False).container
-    assert (await container.get(Property, "broker")).url == "none"
-    with pytest.raises(KubedError, match=r"built already, from acme\.main\.key\("):
-        container.remove(Property, "broker")
-
-
-def test_a_key_is_not_declared_in_a_function(written):
-    source = LATER + "def declare(): later('broker', (IT,), load)\ndeclare()"
-    with pytest.raises(TypeError, match="later is for the top of a file"):
-        written.load("acme.main", source)
-    assert Setting("a", str, "A", "--a", "", None).required is False
 
 
 def test_a_container_with_none_of_them_lists_none():

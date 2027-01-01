@@ -19,12 +19,12 @@ from ..registry.annotations import _parameters, is_kit, takes_the_rest
 from ..registry.clients import Client
 from ..registry.each import Each
 from ..registry.inputs import input_of
-from ..registry.keys import _bare
 from ..registry.registry import Classifier
 from ..registry.symbols import (
     Label,
-    Property,
     Recipe,
+    asked_of,
+    is_asked,
     is_union,
     label_of,
     name_of,
@@ -33,6 +33,8 @@ from ..registry.symbols import (
     type_of,
 )
 from ..registry.traits import make
+from ..settings.fits import _bare
+from ..settings.held import Setting
 from .changes import APP, MODULE, Traced
 
 if TYPE_CHECKING:
@@ -253,16 +255,17 @@ class Eaches:
         made with is gone. Nobody said then which one the type alone stands for."""
         if label_of(bare) is not None or not self.of(bare) or one_of(meaning):
             return
-        base = meaning.steps[0]
+        base, meanings = meaning.steps[0], self.meanings
         for parameter in _parameters(base.factory) if base else ():
             wanted, optional = need_of(parameter.annotation)
-            if type_of(wanted) is not Property or optional:
+            if optional or not meanings.settings.is_given(type_of(wanted)):
                 continue
-            if not self.meanings.has(wanted):
+            if not meanings.has(wanted):
+                why = meanings.settings.why_gone(wanted)
                 raise NoSuchLabel(
                     f"{name_of(bare)} alone stands for none of those that "
                     f"{self.of(bare)[-1].place} lists, and {name_of(wanted)} isn't "
-                    f"there for one of its own{self.meanings.changes.why(wanted)}. Ask "
+                    f"there for one of its own{why}. Ask "
                     "for one by its label, or name the default: "
                     f"@each({name_of(bare)}, default=...)"
                 )
@@ -316,7 +319,10 @@ async def settings_of(
             raise Missing(f"more than one has {name_of(one.symbol)}: {places}")
         for way, settings in found:
             one.gave = way
-            return {_parameter(one, way, settings): settings}
+            name, asked = _parameter(one, way, settings)
+            if is_asked(asked):
+                settings = Setting(label_of(one.symbol) or "", settings, way.made.place)
+            return {name: settings}
     labels = dict.fromkeys(await all_names(container, kind, path))
     there = ", ".join(sorted(map(repr, labels)))
     places = " and ".join(each.place for each in meanings.eaches.of(kind))
@@ -358,22 +364,27 @@ async def all_names(
     return list(found)
 
 
-def _parameter(one: One, way: Traced, settings: Any) -> str:
-    """The name of the one parameter that ``settings`` are for, by their type: one of
-    that very type, or else one of a type above it."""
+def _parameter(one: One, way: Traced, settings: Any) -> tuple[str, Any]:
+    """The name of the one parameter that ``settings`` are for, by their type, and what
+    it asks for: one of that very type, or else one of a type above it."""
     factory, kind = one.pattern.factory, type_of(one.symbol)
-    fits: dict[int, list[str]] = {}
+    fits: dict[int, list[inspect.Parameter]] = {}
     for parameter in _parameters(factory):
         if _may_take(parameter, kind):
-            fits.setdefault(_fit(settings, parameter.annotation), []).append(
-                parameter.name
-            )
+            wanted = parameter.annotation
+            if is_asked(wanted):
+                wanted = asked_of(wanted)
+            fits.setdefault(_fit(settings, wanted), []).append(parameter)
     fits.pop(0, None)
     best = fits[max(fits)] if fits else []
     if len(best) == 1:
-        return best[0]
+        return best[0].name, best[0].annotation
     what = f"the settings of {label_of(way.made.symbol)!r} from {way.made.place}"
-    did = f"{' and '.join(map(repr, best))} could each get" if best else "none is for"
+    did = (
+        f"{' and '.join(repr(each.name) for each in best)} could each get"
+        if best
+        else "none is for"
+    )
     raise Miswired(
         f"of the parameters of {place_of(factory)}, {did} {what}, which are "
         f"{name_of(type(settings))}"

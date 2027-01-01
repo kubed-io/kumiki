@@ -130,7 +130,7 @@ class Command:
         and an error when some of it is wrong or something is left."""
         box = self._container
         line = box.values.get(Arguments) or Arguments()
-        box.meanings.keys.take(line)  # a module that came since can have more
+        box.meanings.settings.take(line)  # a module that came since can have more
         left = [each for each in parameters if each.name not in given]
         needs = [need_of(each.annotation)[0] for each in left]
         for who, inputs in box.meanings.takers(self._builds, needs):

@@ -60,9 +60,9 @@ def helped(app, capsys, *words: str) -> str:
 
 def test_it_is_there_once_there_is_a_server(make, capsys):
     app, _ = make()
-    assert app.container.names(Command) == ["schema"]
+    assert app.container.names(Command) == ["schema", "validate"]
     app, module = make(MINE)
-    assert "  serve   Answers until it is told to stop\n" in helped(app, capsys)
+    assert "  serve     Answers until it is told to stop\n" in helped(app, capsys)
     assert "Or until it has nobody left" in helped(app, capsys, "serve")
     assert app.run("serve") == 0
     assert module.SEEN == ["Mine"]
@@ -78,7 +78,7 @@ def test_it_is_any_name_that_it_was_given(make, capsys):
         """,
     )
     assert sorted(app.container.names(Command)) == [
-        *("breakfast", "schema", "start", "stop")
+        *("breakfast", "schema", "start", "stop", "validate")
     ]
     assert app.run("breakfast") == 0
     assert module.SEEN == ["Mine", "after"]
@@ -98,7 +98,7 @@ def test_a_class_can_call_it_otherwise_and_have_more(make, capsys):
             @command
             def check(self): return "fine"
     """)
-    there = ["check", "schema", "start", "stop", "up"]
+    there = ["check", "schema", "start", "stop", "up", "validate"]
     assert sorted(app.container.names(Command)) == there
     assert "--size NUMBER" in helped(app, capsys, "up")
     assert app.run("up", "--size", "3") == 0

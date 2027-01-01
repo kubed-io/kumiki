@@ -669,11 +669,13 @@ LINE = "@command\ndef hi(): return 'hi'\n"
 def test_an_app_without_the_cores_command(make, capsys):
     app = make("remove(Command, 'schema')\n" + LINE)
     assert app.run("hi") == 0
-    with pytest.raises(Missing, match=r"no command 'schema': it has hi$"):
+    with pytest.raises(Missing, match=r"no command 'schema': it has validate, hi$"):
         app.run("schema")
     assert "schema" in make(LINE, name="other").container.names(Command)
     with pytest.raises(Missing, match=r"it has none$"):
-        make("remove(Command, 'schema')", name="bare").run("schema")
+        make("remove(Command, 'schema')\nremove(Command, 'validate')", name="bare").run(
+            "schema"
+        )
 
 
 PIPE = (
@@ -685,7 +687,7 @@ PIPE = (
 def test_serve_by_another_name(make, capsys):
     source = "from kubed.core import Server\nmove(Command, 'serve', 'run')\n"
     app = make(source + PIPE + LINE)
-    there = ["hi", "run", "schema", "start", "stop"]
+    there = ["hi", "run", "schema", "start", "stop", "validate"]
     assert sorted(app.container.names(Command)) == there
     for word in ("run", "serve"):  # and whoever starts it as before still can
         assert app.run(word) == 0
@@ -724,6 +726,7 @@ def test_the_commands_of_modules(make, capsys):
         "aws scale",
         "hi",
         "schema",
+        "validate",
     ]
     assert capsys.readouterr().out == "hi\nfound\nscaled\n"
 
@@ -736,7 +739,7 @@ def test_what_a_word_leads_to_goes_with_it(make, capsys):
         app.run("ecs", "scale")
     app.container.meanings.built.clear()
     app.container.remove(Command, "ecs")
-    assert sorted(app.container.names(Command)) == ["hi", "schema"]
+    assert sorted(app.container.names(Command)) == ["hi", "schema", "validate"]
 
 
 def test_the_commands_of_a_class(make, capsys):
@@ -749,6 +752,7 @@ def test_the_commands_of_a_class(make, capsys):
         "aws scale",
         "look",
         "schema",
+        "validate",
     ]
     assert app.run("aws", "scale") == 0
     assert app.run("look") == 0
@@ -860,4 +864,4 @@ def test_what_lies_beside_a_script_is_the_apps(tmp_path):
         "print(app.container.names(Command))\napp.run('hi')\n"
     )
     done = subprocess.run([sys.executable, script], capture_output=True, text=True)
-    assert (done.stdout, done.stderr) == ("['schema', 'hi']\nthe app\n", "")
+    assert (done.stdout, done.stderr) == ("['schema', 'validate', 'hi']\nthe app\n", "")

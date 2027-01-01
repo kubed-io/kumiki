@@ -9,15 +9,7 @@ from typing import Annotated
 
 import pytest
 
-from kubed.core import (
-    SINGLETON,
-    TRANSIENT,
-    App,
-    Container,
-    KubedError,
-    Label,
-    Recipe,
-)
+from kubed.core import SINGLETON, TRANSIENT, App, Container, KubedError, Label, Recipe
 
 pytestmark = pytest.mark.unit
 
@@ -82,24 +74,25 @@ async def test_a_label_that_nothing_has_is_an_error_and_never_the_callers(contai
 
 
 SHOP = """
-from kubed.core import Config, Label, Property, each, key, provide
+from kubed.core import Label, Setting, each, provide, setting
 from typing import Annotated
-key("size", int, 3)
+setting("size", int, default=3)
 class Conn:
     def __init__(self, url): self.url = url
-class Settings(Config):
-    url: str = "none"
-from kubed.core import config
-@config("conn")
+from dataclasses import dataclass
+@dataclass
+class Settings:
+    url: str = setting(default="none")
+@setting("conn")
 class ConnSettings(Settings): ...
 @provide
-def conn(conn: Property[ConnSettings]) -> Conn: return Conn(conn.url)
+def conn(conn: ConnSettings) -> Conn: return Conn(conn.url)
 @each(Conn)
 def conns(): return {"orders": ConnSettings(url="orders")}
 def one(conn: Annotated[Conn | None, Label("orders")]): ...
 def none(conn: Annotated[Conn | None, Label("lost")]): ...
-def size(size: Property[int]): ...
-def wrong(size: Property[str]): ...
+def size(size: Setting[int]): ...
+def wrong(size: Setting[str]): ...
 """
 
 

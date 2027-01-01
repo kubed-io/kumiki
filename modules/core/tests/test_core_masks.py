@@ -16,7 +16,7 @@ import pytest
 from pydantic import Secret, SecretBytes, SecretStr
 from test_core_logging import make, nothing_set, said
 
-from kubed.core import App, Config, KubedError, Label, Property
+from kubed.core import App, KubedError, Label, Setting, setting
 from kubed.core.errors import Misconfigured
 from kubed.core.logs import masks
 
@@ -25,9 +25,9 @@ pytestmark = pytest.mark.unit
 TOKEN = 'pa"ss wörd/1'
 KEY = f"""
 from pydantic import SecretStr
-@config("router")
-class Router(Config):
-    token: SecretStr = SecretStr({TOKEN!r})
+@setting("router")
+class Router:
+    token: SecretStr = setting(default=SecretStr({TOKEN!r}))
 """
 
 
@@ -45,7 +45,7 @@ def heard(make):
     def heard(body: str, *words: str, source: str = KEY) -> list[logging.LogRecord]:
         app = make(f"""{source}
 @command
-def go(app: App, router: Property[Router]):
+def go(app: App, router: Router):
     token = router.token.get_secret_value()
     {body}
 """)
@@ -122,7 +122,7 @@ def test_what_is_reported_to_a_person(make, capsys):
         KEY
         + """
 @command
-def go(router: Property[Router]):
+def go(router: Router):
     raise Unavailable("no " + router.token.get_secret_value(), detail="amqp://a:b@example.com")
 """
     )
@@ -135,19 +135,19 @@ def go(router: Property[Router]):
 def test_one_that_code_set_and_one_that_was_read_before(make, capsys):
     source = """
 from pydantic import SecretStr
-key("one", SecretStr)
-key("two", SecretStr, "before-it-ran")
+setting("one", SecretStr)
+setting("two", SecretStr, default="before-it-ran")
 @command
 def go(): log.info("set-by-code before-it-ran")
 """
     app = make(source)
-    app.container.provide(Annotated[Property, Label("one")], SecretStr("set-by-code"))
+    app.container.provide(Annotated[Setting, Label("one")], SecretStr("set-by-code"))
     app.container.build_now(_two)
     app.run("go")
     assert capsys.readouterr().err.endswith(": *** ***\n")
 
 
-def _two(two: Property[Any]) -> Any: ...
+def _two(two: Setting[Any]) -> Any: ...
 
 
 # --- Which secrets there are ------------------------------------------------------------
@@ -158,9 +158,11 @@ class Plain:
     at: Any
 
 
-class Model(Config):
-    token: SecretStr
-    more: dict[str, Any]
+@setting
+@dataclass
+class Model:
+    token: SecretStr = setting()  # noqa: RUF009
+    more: dict[str, Any] = setting()  # noqa: RUF009
 
 
 @pytest.fixture
@@ -220,7 +222,7 @@ def test_one_behind_a_reference_is_heard_of_each_time_it_is_read(
         + f"""
 from pathlib import Path
 @command
-def go(router: Property[Router]):
+def go(router: Router):
     log.info("a %s", router.token.get_secret_value())
     Path({str(file)!r}).write_text("the-second-one")
     log.info("b %s", router.token.get_secret_value())
@@ -241,11 +243,11 @@ async def op(uri: str) -> str: return "s3cret-found"
 """
 DB = """
 from pydantic import SecretStr
-@config("db")
-class Db(Config):
-    password: SecretStr = SecretStr("")
+@setting("db")
+class Db:
+    password: SecretStr = setting(default=SecretStr(""))
 @command
-def go(db: Property[Db]): log.warning("it is %s", db.password.get_secret_value())
+def go(db: Db): log.warning("it is %s", db.password.get_secret_value())
 """
 
 
@@ -258,11 +260,9 @@ def test_what_was_found_is_masked(make, capsys, monkeypatch):
 def test_what_is_logged_cannot_wait_for_a_client(make, monkeypatch):
     monkeypatch.setenv("LOG_FORMAT", "op://v/a")
     own = """
-@config("logging")
+@setting("logging")
 class Own(Logging):
-    format: str = Field(
-        "text", env="LOG_FORMAT", arg="--log-format", references=True
-    )
+    format: str = setting(default="text", references=True)
 """
     app = make(DB + own, plug=OP)
     with pytest.raises(Misconfigured, match="before that is built"):

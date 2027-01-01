@@ -10,8 +10,11 @@ from __future__ import annotations
 import sys
 from typing import Annotated, Any
 
+from ..settings.definition import Definition
+from ..settings.fields import is_setting_class
+from ..settings.held import Setting
 from .registry import Recorded
-from .symbols import Label, Property, label_of, name_of, symbol_of
+from .symbols import Label, label_of, name_of, symbol_of, type_of
 
 
 class Change(Recorded):
@@ -84,10 +87,15 @@ def _record(change: Change, name: str) -> None:
 def _check(kind: Any, name: str) -> None:
     if isinstance(kind, str):
         raise TypeError(f"{name} takes a type before the label, and not {kind!r} alone")
+    if is_setting_class(type_of(kind)) or isinstance(kind, Definition):
+        raise TypeError(
+            f"a setting goes by its name, whoever asks for it: {name}(Setting, ...), "
+            f"and not {name}({name_of(kind)})"
+        )
 
 
 def _labelled(kind: Any, label: str | None) -> Any:
     symbol = symbol_of(kind if label is None else Annotated[kind, Label(label)])
-    if symbol is Property:
-        raise TypeError("a config key is only ever asked for by its name")
+    if symbol is Setting:
+        raise TypeError("a setting is only ever asked for by its name")
     return symbol

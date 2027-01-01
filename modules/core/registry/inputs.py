@@ -62,7 +62,7 @@ def input_of(parameter: inspect.Parameter) -> Input | None:
         arg = given.get("arg") or ""
         if not isinstance(arg, str):
             raise Miswired(
-                f"{parameter.name} has arg={arg!r}, which is for a config key. A "
+                f"{parameter.name} has arg={arg!r}, which is for a setting. A "
                 'command\'s words go by its parameters, each with arg="name"'
             )
         default = parameter.default
@@ -85,7 +85,7 @@ def inputs_of(factory: Any) -> list[Input]:
 
 
 class Owned(NamedTuple):
-    """A flag of a config key, which may stand anywhere in the line of any command."""
+    """A flag of a setting, which may stand anywhere in the line of any command."""
 
     input: Input
     kind: str  # "value", "switch" or "repeated"
@@ -124,7 +124,7 @@ class Arguments:
         self.left = words[:at]
         self._literal = words[at + 1 :]  # none of these is a flag
         self._taken: dict[str, tuple[Input, Any]] = {}
-        self.owned: Mapping[str, Owned] = {}  # the flags of config keys
+        self.owned: Mapping[str, Owned] = {}  # the flags of settings
         self.settings: dict[str, Any] = {}  # the text of those that were given
         self.behind: Callable[[], Arguments | None] = lambda: None  # the app's own
         self.running = False  # the hooks before the command were called
@@ -160,7 +160,7 @@ class Arguments:
         return found
 
     def lift(self, owned: Mapping[str, Owned]) -> list[str]:
-        """Takes the flags of config keys, as text, from wherever they stand, and says
+        """Takes the flags of settings, as text, from wherever they stand, and says
         which there were."""
         if not self.left or not owned:
             self.owned = owned
@@ -180,7 +180,7 @@ class Arguments:
         return list(found)
 
     def _of_a_key(self, who: str, each: Input) -> bool:
-        """Whether ``each`` is a config key's flag too, and the very same. An error when
+        """Whether ``each`` is a setting's flag too, and the very same. An error when
         it only looks alike."""
         mine = {w for flag in each.flags for w in written(flag, each.kind)}
         for owned in self.owned.values():

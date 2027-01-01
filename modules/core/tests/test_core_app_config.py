@@ -10,32 +10,31 @@ from kubed.core.errors import Misconfigured, Missing, TooLate
 
 SOURCE = """
 from __future__ import annotations
-from kubed.core import (
-    App, Config, ConfigService, Property, command, config, key, provide, reference,
-)
+from kubed.core import App, ConfigService, Setting, command, provide, reference, setting
 
 READ, RAN = [], []
 
 
-class Step(Config):
-    command: str
-    times: int = 1
+@setting
+class Step:
+    command: str = setting()
+    times: int = setting(default=1)
 
 
-@config("server")
-class ServerConfig(Config):
-    host: str = "127.0.0.1"
-    port: int = 8080
+@setting("server")
+class ServerConfig:
+    host: str = setting(default="127.0.0.1")
+    port: int = setting(default=8080)
 
     @property
     def url(self) -> str:
         return f"http://{self.host}:{self.port}"
 
 
-key("entrypoint", str, "breakfast")
-key("steps", list[Step], [])
-key("stations", dict[str, ServerConfig], {})
-key("broken", int, 1)
+setting("entrypoint", str, default="breakfast")
+setting("steps", list[Step], default=[])
+setting("stations", dict[str, ServerConfig], default={})
+setting("broken", int, default=1)
 
 
 @reference("op")
@@ -49,7 +48,7 @@ async def breakfast(): RAN.append("breakfast")
 
 
 @command
-async def dinner(config: ConfigService, server: Property[ServerConfig]):
+async def dinner(config: ConfigService, server: ServerConfig):
     RAN.append(("dinner", await config.get("server") is server))
 
 
@@ -130,11 +129,11 @@ def test_only_the_key_that_is_asked_for_is_read(shop):
     ("path", "said"),
     [
         ("server.prot", "no 'prot' in 'server' of the config: it has host, port, url"),
-        ("steps.0", "no '0' in 'steps' of the config: it has no keys"),
+        ("steps.0", "no '0' in 'steps' of the config: it has nothing in it"),
         ("entrypoint.upper", "no 'upper' in 'entrypoint'"),
         ("server.model_dump", "no 'model_dump' in 'server'"),
         ("server.port.real", "no 'real' in 'server.port'"),
-        ("", "nothing provides the config key ''"),
+        ("", "nothing provides the setting ''"),
     ],
 )
 def test_what_is_not_there_says_what_is(shop, path, said):
@@ -149,7 +148,7 @@ def test_as_any_object_has_it(shop):
     assert not hasattr(config, "nope")
     assert getattr(config, "nope", 3) == 3
     assert "entrypoint" in dir(config)
-    with pytest.raises(Missing, match="no config key 'nope': it has broken"):
+    with pytest.raises(Missing, match="no setting 'nope': it has broken"):
         _ = config.nope
 
 
@@ -161,8 +160,10 @@ def test_within_a_command_that_is_not_async(shop):
 
 
 def test_a_reference_is_followed_for_the_main_function(shop, written):
-    source = "from pydantic import SecretStr\nfrom kubed.core import key\n"
-    written.load("shop.more", f'{source}key("secret", SecretStr, SecretStr("x"))')
+    source = "from pydantic import SecretStr\nfrom kubed.core import setting\n"
+    written.load(
+        "shop.more", f'{source}setting("secret", SecretStr, default=SecretStr("x"))'
+    )
     app = shop(SECRET="op://v/a")
     assert app.config.secret.get_secret_value() == "from op://v/a"
     assert app.config.secret is app.config.secret
@@ -216,5 +217,5 @@ async def test_the_service_lists_and_reads_none(shop):
     app = shop(BROKEN="no number")
     service = await app.container.get(ConfigService)
     assert "server" in service.names()
-    assert not [s for s in app.container.built if "Property" in str(s)]
+    assert not [s for s in app.container.built if "Setting" in str(s)]
     assert await service.get("server.port") == service.get_now("server.port") == 8080

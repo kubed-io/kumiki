@@ -73,7 +73,7 @@ def test_one_server_from_start_to_stop_whatever_runs_between(make, caplog):
 
 def test_an_app_without_a_server_has_none_of_them(make):
     app, _ = make()
-    assert sorted(app.container.names(Command)) == ["schema", "work"]
+    assert sorted(app.container.names(Command)) == ["schema", "validate", "work"]
 
 
 def test_each_is_replaced_renamed_removed_and_hooked_as_any_other(make, capsys):
@@ -94,7 +94,7 @@ def test_each_is_replaced_renamed_removed_and_hooked_as_any_other(make, capsys):
     )
     app.run("--help")
     said = capsys.readouterr().out
-    assert "  open    Answers from then on, and returns\n" in said
+    assert "  open      Answers from then on, and returns\n" in said
     assert "  serve " not in said
     assert [app.run("open"), app.run("stop")] == [0, 0]
     assert module.SEEN == ["before", "made", "up", "own", "down", "after"]

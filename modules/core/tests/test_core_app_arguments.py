@@ -9,31 +9,31 @@ import sys
 import textwrap
 
 import pytest
-from app_ends import again
+from app_ends import OURS, again
 from entrypoint_dists import dist
 from test_core_keys import HEAD, RABBIT, make, nothing_set
 
-from kubed.core import App, AppArguments, Arguments, ConfigService, Invalid, Property
+from kubed.core import App, AppArguments, Arguments, ConfigService, Invalid, Setting
 from kubed.core.errors import Misconfigured, Missing, Miswired, TooLate
 
 pytestmark = pytest.mark.unit
 
 SOURCE = """
-key("port", int, 80, doc="Where.")
-key("tags", list[str], [])
+setting("port", int, default=80, doc="Where.")
+setting("tags", list[str], default=[])
 @command
 def idle(): return "idle"
 @command
-def show(port: Property[int], tags: Property[list[str]]): return f"{port} {tags}"
+def show(port: Setting[int], tags: Setting[list[str]]): return f"{port} {tags}"
 @command
 def deploy(name: Annotated[str, Field(arg="name")] = "", wait: Annotated[bool, Field(arg="--wait")] = False,
            port: Annotated[int, Field(arg="--port")] = 0): return f"{name} {wait} {port}"
 """
 WORDS = """
-key("entrypoint", str, "idle", arg=1, doc="What to do.")
-key("rest", list[str], [], arg=2)
+setting("entrypoint", str, default="idle", arg=1, doc="What to do.")
+setting("rest", list[str], default=[], arg=2)
 @command
-def first(entrypoint: Property[str]): return entrypoint
+def first(entrypoint: Setting[str]): return entrypoint
 """
 
 
@@ -72,16 +72,16 @@ def said(capsys):
 def test_they_count_for_every_run_and_for_the_config(started, said):
     app = started("--port 9 --tags a --tags b")
     assert app.config.port == 9
-    assert said(app, "show") == "9 ['a', 'b']"
+    assert said(app, "show") == '9 ["a","b"]'
     assert said(app, "idle") == "idle"
-    assert said(app, "show") == "9 ['a', 'b']"
+    assert said(app, "show") == '9 ["a","b"]'
 
 
 def test_those_of_one_run_go_first_and_end_with_it(started, said):
     app = started("--port 9 --tags a")
     assert said(app, "deploy", "x", "--port", "1") == "x False 1"
     assert said(app, "deploy", "x") == "x False 9"  # the same flag, so the same value
-    assert said(app, "show", "--tags", "b") == "9 ['b']"
+    assert said(app, "show", "--tags", "b") == '9 ["b"]'
     with pytest.raises(TooLate, match="--port can't set it now"):
         app.run("idle", "--port", "1")
 
@@ -89,7 +89,7 @@ def test_those_of_one_run_go_first_and_end_with_it(started, said):
 def test_an_app_that_hands_its_line_over_works_as_it_did(started, said):
     for line, printed in [
         ("show --port 9", "9 []"),
-        ("--port 9 show --tags a", "9 ['a']"),
+        ("--port 9 show --tags a", '9 ["a"]'),
         ("deploy x --wait", "x True 0"),
         ("deploy -- --wait", "--wait False 0"),
     ]:
@@ -114,7 +114,7 @@ async def test_whoever_needs_them_has_them(started):
     app = started("--port 9 x")
     given = await app.container.get(AppArguments)
     assert given.words == ["--port", "9", "x"]
-    assert await app.container.get(Property, "port") == 9  # with no run and no config
+    assert await app.container.get(Setting, "port") == 9  # with no run and no config
     assert given.left == ["x"]
     assert Arguments not in app.container.values
 
@@ -146,7 +146,6 @@ def test_a_module_that_comes_after_the_config_was_asked(make, written, said):
 
 @pytest.fixture
 def logs(monkeypatch):
-    from kubed.core.logs.key import OURS
     from kubed.core.registry import registry
 
     monkeypatch.setattr(registry, "CLASSIFIERS", [*registry.CLASSIFIERS, OURS])
@@ -179,7 +178,7 @@ def test_the_config_file(started, tmp_path):
 
 def test_a_mistyped_flag_is_told_once_and_without_its_value(started, said, caplog):
     app = started("--prot=s3cret --tags a --nope 5")
-    assert said(app, "show") == "80 ['a']"
+    assert said(app, "show") == '80 ["a"]'
     assert said(app, "idle") == "idle"
     assert caplog.messages == [
         "the app was started with what it doesn't know: nothing takes --prot, --nope"
@@ -197,7 +196,7 @@ def test_what_something_takes_is_not(started, said, caplog, line):
 
 def test_a_flag_that_is_for_another_app_is_not(started, make, said, caplog):
     make(
-        "key('other', str, '')\n@command\ndef it(x: Annotated[str, Field(arg='--its')] = ''): ...",
+        "setting('other', str, default='')\n@command\ndef it(x: Annotated[str, Field(arg='--its')] = ''): ...",
         "two",
     )
     assert said(started("--other x --its y"), "idle") == "idle"
@@ -211,7 +210,9 @@ def test_nobody_can_tell_when_a_command_reads_the_line(started, said, caplog):
 
 
 def test_a_module_that_may_come_has_its_time(make, written, caplog, monkeypatch):
-    written.write("plug", HEAD + "class Plug(KubedModule): ...\nkey('late', str, '')")
+    written.write(
+        "plug", HEAD + "class Plug(KubedModule): ...\nsetting('late', str, default='')"
+    )
     dist(written.root, "plug", "modules.kubed.io", {"plug": "plug:Plug"})
     make(
         "@command\ndef idle(): ...\n@command\ndef init(modules: Modules): modules.load('plug')"
@@ -252,7 +253,7 @@ def test_a_word_by_its_position(started, said):
 
 
 def test_the_order_of_declaring_plays_no_part(started):
-    app = started("a b", "key('b', str, arg=2)\nkey('a', str, arg=1)")
+    app = started("a b", "setting('b', str, arg=2)\nsetting('a', str, arg=1)")
     assert (app.config.a, app.config.b) == ("a", "b")
 
 
@@ -261,19 +262,19 @@ def test_a_word_after_an_unknown_flag_is_not_guessed(started):
     assert app.config.entrypoint == "idle"
     with pytest.raises(Invalid, match="nobody can tell which word is the one for rest"):
         _ = app.config.rest
-    with pytest.raises(Invalid, match="--prot is no flag of a config key"):
+    with pytest.raises(Invalid, match="--prot is no flag of a setting"):
         _ = started("--prot s3cret idle", SOURCE + WORDS).config.entrypoint
 
 
 def test_a_word_is_not_used_twice(started, said):
     app = started("first", SOURCE + WORDS)
     with pytest.raises(
-        Miswired, match="word 1 of the line is the config key 'entrypoint'"
+        Miswired, match="word 1 of the line is the setting 'entrypoint'"
     ):
         app.run(*app._args.words)  # as app.run(*sys.argv[1:]) does
     app = started("first", SOURCE + WORDS)
     assert app.config.entrypoint == "first"
-    with pytest.raises(Miswired, match="give the key a flag in place of arg=1"):
+    with pytest.raises(Miswired, match="give the setting a flag in place of arg=1"):
         app.run(*app._args.words)
     assert said(app, app.config.entrypoint) == "first"
     # A command that doesn't ask for it is none of its business.
@@ -283,11 +284,12 @@ def test_a_word_is_not_used_twice(started, said):
 
 def test_more_words_than_there_are_places(started, said, caplog):
     app = started(
-        "idle s3cret y", "key('a', str, '', arg=1)\n@command\ndef idle(): ..."
+        "idle s3cret y",
+        "setting('a', str, default='', arg=1)\n@command\ndef idle(): ...",
     )
     said(app, app.config.a)
     assert [each.partition("know: ")[2] for each in caplog.messages] == [
-        "no config key has a place for the last 2 of its words"
+        "no setting has a place for the last 2 of its words"
     ]
 
 
@@ -295,11 +297,11 @@ def test_more_words_than_there_are_places(started, said, caplog):
     ("source", "why"),
     [
         (
-            "key('a', str, arg=1)\nkey('b', str, arg=1)",
-            "more than one config key has the word 1",
+            "setting('a', str, arg=1)\nsetting('b', str, arg=1)",
+            "more than one setting has the word 1",
         ),
         (
-            "key('a', list[str], arg=1)\nkey('b', str, arg=2)",
+            "setting('a', list[str], arg=1)\nsetting('b', str, arg=2)",
             "a list has to be the last",
         ),
     ],
@@ -315,9 +317,9 @@ def test_a_secret_by_a_word_is_masked(logs, started, capsys):
     source = """
 import logging
 from pydantic import SecretStr
-key("token", SecretStr, arg=1)
+setting("token", SecretStr, arg=1)
 @command
-def idle(token: Property[SecretStr]): logging.getLogger("x").error("it is %s", token.get_secret_value())
+def idle(token: Setting[SecretStr]): logging.getLogger("x").error("it is %s", token.value.get_secret_value())
 """
     assert started("s3cret-token", source).run("idle") == 0
     said = capsys.readouterr().err
@@ -333,6 +335,7 @@ def test_help_says_what_the_app_is_started_with(started, said):
         usage: acme ENTRYPOINT REST... [flags]
 
         commands:
+          validate  Checks the whole config
           idle
           show
           deploy
@@ -362,7 +365,7 @@ def test_help_of_an_app_that_runs_one_command(started, said):
 
 def test_help_comes_before_what_is_missing(started, capsys):
     with pytest.raises(SystemExit) as left:
-        _ = started("--help", "key('entrypoint', str, arg=1)").config.entrypoint
+        _ = started("--help", "setting('entrypoint', str, arg=1)").config.entrypoint
     assert left.value.code == 0
     assert capsys.readouterr().out.startswith("usage: acme ENTRYPOINT")
 
@@ -377,13 +380,13 @@ def test_a_real_process(tmp_path):
     (tmp_path / "main.py").write_text(
         textwrap.dedent("""
         import sys
-        from kubed.core import App, KubedError, Property, command, key
-        key("entrypoint", str, "breakfast", arg=1)
-        key("port", int, 80)
+        from kubed.core import App, KubedError, Setting, command, setting
+        setting("entrypoint", str, default="breakfast", arg=1)
+        setting("port", int, default=80)
         @command
-        def breakfast(port: Property[int]): return f"breakfast {port}"
+        def breakfast(port: Setting[int]): return f"breakfast {port}"
         @command
-        def dinner(port: Property[int]): return f"dinner {port}"
+        def dinner(port: Setting[int]): return f"dinner {port}"
         def main():
             app = App("shop", autoload=False)
             try: return app.run(app.config.entrypoint)

@@ -13,7 +13,6 @@ import pytest
 from kubed.core import App, KubedError, Logging, Unavailable, hold, quiet
 from kubed.core.errors import Denied, Misconfigured, level_of
 from kubed.core.logs import loggers
-from kubed.core.logs.key import SETTINGS
 from kubed.core.logs.setup import LOGS
 
 pytestmark = pytest.mark.unit
@@ -22,8 +21,8 @@ HEAD = """
 import logging
 from typing import Annotated
 from kubed.core import (
-    App, Config, Field, Label, Logging, KubedModule, Property, Run, Server, Unavailable, before,
-    command, config, hold, key, provide, quiet, remove, worker,
+    App, Field, KubedModule, Label, Logging, Run, Server, Setting, Unavailable,
+    before, command, hold, provide, quiet, remove, setting, worker,
 )
 log = logging.getLogger("acme.poll")
 """
@@ -225,8 +224,8 @@ def test_the_file_and_a_pattern(said, tmp_path):
     ("env", "value", "why"),
     [
         ("LOG_LEVEL", "loud", "Input should be 'CRITICAL'"),
-        ("LOG_FORMAT", "pretty", "it is neither text, json nor a pattern"),
-        ("LOG_FORMAT", "%(levelname)d", "it is neither text, json nor a pattern"),
+        ("LOG_FORMAT", "pretty", "format is neither text, json nor a pattern"),
+        ("LOG_FORMAT", "%(levelname)d", "format is neither text, json nor a pattern"),
         ("LOG_LEVELS", "acme", "it is written as name=level"),
         ("LOG_LEVELS", "=debug", "the name of a logger is missing"),
         ("LOG_LEVELS", "{acme", "it isn't valid JSON"),
@@ -237,19 +236,13 @@ def test_a_wrong_one_is_a_setup_error_in_one_line(make, monkeypatch, env, value,
     app = make("@command\ndef go(): raise AssertionError")
     with pytest.raises(Misconfigured, match=why) as wrong:
         app.run("go")
-    assert f"(env {env})" in str(wrong.value) and "\n" not in str(wrong.value)
+    assert env in str(wrong.value) and "\n" not in str(wrong.value)
     assert app.run("go", "--help") == 0
 
 
-def test_what_is_said_of_the_key_beside_its_class_is_true():
-    from kubed.config import Key
-
-    true = Key("logging", Logging).settings
-    names = ("path", "type", "env", "arg", "kind", "doc", "required")
-    for ours, one in zip(SETTINGS, true, strict=True):
-        for name in names:
-            assert getattr(ours, name) == getattr(one, name)
-    assert Logging().model_dump() == {"level": "INFO", "format": "text", "levels": {}}
+def test_what_it_is_when_nothing_is_set():
+    made = Logging()
+    assert (made.level, made.format, made.levels) == ("INFO", "text", {})
 
 
 # --- Marks ------------------------------------------------------------------------------
@@ -333,9 +326,9 @@ def test_a_class_raises_what_the_place_says_and_never_lowers_it():
 
 def test_an_apps_own_section_and_a_modules(said):
     own = """
-@config("logging")
+@setting("logging")
 class Own(Logging):
-    level: str = Field("DEBUG", env="LOG_LEVEL", arg="--log-level")
+    level: str = setting(default="DEBUG")
 """
     assert "DEBUG acme.poll: d" in said(THREE, before=own)
     assert "DEBUG acme.poll: d" not in said(THREE, "--log-level", "INFO", before=own)
@@ -347,8 +340,11 @@ class Own(Logging):
 def test_one_that_is_no_key_but_made(said):
     plug = """
 class Plug(KubedModule):
-    @provide(symbol=Annotated[Property, Label("logging")])
-    def quieter(self): return Logging(level="warning")
+    @provide(symbol=Annotated[Setting, Label("logging")])
+    def quieter(self):
+        made = Logging()
+        made.level = "WARNING"
+        return made
 """
     assert said("log.info('i'); log.warning('w')", plug=plug) == [
         "WARNING acme.poll: w"
@@ -359,9 +355,9 @@ def test_what_a_module_logs_while_it_is_loaded(written, capsys, make):
     source = """
 class Plug(KubedModule):
     def on_load(self): log.info("loading"); quiet("noisy")
-@config("logging")
+@setting("logging")
 class Own(Logging):
-    format: str = Field("json", env="LOG_FORMAT", arg="--log-format")
+    format: str = setting(default="json")
 """
     app = make(
         "@command\ndef go(): log.info('ran'); logging.getLogger('noisy').info('x')"
@@ -378,7 +374,7 @@ class Own(Logging):
 def test_an_app_that_removes_it_has_python_as_it_is(said):
     root = logging.getLogger()
     before, level = root.handlers[:], root.level
-    took = 'remove(Property, "logging")'
+    took = 'remove(Setting, "logging")'
     assert said("log.info('x')", before=took) == []
     assert root.handlers == before and root.level == level
 

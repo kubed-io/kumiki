@@ -8,11 +8,12 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, TextIO
 
 from ..errors import Misconfigured
-from ..registry.symbols import Property, type_of
+from ..registry.symbols import type_of
+from ..settings.held import Setting
 from .formats import PATTERN, Json, Text
-from .key import section_of, source_of
 from .loggers import LEVELS
 from .masks import keep, mask_all, mask_none
+from .section import source_of, value_from
 
 if TYPE_CHECKING:
     from ..container import Container
@@ -141,7 +142,7 @@ def set_up(container: Container, words: Sequence[str]) -> None:
     if source is None:
         LOGS.undo()
         return
-    LOGS.set_up(section_of(container, source, words))
+    LOGS.set_up(value_from(container, source, words))
     LOGS.source = source
 
 
@@ -152,7 +153,7 @@ def set_up_again(container: Container, words: Sequence[str]) -> None:
     else:
         set_up(container, words)
     for symbol, value in {**container.built, **container.values}.items():
-        if type_of(symbol) is Property:  # read before this, or set by code
+        if type_of(symbol) is Setting:  # read before this, or set by code
             keep(value)
-    container.meanings.keys.by_code.keep_secrets()
+    container.meanings.settings.by_code.keep_secrets()
     LEVELS.say_marks()

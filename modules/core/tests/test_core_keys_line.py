@@ -16,7 +16,7 @@ from app_ends import again
 from entrypoint_dists import dist
 from test_core_keys import HEAD, PAGE, RABBIT, make, nothing_set, value
 
-from kubed.core import Arguments, Invalid, Label, Property
+from kubed.core import Arguments, Invalid, Label, Setting
 from kubed.core.errors import Misconfigured, Missing, Miswired, TooLate
 
 pytestmark = pytest.mark.unit
@@ -25,10 +25,10 @@ APP = (
     PAGE
     + """
 NAME = Annotated[str, Field(arg="name")]
-key("debug", bool, False)
-key("tags", list[str], [])
-key("site_name", str, "none")
-key("broken", int, 1)
+setting("debug", bool, default=False)
+setting("tags", list[str], default=[])
+setting("site_name", str, default="none")
+setting("broken", int, default=1)
 class Client:
     def __init__(self): SEEN.append("client")
 @command
@@ -36,7 +36,7 @@ def show(page: Page): return page.description
 @command
 def idle(): return "idle"
 @command
-def every(debug: Property[bool], tags: Property[list[str]], site_name: Property[str]):
+def every(debug: Setting[bool], tags: Setting[list[str]], site_name: Setting[str]):
     return f"{debug} {tags} {site_name}"
 @command
 def send(client: Client, name: NAME, loud: Annotated[bool, Field(arg="--loud")] = False):
@@ -44,9 +44,9 @@ def send(client: Client, name: NAME, loud: Annotated[bool, Field(arg="--loud")] 
 @commands
 class Service:
     @command
-    def find(self, name: NAME, description: Property[str]): return f"{name}: {description}"
+    def find(self, name: NAME, description: Setting[str]): return f"{name}: {description}"
 @command
-def broken(broken: Property[int]): return broken
+def broken(broken: Setting[int]): return broken
 """
 )
 
@@ -76,7 +76,7 @@ def said(make, capsys):
         ("service --description x find bob", "bob: x"),
         ("service find --description x bob", "bob: x"),
         ("service find bob --description x", "bob: x"),
-        ("--debug every --tags a --site-name s --tags b", "True ['a', 'b'] s"),
+        ("--debug every --tags a --site-name s --tags b", 'True ["a","b"] s'),
         ("every --debug --no-debug", "False [] none"),
         ("show --description a --description b", "b"),
         ("send --debug bob --loud", "bob True"),
@@ -127,7 +127,7 @@ def same(text: Annotated[str, Field(arg="--description")], debug: Annotated[bool
 """
     )
     for name in ("other", "short", "off"):
-        with pytest.raises(Miswired, match=f"^{name} and the config key '(desc|debug)"):
+        with pytest.raises(Miswired, match=f"^{name} and the setting '(desc|debug)"):
             app.run(name)
     assert app.run("idle") == 0
 
@@ -149,17 +149,17 @@ def same(text: Annotated[str, Field(arg="--description")], page: Page,
 
 
 def test_a_clashing_flag_is_an_error_when_it_is_used(make):
-    app, _ = make(APP + "key('no_debug', str, '')\n")
+    app, _ = make(APP + "setting('no_debug', str, default='')\n")
     assert app.run("idle") == 0
     for line in (["--debug"], ["--no-debug"]):
         with pytest.raises(
-            Miswired, match="more than one config key has the flag --no-debug"
+            Miswired, match="more than one setting has the flag --no-debug"
         ):
             app.run("idle", *line)
 
 
 def test_the_flag_of_a_key_that_two_modules_have(make):
-    plug = "class Plug(KubedModule): ...\nkey('name', str, 'x')\n"
+    plug = "class Plug(KubedModule): ...\nsetting('name', str, default='x')\n"
     app, _ = make(APP, one=plug, two=plug)
     assert app.run("idle") == 0
     with pytest.raises(Missing, match="more than one module"):
@@ -168,7 +168,7 @@ def test_the_flag_of_a_key_that_two_modules_have(make):
 
 def test_a_moved_keys_flag(make, capsys):
     app, _ = make(
-        "move(Property, 'rabbitmq', 'broker')\n",
+        "move(Setting, 'rabbitmq', 'broker')\n",
         plug=RABBIT
         + "@command\ndef url(connection: Connection): return connection.url\n",
     )
@@ -180,7 +180,8 @@ def test_a_moved_keys_flag(make, capsys):
 
 def test_a_key_named_like_a_command(make, capsys):
     app, _ = make(
-        APP + "key('show', str, '')\n@command\ndef it(show: Property[str]): return show"
+        APP
+        + "setting('show', str, default='')\n@command\ndef it(show: Setting[str]): return show"
     )
     assert app.run("it", "--show", "show") == 0
     assert again(app).run("--show", "it", "show") == 0
@@ -219,7 +220,7 @@ def test_a_wrong_value_ends_the_app_with_2(make, file, capsys, monkeypatch):
     said = capsys.readouterr().err
     assert said.splitlines() == [
         f"acme: broken (file {file}): Input should be a valid integer, unable to parse string as an integer",
-        "  while building the config key 'broken'",
+        "  while building the setting 'broken'",
     ]
     assert "s3cret" not in said
     with pytest.raises(ValueError, match="does not exist"):
@@ -241,7 +242,7 @@ def test_the_file_is_read_once_and_an_unknown_name_is_one_warning(
     )
     file.write_text("descripton: s3cret\nrabbitmq: {}\ndebug: true\n")
     monkeypatch.setenv("CONFIG_FILE", str(file))
-    app, _ = make(APP + "move(Property, 'rabbitmq', 'broker')", plug=RABBIT)
+    app, _ = make(APP + "move(Setting, 'rabbitmq', 'broker')", plug=RABBIT)
     assert app.run("idle") == 0
     assert reads == [] and caplog.messages == []
     assert app.run("every") == 0
@@ -270,13 +271,13 @@ def test_a_key_that_a_hook_loads_is_known_to_the_file(
     monkeypatch.setenv("CONFIG_FILE", str(file))
     app, _ = make(
         """
-key("modules", list[str], [])
+setting("modules", list[str], default=[])
 @before()
-def choose(modules: Property[list[str]], loader: Modules):
+def choose(modules: Setting[list[str]], loader: Modules):
     import importlib
     for name in modules: loader.load(importlib.import_module(name).Plug)
 @command
-async def url(container: Container): return (await container.get(Property, "rabbitmq")).url
+async def url(container: Container): return (await container.get(Setting, "rabbitmq")).value.url
 @command
 def fails(): raise LookupError
 @commands
@@ -299,7 +300,7 @@ class Deep:
 def test_each_app_has_its_own_values_and_keeps_them(make, capsys):
     app, _ = make(
         APP
-        + "@command\ndef add(tags: Property[list[str]]):\n    tags.append('x')\n    return str(tags)"
+        + "@command\ndef add(tags: Setting[list[str]]):\n    tags.value.append('x')\n    return str(tags.value)"
     )
     assert app.run("show", "--description", "one") == 0
     assert app.run("show") == 0
@@ -314,10 +315,10 @@ def test_each_app_has_its_own_values_and_keeps_them(make, capsys):
 def test_two_apps_in_one_process(make, capsys):
     one, _ = make(APP)
     two, _ = make(
-        "key('other', str, 'two')\n@command\ndef show(other: Property[str]): return other",
+        "setting('other', str, default='two')\n@command\ndef show(other: Setting[str]): return other",
         "other",
     )
-    assert two.container.names(Property) == ["other"]
+    assert two.container.names(Setting) == ["other"]
     assert one.run("show", "--description", "a") == two.run("show", "--other", "b") == 0
     with pytest.raises(Invalid, match="--description"):
         two.run("show", "--description", "a")
@@ -337,9 +338,9 @@ def test_a_key_that_was_read_before_the_run(make, capsys, file):
 
 async def test_code_wins_over_the_flag(make):
     app, _ = make(APP)
-    app.container.provide(Annotated[Property, Label("description")], "code")
+    app.container.provide(Annotated[Setting, Label("description")], "code")
     app.container.values[Arguments] = line = Arguments(["--description", "flag"])
-    app.container.meanings.keys.take(line)
+    app.container.meanings.settings.take(line)
     assert line.left == []
     assert await value(app, "description") == "code"
 
@@ -391,14 +392,15 @@ async def test_threads_and_tasks_read_it_once(make, monkeypatch):
     app, _ = make(APP)
     from kubed.config import Key
 
+    monkeypatch.setenv("DESCRIPTION", "x")
     reads, read = [], Key.merged
     monkeypatch.setattr(
         Key, "merged", lambda self, *a, **k: reads.append(self) or read(self, *a, **k)
     )
 
-    def ask(description: Property[str]): return description  # fmt: skip
+    def ask(description: Setting[str]): return description  # fmt: skip
 
-    ask.__annotations__["description"] = Property[str]
+    ask.__annotations__["description"] = Setting[str]
     found: list[str] = []
     asks = [
         threading.Thread(target=lambda: found.append(app.container.build_now(ask)))
@@ -408,7 +410,7 @@ async def test_threads_and_tasks_read_it_once(make, monkeypatch):
         each.start()
     for each in asks:
         each.join()
-    assert found == ["nothing yet"] * 8
+    assert found == ["x"] * 8
     await asyncio.gather(*(value(app, "description") for _ in range(8)))
     assert len(reads) == 1
 
@@ -424,14 +426,16 @@ async def test_a_reload_declares_it_again(make):
 # --- What it costs -----------------------------------------------------------------------
 
 
-def test_pydantic_is_loaded_when_a_key_is_declared_and_not_before():
+def test_pydantic_is_loaded_when_a_text_is_read_and_not_before():
     code = (
         "import sys, kubed.core.app\n"
-        "from kubed.core import App, Property, command, config, key\n"
+        "from kubed.core import App, command, setting\n"
         "@command\ndef idle(): ...\n"
         "assert App('a', autoload=False).run('idle') == 0\n"
-        "assert not {'pydantic', 'yaml', 'kubed.config'} & set(sys.modules)\n"
-        "key('a', str, '')\n"
+        "setting('a', str, default='')\n"
+        "assert App('a', autoload=False).config.a == ''\n"
+        "assert not {'pydantic', 'yaml'} & set(sys.modules)\n"
+        "assert App('a', args=['--a', 'x'], autoload=False).config.a == 'x'\n"
         "assert 'pydantic' in sys.modules\n"
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)

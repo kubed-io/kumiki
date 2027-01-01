@@ -28,8 +28,19 @@ from contextlib import (
 )
 from typing import Any, TypeVar, overload
 
-from .annotations import returned
-from .symbols import SESSION, SINGLETON, TRANSIENT, Recipe, name_of, place_of, symbol_of
+from .annotations import _parameters, returned
+from .symbols import (
+    SESSION,
+    SINGLETON,
+    TRANSIENT,
+    Recipe,
+    by_name,
+    is_asked,
+    label_of,
+    name_of,
+    place_of,
+    symbol_of,
+)
 
 T = TypeVar("T")
 
@@ -112,6 +123,7 @@ class Classifier(Recorded):
                 raise TypeError("it yields, and its return type is no Iterator[...]")
             if gives is None:
                 raise TypeError("it has no return type")
+            gives = self._named(gives)
         if inspect.isasyncgenfunction(made):
             factory = asynccontextmanager(made)
         elif inspect.isgeneratorfunction(made):
@@ -121,6 +133,21 @@ class Classifier(Recorded):
         else:
             factory = made
         return symbol_of(gives), factory
+
+    def _named(self, gives: Any) -> Any:
+        """A ``Setting[...]`` without a label is the one that a wrapper asks for, or has
+        the name of the function that gives it."""
+        if not is_asked(gives) or label_of(gives) is not None:
+            return gives
+        if not self.wraps:
+            return by_name(gives, self.made.__name__)
+        asked = [p.annotation for p in _parameters(self.made) if is_asked(p.annotation)]
+        if len(asked) != 1:
+            raise TypeError(
+                "it doesn't say which setting it wraps: "
+                '@wrap(symbol=Annotated[Setting, Label("its_name")])'
+            )
+        return asked[0]
 
 
 class Unreadable(str):

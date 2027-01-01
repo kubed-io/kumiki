@@ -19,17 +19,17 @@ APP = (
     "from pydantic import SecretStr\n"
     + PAGE
     + """
-key("token", SecretStr, "s3cret", doc="Who it is.")
-key("needed", int)
-key("retries", int, 0)
-key("debug", bool, True)
-key("broker", str, "amqp://guest:s3cret@example.com", env="AT")
+setting("token", SecretStr, default="s3cret", doc="Who it is.")
+setting("needed", int)
+setting("retries", int, default=0)
+setting("debug", bool, default=True)
+setting("broker", str, default="amqp://guest:s3cret@example.com", env="AT")
 class Tenant:
     def __init__(self, name: Annotated[str, Field(arg="--tenant")] = "main"): ...
 @command
 def idle(): SEEN.append("ran")
 @before()
-def told(needed: Property[int]): SEEN.append("hook")
+def told(needed: Setting[int]): SEEN.append("hook")
 @commands
 class Service:
     '''Services.'''
@@ -116,10 +116,10 @@ def test_without_a_key_there_are_no_global_flags(make, capsys):
 
 def test_the_keys_of_modules(make, capsys):
     tools = (
-        "class Plug(KubedModule): ...\nkey('late', str, '')\n"
-        "@command\ndef url(late: Property[str]): ...\n"
+        "class Plug(KubedModule): ...\nsetting('late', str, default='')\n"
+        "@command\ndef url(late: Setting[str]): ...\n"
     )
-    move = "move(Property, 'rabbitmq', 'broker')\n"
+    move = "move(Setting, 'rabbitmq', 'broker')\n"
     app, _ = make(PAGE + move, plug=RABBIT, tools=tools)
     assert app.run("url", "--late", "x", "--help") == 0
     said = capsys.readouterr().out

@@ -8,6 +8,12 @@ from typing import Any
 
 import pytest
 
+from kubed.core.logs.section import Logging
+from kubed.core.registry import registry
+
+# The core's own setting, for a test that has those of its own alone.
+OURS = next(c for c in registry.CLASSIFIERS if getattr(c, "definition", 0) is Logging)
+
 
 def end(app: Any) -> None:
     """Stops the workers and servers, in the app's own loop, and ends that."""
