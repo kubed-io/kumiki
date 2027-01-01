@@ -133,6 +133,7 @@ def test_half_an_issuer_ends_the_start(app_of, starts, words, says):
         ("issuer", "https://sso.example.com/a b"),
         ("jwks-uri", "data:application/json,{}"),
         ("scopes", 'a"b'),
+        ("roles", " , "),
         ("header", "X-Jwt: x"),
     ],
 )

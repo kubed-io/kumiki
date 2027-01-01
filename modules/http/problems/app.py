@@ -22,11 +22,12 @@ from .edge import STATUSES, Problems, asked, log
 from .problem import MEDIA_TYPE, ProblemDetails, problem
 
 _SCHEMAS = "#/components/schemas/"
-# What FastAPI says of a 422 is left out where there is a default, which has it.
-_ANY = {
-    "description": "It failed. The problem says why",
-    "content": {MEDIA_TYPE: {"schema": {"$ref": f"{_SCHEMAS}ProblemDetails"}}},
-}
+
+
+def answers_with(description: str) -> dict[str, Any]:
+    """A problem, as the document has it."""
+    schema = {"$ref": f"{_SCHEMAS}ProblemDetails"}
+    return {"description": description, "content": {MEDIA_TYPE: {"schema": schema}}}
 
 
 def with_problems(options: dict[str, Any]) -> Assembling:
@@ -38,7 +39,9 @@ def with_problems(options: dict[str, Any]) -> Assembling:
         RequestValidationError: _wrong_request,
         **(options.get("exception_handlers") or {}),
     }
-    responses = {"default": _ANY, **(options.get("responses") or {})}
+    # What FastAPI says of a 422 is left out where there is a default, which has it.
+    any_error = answers_with("It failed. The problem says why")
+    responses = {"default": any_error, **(options.get("responses") or {})}
     app = FastAPI(**{**options, "exception_handlers": handlers, "responses": responses})
     app.add_middleware(Problems, statuses=statuses)
     _document(app)

@@ -44,6 +44,7 @@ class ByIssuer(SignIn):
         self.issuer, self.scopes = oidc.issuer, tuple(oidc.scopes)
         self.keys = Keys(oidc.issuer, oidc.jwks_uri)
         self.header = None if oidc.header.lower() == "authorization" else oidc.header
+        self.schemes = _schemes(self.header, token)
         for name in ("issuer", "jwks_uri"):
             if (url := getattr(oidc, name)) and is_plain(url):
                 said = (
@@ -119,6 +120,15 @@ class ByIssuer(SignIn):
                 raise Refused("its exp or nbf is no number")
             return claims
         raise Refused("InvalidSignatureError")
+
+
+def _schemes(header: str | None, token: ByToken | None) -> dict[str, dict[str, Any]]:
+    schemes = dict(token.schemes) if token else {}
+    if header:
+        schemes["jwt"] = {"type": "apiKey", "in": "header", "name": header}
+    elif not token:
+        schemes["bearer"] = {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"}
+    return schemes
 
 
 def _principal(claims: dict[str, Any], oidc: Any) -> Principal:

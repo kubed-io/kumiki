@@ -41,8 +41,10 @@ async def door(
     signs_in = container.knows(SignIn)  # an app that doesn't load the module has none
     sign_in = await container.get(SignIn) if signs_in else None
     if sign_in is not None:
+        from ..auth.document import says_who_may
         from ..auth.guard import Guard
 
+        says_who_may(made.app, sign_in)
         log.info("sign-in: %s", ", ".join(sign_in.kinds))
         router = made.app.router
         return partial(Guard, sign_in=sign_in, router=router, statuses=made.statuses)

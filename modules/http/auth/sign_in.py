@@ -6,8 +6,9 @@ import asyncio
 import inspect
 import logging
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from kubed.core import Property
@@ -47,11 +48,13 @@ class NotLetIn(Denied):
 class SignIn:
     """Finds out who asks. An app has one, or None when nobody is checked. ``kinds`` is
     what the log calls it when the app starts. ``issuer`` is where somebody signs in,
-    and ``scopes`` are what to ask for there: a client of MCP is told both."""
+    and ``scopes`` are what to ask for there: a client of MCP is told both. ``schemes``
+    are for the OpenAPI document: each way to say who asks, by its name."""
 
     kinds: tuple[str, ...] = ()
     issuer: str | None = None
     scopes: tuple[str, ...] = ()
+    schemes: Mapping[str, dict[str, Any]] = MappingProxyType({})
 
     async def who(self, asked: HTTPConnection) -> Principal | None:
         """Who it is, or None for somebody who hasn't signed in. An error is never
@@ -63,6 +66,7 @@ class ByToken(SignIn):
     """The one token of the app, whose sender is its admin."""
 
     kinds = ("token",)
+    schemes = MappingProxyType({"bearer": {"type": "http", "scheme": "bearer"}})
 
     def __init__(self, auth: Any) -> None:
         self.auth = auth

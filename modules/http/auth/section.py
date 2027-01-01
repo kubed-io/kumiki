@@ -59,7 +59,10 @@ class OidcSettings(Config):
             return given
         if given.lstrip().startswith("["):
             return json.loads(given)
-        return [each.strip() for each in given.split(",") if each.strip()]
+        its = [each.strip() for each in given.split(",") if each.strip()]
+        if given.strip() and not its:  # two texts that are missing, with a comma
+            raise ValueError("there is nothing between the commas")
+        return its
 
     @field_validator("issuer", "jwks_uri")
     @classmethod

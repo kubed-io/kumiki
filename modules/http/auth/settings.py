@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, TypeGuard
 from urllib.parse import urlsplit
 
 from kubed.core import Setting, later
@@ -94,7 +94,7 @@ def why_not(token: str) -> str | None:
     return None
 
 
-def is_url(given: Any) -> bool:
+def is_url(given: Any) -> TypeGuard[str]:
     """Whether it is an address to ask by HTTP. There is no password in it, since it is
     in the log."""
     if not isinstance(given, str) or not re.fullmatch(r"https?://[!-~]+", given):
