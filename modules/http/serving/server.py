@@ -22,6 +22,7 @@ from ..endpoints.app import put_together
 from ..endpoints.probes import give_way, is_probe, others
 from ..problems.edge import Problems, asked
 from ..problems.problem import problem
+from .door import put_before
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -57,6 +58,7 @@ async def made(
     # an error too. The first one is inside of them, so that they see its answers.
     http.app.add_middleware(Problems, statuses=http.statuses)
     sockets = await _listening(settings.host, settings.port)
+    put_before(http.app, settings, sockets)
     return HttpServer(http.app, sockets, settings.graceful_timeout, run)
 
 

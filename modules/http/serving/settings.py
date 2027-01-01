@@ -44,4 +44,10 @@ SETTINGS = (
         "cluster: flows,*.tools.svc. A * alone is any.",
         [],
     ),
+    Setting(
+        *("server.allowed_origins", list[str], "ALLOWED_ORIGINS", "--allowed-origins"),
+        "The pages from elsewhere that may ask the app in a browser, each as "
+        "https://app.example.com. A * alone is any.",
+        [],
+    ),
 )

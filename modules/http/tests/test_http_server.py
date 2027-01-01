@@ -326,7 +326,7 @@ async def bug(): raise ValueError("hunter2")
 
 def test_what_a_hook_puts_in_is_served(make, serving, caplog):
     app, _ = make(GUARD)
-    with serving(app) as http:
+    with serving(app, "--allowed-origins", "*") as http:
         http.headers["Origin"] = "http://app.example.com"
         assert http.get("/put").json() == "service"
         refused = http.get("/put?no=1")

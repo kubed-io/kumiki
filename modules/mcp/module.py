@@ -100,7 +100,8 @@ class McpModule(KubedModule):
             settings: Any = await self.container.get(Property, "server")
             url = getattr(settings, "public_url", None)
             hosts = getattr(settings, "allowed_hosts", ())
-            self.stop = await put_inside(self.container, http.app, url, hosts)
+            origins = getattr(settings, "allowed_origins", ())
+            self.stop = await put_inside(self.container, http.app, url, hosts, origins)
 
     @hook(Draining)
     def end_listening(self) -> None:

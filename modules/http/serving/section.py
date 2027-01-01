@@ -12,6 +12,8 @@ from pydantic import field_validator
 from kubed.config import Field, NoDecode, config
 from kubed.server import ServerSettings
 
+from .foreign import origin_of
+
 
 @config("server")
 class HttpSettings(ServerSettings):
@@ -36,6 +38,15 @@ class HttpSettings(ServerSettings):
         env="ALLOWED_HOSTS",
         arg="--allowed-hosts",
     )
+    allowed_origins: Annotated[list[str], NoDecode] = Field(
+        [],
+        doc=(
+            "The pages from elsewhere that may ask the app in a browser, each as "
+            "https://app.example.com. A * alone is any."
+        ),
+        env="ALLOWED_ORIGINS",
+        arg="--allowed-origins",
+    )
 
     @field_validator("public_url")
     @classmethod
@@ -49,7 +60,7 @@ class HttpSettings(ServerSettings):
             raise ValueError("it has to be an address such as https://app.example.com")
         return given.rstrip("/")
 
-    @field_validator("allowed_hosts", mode="before")
+    @field_validator("allowed_hosts", "allowed_origins", mode="before")
     @classmethod
     def _typed_by_a_person(cls, given: Any) -> Any:
         if not isinstance(given, str) or given.lstrip().startswith("["):
@@ -64,3 +75,17 @@ class HttpSettings(ServerSettings):
             if not re.fullmatch(r"[\w*.-]+(:\d+)?|\[[0-9a-fA-F:.]+\](:\d+)?", each):
                 raise ValueError("each has to be a host name, such as flows.tools.svc")
         return given
+
+    @field_validator("allowed_origins")
+    @classmethod
+    def _are_origins(cls, given: list[str]) -> list[str]:
+        """As a browser sends one, which has no path."""
+        origins = [each if each == "*" else origin_of(each) for each in given]
+        for each, origin in zip(given, origins, strict=True):
+            no_path = each == "*" or urlsplit(each).path in ("", "/")
+            if origin is None or not no_path or "*" in origin[1:]:
+                raise ValueError(
+                    "each has to be where a page is from, such as "
+                    "https://app.example.com, with no path"
+                )
+        return [each for each in origins if each]
