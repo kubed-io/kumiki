@@ -64,7 +64,7 @@ class Edge(Middleware):
         join = request.request is not None
         # By the request, and not by what goes with this task: that can have begun with
         # another one.
-        who = request.request.scope.get(WHO) if join else None
+        who = getattr(request.request, "scope", {}).get(WHO)
         token = _ANSWERING.set(request)
         try:
             if join and who is None:

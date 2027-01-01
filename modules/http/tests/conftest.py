@@ -75,6 +75,22 @@ def served(caplog):
     return run
 
 
+@pytest.fixture
+def starts():
+    """Serves an app that ought not to start. One that does is told to stop, so that the
+    test fails and doesn't hang."""
+
+    def run(app, *words):
+        later = threading.Timer(5, app.stop)
+        later.start()
+        try:
+            return app.run("serve", "--port", "0", *words)
+        finally:
+            later.cancel()
+
+    return run
+
+
 def said_in(caplog, text):
     return [m for each in caplog.records if text in (m := each.getMessage())]
 

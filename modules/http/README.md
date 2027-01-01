@@ -36,6 +36,7 @@ curl http://127.0.0.1:8000/hello/bob
 to stop, and then finishes what it had begun. The container fills in `greeter`, and the rest comes from the request.
 `/health`, `/started` and `/ready` are there for the
 [probes of Kubernetes](https://kubernetes.io/docs/concepts/workloads/pods/probes/), and `@hook(Ready)` adds a check.
+With `AUTH_TOKEN` set, only whoever sends that token gets in, and `@public` opens an endpoint to everybody.
 An error is answered as a problem, as [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) has it.
 
 Part of [Kumiki](https://github.com/kubed-io/kumiki), a framework for Python apps.

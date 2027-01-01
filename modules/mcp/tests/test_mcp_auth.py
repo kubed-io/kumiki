@@ -16,6 +16,7 @@ from fastmcp import Client, FastMCP
 
 from kubed.core import App, KubedModule, Principal, acting_as
 from kubed.core.errors import Miswired
+from kubed.core.principal import WHO
 from kubed.http.module import HttpModule
 from kubed.mcp.module import McpModule
 from kubed.mcp.tools.server import put_in
@@ -134,6 +135,16 @@ def _said(caplog, text):
     return [m for each in caplog.records if text in (m := each.getMessage())]
 
 
+def _starts(app):
+    """One that ought not to. It is told to stop, or a test that fails would hang."""
+    later = threading.Timer(5, app.stop)
+    later.start()
+    try:
+        return app.run("serve", "--port", "0")
+    finally:
+        later.cancel()
+
+
 def _client(url, **headers):
     from fastmcp.client.transports import StreamableHttpTransport
 
@@ -240,6 +251,19 @@ def test_a_page_from_elsewhere_may_not_ask_it_either(make, serving):
         assert answer.headers["access-control-allow-origin"] == ours
 
 
+def test_no_token_is_in_the_log_at_any_level(make, serving, caplog):
+    app, _ = make(BOTH)
+    with serving(app, "--auth-token", TOKEN, "--log-level", "DEBUG") as url:
+        for token in (TOKEN, "made-up-by-somebody"):
+            _post(url, "/mcp", ("authorization", f"Bearer {token}"))
+            httpx2.get(f"{url}/me", headers={"authorization": f"Bearer {token}"})
+    ours = [e for e in caplog.records if not e.name.startswith(("httpx", "httpcore"))]
+    assert {"kubed.http", "kubed.core"} <= {each.name for each in ours}
+    for each in ours:
+        text = f"{each.getMessage()} {vars(each)}"
+        assert TOKEN not in text and "made-up" not in text, each.name
+
+
 # --- Who may --------------------------------------------------------------------------
 
 
@@ -315,7 +339,7 @@ def test_public_on_what_is_no_endpoint_is_an_error(make, how):
     with pytest.raises(Miswired, match="is @public, and a client signs in"):
         put_in(app.container, FastMCP("x"))
     with pytest.raises(Miswired, match="is @public"):
-        app.run("serve", "--port", "0")
+        _starts(app)
 
 
 def test_public_on_a_method_that_is_both_is_for_the_endpoint(make, serving):
@@ -346,7 +370,7 @@ def test_a_mark_that_fastmcp_wouldnt_hear_is_an_error(make, mark):
         """
     )
     with pytest.raises(Miswired, match="late was given to FastMCP by a hook"):
-        app.run("serve", "--port", "0")
+        _starts(app)
 
 
 async def test_a_call_that_lost_who_asks_is_nobodys(make):
@@ -364,30 +388,49 @@ async def test_a_call_that_lost_who_asks_is_nobodys(make):
     assert said == "anonymous anonymous"
 
 
+async def _me(server, **more):
+    """What the tool ``me`` says over HTTP, with no guard before it."""
+    inside = server.http_app(path="/mcp", stateless_http=True)
+
+    async def served(scope, receive, send):
+        await inside({**scope, **more}, receive, send)
+
+    params = {"name": "me", "arguments": {}}
+    async with inside.lifespan(inside):
+        transport = httpx2.ASGITransport(app=served)
+        async with httpx2.AsyncClient(transport=transport) as http:
+            answer = await http.post(
+                "http://127.0.0.1/mcp",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": params,
+                },
+                headers={"accept": "application/json, text/event-stream"},
+            )
+    return answer.text
+
+
 async def test_a_server_of_somebodys_own_is_not_open_either(make, monkeypatch, caplog):
     app, _ = make(BOTH)
     app._load_modules()
-    for token, says in ((None, "anonymous"), (TOKEN, "why is in the server's log")):
-        if token:
-            await app.container.aclose()
-            monkeypatch.setenv("AUTH_TOKEN", token)
-        server = put_in(app.container, FastMCP("x"))
-        inside = server.http_app(path="/mcp", stateless_http=True)
-        async with inside.lifespan(inside):
-            transport = httpx2.ASGITransport(app=inside)
-            async with httpx2.AsyncClient(transport=transport) as http:
-                answer = await http.post(
-                    "http://127.0.0.1/mcp",
-                    json={
-                        "jsonrpc": "2.0",
-                        "id": 1,
-                        "method": "tools/call",
-                        "params": {"name": "me", "arguments": {}},
-                    },
-                    headers={"accept": "application/json, text/event-stream"},
-                )
-        assert says in answer.text
+    assert "anonymous anonymous" in await _me(put_in(app.container, FastMCP("x")))
+    await app.container.aclose()
+    monkeypatch.setenv("AUTH_TOKEN", TOKEN)
+    refused = await _me(put_in(app.container, FastMCP("x")))
+    assert "why is in the server's log" in refused
+    assert "anonymous" not in refused
     assert _said(caplog, "the tool me failed")
+
+
+async def test_it_is_the_request_that_says_who_asks(make):
+    """What goes with a task can be of the request that began it."""
+    app, _ = make(BOTH)
+    server = put_in(app.container, FastMCP("x"), checked=True)
+    with acting_as(Principal("oidc", "bob")):
+        told = await _me(server, **{WHO: Principal("oidc", "ann")})
+    assert "oidc ann" in told
 
 
 async def test_a_test_in_memory_says_who_asks(make):

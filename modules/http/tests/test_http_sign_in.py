@@ -169,10 +169,10 @@ def test_a_modules_counts_where_it_is_loaded_and_the_apps_goes_before(
         ("def who(asked): ...\n@api.sign_in\ndef two(asked): ...", "twice", Missing),
     ],
 )
-def test_one_that_cant_be_called_ends_the_start(app_of, source, says, kind):
+def test_one_that_cant_be_called_ends_the_start(app_of, starts, source, says, kind):
     app, _ = app_of(f"{ME}\n@api.sign_in\n{source}")
     with pytest.raises(kind, match=says):
-        app.run("serve", "--port", "0")
+        starts(app)
 
 
 def test_the_line_of_a_request_has_who_it_was(app_of, served, caplog):

@@ -85,10 +85,10 @@ def test_a_token_that_is_set_is_enough(app_of, served, said, monkeypatch):
         (["--allowed-origins", "*"], "AUTH_ENABLED=false"),
     ],
 )
-def test_half_of_it_ends_the_start(app_of, words, says):
+def test_half_of_it_ends_the_start(app_of, starts, words, says):
     app, _ = app_of(ME)
     with pytest.raises(Misconfigured, match=says) as failed:
-        app.run("serve", "--port", "0", *words)
+        starts(app, *words)
     told = f"{failed.value} {failed.value.detail}"
     for secret in (OLD, TOKEN, "short", "a b", "\u00e9"):
         assert secret not in told
@@ -96,22 +96,24 @@ def test_half_of_it_ends_the_start(app_of, words, says):
 
 
 @pytest.mark.parametrize("name", [each.env for each in OIDC])
-def test_an_issuers_settings_are_heard_wherever_they_are_set(app_of, monkeypatch, name):
+def test_an_issuers_settings_are_heard_wherever_they_are_set(
+    app_of, starts, monkeypatch, name
+):
     monkeypatch.setenv(name, "x")
     app, _ = app_of(ME)
     with pytest.raises(Misconfigured, match="isn't there yet"):
-        app.run("serve", "--port", "0")
+        starts(app)
 
 
-def test_an_issuer_in_the_config_file_is_heard(app_of, tmp_path):
+def test_an_issuer_in_the_config_file_is_heard(app_of, starts, tmp_path):
     file = tmp_path / "config.yaml"
     file.write_text("oidc:\n  issuer: https://sso.example.com\n")
     app, _ = app_of(ME)
     with pytest.raises(Misconfigured, match=r"oidc\.issuer"):
-        app.run("serve", "--port", "0", "--config-file", str(file))
+        starts(app, "--config-file", str(file))
 
 
-def test_a_blank_token_is_none_and_is_said(app_of, served, said, monkeypatch):
+def test_a_blank_token_is_none_and_is_said(app_of, starts, served, said, monkeypatch):
     for blank in ("", "  "):
         monkeypatch.setenv("AUTH_TOKEN", blank)
         app, _ = app_of(ME)
@@ -119,18 +121,20 @@ def test_a_blank_token_is_none_and_is_said(app_of, served, said, monkeypatch):
             assert http.get("/me").json().startswith("anonymous")
         assert said("AUTH_TOKEN is there and blank")
     with pytest.raises(Misconfigured, match="which is there and blank"):
-        app.run("serve", "--port", "0", "--auth-enabled")
+        starts(app, "--auth-enabled")
 
 
 @pytest.mark.parametrize("how", ["env", "file"])
-def test_nothing_behind_a_reference_is_not_open(app_of, monkeypatch, tmp_path, how):
+def test_nothing_behind_a_reference_is_not_open(
+    app_of, starts, monkeypatch, tmp_path, how
+):
     """Somebody meant a token to be there."""
     (tmp_path / "token").write_text("\n")
     monkeypatch.setenv("OTHER", " ")
     given = {"env": "env://OTHER", "file": f"file://{tmp_path}/token"}[how]
     app, _ = app_of(ME)
     with pytest.raises(Misconfigured, match=r"auth\.token"):
-        app.run("serve", "--port", "0", "--auth-token", given)
+        starts(app, "--auth-token", given)
 
 
 def test_reached_by_others_is_a_warning_and_meant_is_none(app_of, served, said):
@@ -827,7 +831,7 @@ def test_the_settings_are_those_of_the_class(name, cls, settings):
         assert all(NOT_YET in each.doc for each in settings)
 
 
-def test_a_key_of_the_apps_own_called_auth_is_an_error(app_of):
+def test_a_key_of_the_apps_own_called_auth_is_an_error(app_of, starts):
     app, _ = app_of(
         ME
         + """
@@ -837,7 +841,7 @@ class Mine(Config):
 """
     )
     with pytest.raises(Miswired, match="give the key another name"):
-        app.run("serve", "--port", "0")
+        starts(app)
 
 
 def test_the_log_never_has_a_token_of_the_config_by_its_repr():

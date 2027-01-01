@@ -7,7 +7,7 @@ or an app with no sign-in, it is the anonymous admin: the app itself is at work.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Set
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -36,9 +36,9 @@ class Principal:
     subject: str
     name: str | None = None
     email: str | None = field(default=None, repr=False)
-    roles: frozenset[str] = frozenset()
-    groups: frozenset[str] = frozenset()
-    scopes: frozenset[str] = frozenset()
+    roles: Set[str] = frozenset()
+    groups: Set[str] = frozenset()
+    scopes: Set[str] = frozenset()
     admin: bool = False
     claims: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)
 

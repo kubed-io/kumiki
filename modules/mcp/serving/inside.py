@@ -41,16 +41,16 @@ async def put_inside(
     quiet("mcp.server.streamable_http_manager", at_debug=True)  # it has no sessions
     router = app.router
     routes, lifespan = [*router.routes], router.lifespan_context
+    auth: dict[str, Any] = {"auth": ByTheGuard()} if checked else {}
     with _reached_as(public_url, allowed_hosts, allowed_origins):
         try:
-            server = app.mcp(PATH, **({"auth": ByTheGuard()} if checked else {}))
+            server = app.mcp(PATH, **auth)
         except ValueError as error:  # the app has an endpoint there
             raise Miswired(f"MCP is served at {PATH}: {error}") from error
     its = router.routes[len(routes) :]
-    if checked:
-        for each in its:
-            if each.path == PATH:
-                refuses_itself(each)
+    for each in its if checked else ():
+        if getattr(each, "path", "") == PATH:
+            refuses_itself(each)
     served = await assembled(container, server, checked=checked)
     # It goes first, as an exact path does: the app can have one that takes the rest.
     router.routes[:] = [*its, *routes] if served else routes

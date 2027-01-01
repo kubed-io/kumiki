@@ -76,6 +76,7 @@ class ByToken(SignIn):
         something else by now. Then nobody gets in by it."""
         if (secret := getattr(self.auth, name)) is None:
             return None
+        text = ""
         try:
             text = secret.get_secret_value()
             wrong = why_not(text)
