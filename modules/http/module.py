@@ -22,6 +22,7 @@ from kubed.core import (
     quiet,
 )
 
+from .auth.sign_in import SignIn, sign_in_of
 from .endpoints.endpoints import Endpoint
 from .endpoints.probes import others
 from .serving.assembling import Assembling
@@ -41,8 +42,8 @@ later("server", SETTINGS, _section)
 
 
 class HttpModule(KubedModule):
-    """Brings the key ``server`` of the config, the ``Server`` called ``http``, and what
-    answers ``/health``, ``/started`` and ``/ready``."""
+    """Brings the keys ``server``, ``auth`` and ``oidc`` of the config, the ``Server``
+    called ``http``, and what answers ``/health``, ``/started`` and ``/ready``."""
 
     def on_load(self) -> None:
         # It writes the path of a websocket at INFO, with any token that is in it.
@@ -63,6 +64,11 @@ class HttpModule(KubedModule):
         settings: Any = await box.get(Property, "server")
         run = await box.get(Run)
         return await made(box, settings, run, for_probes=for_probes)
+
+    @provide(symbol=SignIn)
+    async def sign_in(self) -> SignIn | None:
+        """None when nobody is checked. It is asked for by what serves HTTP alone."""
+        return await sign_in_of(self.container)
 
     def _wanted(self) -> bool:
         """Whether there is an endpoint, or somebody who may put something in."""

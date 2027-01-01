@@ -26,15 +26,31 @@ _NEEDS = "_kubed_needs"
 def make_app(container: Container, **options: Any) -> FastAPI:
     """FastAPI's own app, with every endpoint that counts in ``container``, and with
     each error as a problem. ``options`` are FastAPI's. Nothing that an endpoint needs
-    is built before a request asks for it."""
-    return put_together(container, **options).app
+    is built before a request asks for it.
+
+    It checks who asks, or from where, as the app that ``serve`` runs does. CORS is for
+    whoever serves this.
+    """
+    from starlette.middleware import Middleware
+
+    from ..serving.door import LaterDoor
+
+    made = put_together(container, **options)
+    made.app.user_middleware.append(
+        Middleware(LaterDoor, container=container, made=made)
+    )
+    return made.app
 
 
 def put_together(container: Container, **options: Any) -> Assembling:
     """The app that ``make_app`` gives, and what can still be changed in it."""
+    from ..auth.guard import asks_nobody
     from ..problems.app import with_problems
 
     made = with_problems(options)
+    given = len(options.get("routes") or ())
+    for each in made.app.routes[given:]:  # the document, and the pages that show it
+        asks_nobody(each)
     for each in _in_order(container):
         try:
             made.app.add_api_route(

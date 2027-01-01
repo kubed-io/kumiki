@@ -11,6 +11,7 @@ from time import monotonic
 from typing import TYPE_CHECKING, Any
 
 import uvicorn
+from starlette.middleware import Middleware
 from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocketDisconnect
@@ -18,11 +19,13 @@ from starlette.websockets import WebSocketDisconnect
 from kubed.core import Run, Server, SetupError
 from kubed.core.errors import level_of
 
+from ..auth.sign_in import WHO, SignIn
 from ..endpoints.app import put_together
 from ..endpoints.probes import give_way, is_probe, others
 from ..problems.edge import Problems, asked
 from ..problems.problem import problem
-from .door import put_before
+from .door import door, let_pages_in
+from .foreign import is_local
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -48,6 +51,7 @@ async def made(
     about: dict[str, Any] = {"title": run.name, "version": run.version() or "unknown"}
     if not settings.openapi:
         about["openapi_url"] = None
+    await container.get(SignIn)  # what is wrong with it is said before anything else
     http = put_together(container, **about)
     had = _served_by(http.app)
     await container.tell(http)
@@ -58,7 +62,15 @@ async def made(
     # an error too. The first one is inside of them, so that they see its answers.
     http.app.add_middleware(Problems, statuses=http.statuses)
     sockets = await _listening(settings.host, settings.port)
-    put_before(http.app, settings, sockets)
+    local = all(is_local(each.getsockname()[0]) for each in sockets)
+    try:
+        # The innermost of them: a hook can have put some there too.
+        http.app.user_middleware.append(Middleware(await door(container, http, local)))
+    except BaseException:
+        for each in sockets:
+            each.close()
+        raise
+    let_pages_in(http.app, settings)
     return HttpServer(http.app, sockets, settings.graceful_timeout, run)
 
 
@@ -198,7 +210,9 @@ class _Edge:
             if requests.isEnabledFor(level):
                 took = round(monotonic() - at, 3)
                 client = (scope.get("client") or ("-",))[0]
-                more = {"seconds": took, "client": client}
+                more: dict[str, Any] = {"seconds": took, "client": client}
+                if (who := scope.get(WHO)) is not None:  # when it is checked
+                    more["who"] = who.subject
                 requests.log(level, "%s %s", asked(scope), status or "-", extra=more)
 
     async def _lifespan(self, scope: Scope, receive: Receive, send: Send) -> None:

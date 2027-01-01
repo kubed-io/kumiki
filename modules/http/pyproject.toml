@@ -69,6 +69,7 @@ git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--mat
 package-dir = { "kubed.http" = "." }
 packages = [
   "kubed.http",
+  "kubed.http.auth",
   "kubed.http.endpoints",
   "kubed.http.routes",
   "kubed.http.document",
