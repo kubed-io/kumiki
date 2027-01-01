@@ -98,10 +98,20 @@ class McpModule(KubedModule):
             from .serving.inside import put_inside
 
             settings: Any = await self.container.get(Property, "server")
-            url = getattr(settings, "public_url", None)
-            hosts = getattr(settings, "allowed_hosts", ())
-            origins = getattr(settings, "allowed_origins", ())
-            self.stop = await put_inside(self.container, http.app, url, hosts, origins)
+            self.stop = await put_inside(
+                self.container,
+                http.app,
+                getattr(settings, "public_url", None),
+                getattr(settings, "allowed_hosts", ()),
+                getattr(settings, "allowed_origins", ()),
+                checked=await self._is_checked(),
+            )
+
+    async def _is_checked(self) -> bool:
+        from kubed.http.auth import SignIn
+
+        box = self.container
+        return box.knows(SignIn) and await box.get(SignIn) is not None
 
     @hook(Draining)
     def end_listening(self) -> None:

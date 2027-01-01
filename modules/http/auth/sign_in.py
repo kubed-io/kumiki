@@ -22,8 +22,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("kubed.http")
 
-WHO = "kubed.principal"  # in the scope of a request, once it is known
-
 ADMIN = Principal("token", "admin", admin=True)
 
 

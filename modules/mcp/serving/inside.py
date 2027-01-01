@@ -11,10 +11,12 @@ import fastmcp
 
 from kubed.core import quiet
 from kubed.core.errors import Miswired
+from kubed.http.auth.guard import refuses_itself
 from kubed.server.stop import Stop
 
 from .assembled import assembled
 from .shutdown import _EndListens
+from .signed import ByTheGuard
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -30,19 +32,26 @@ async def put_inside(
     public_url: str | None,
     allowed_hosts: Sequence[str] = (),
     allowed_origins: Sequence[str] = (),
+    *,
+    checked: bool = False,
 ) -> Stop | None:
     """Puts MCP in ``app``, and gives what ends the streams that a client listens on,
-    once it is told that the app stops. None when there was nothing to put in."""
+    once it is told that the app stops. None when there was nothing to put in.
+    ``checked`` is whether the app's guard says who asks."""
     quiet("mcp.server.streamable_http_manager", at_debug=True)  # it has no sessions
     router = app.router
     routes, lifespan = [*router.routes], router.lifespan_context
     with _reached_as(public_url, allowed_hosts, allowed_origins):
         try:
-            server = app.mcp(PATH)
+            server = app.mcp(PATH, **({"auth": ByTheGuard()} if checked else {}))
         except ValueError as error:  # the app has an endpoint there
             raise Miswired(f"MCP is served at {PATH}: {error}") from error
     its = router.routes[len(routes) :]
-    served = await assembled(container, server)
+    if checked:
+        for each in its:
+            if each.path == PATH:
+                refuses_itself(each)
+    served = await assembled(container, server, checked=checked)
     # It goes first, as an exact path does: the app can have one that takes the rest.
     router.routes[:] = [*its, *routes] if served else routes
     router._mark_routes_changed()

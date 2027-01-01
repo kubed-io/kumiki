@@ -489,13 +489,13 @@ def test_what_comes_after_the_guard_is_closed_too(everything):
     from starlette.responses import PlainTextResponse
     from starlette.routing import Route
 
-    from kubed.core import Server
+    from kubed.http.serving.server import HttpServer
 
     async def late(request):
         return PlainTextResponse("in")
 
     its = app.container.built
-    (server,) = [each for each in its.values() if isinstance(each, Server)]
+    server = next(each for each in its.values() if isinstance(each, HttpServer))
     inside = server.edge.app
     inside.router.routes.insert(0, Route("/late", late))
     inside.router._mark_routes_changed()

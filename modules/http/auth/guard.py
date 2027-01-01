@@ -25,7 +25,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from kubed.core import requires
 from kubed.core.errors import KubedError, Miswired, NotFound
-from kubed.core.principal import NOBODY, Principal, acting_as
+from kubed.core.principal import NOBODY, WHO, Principal, acting_as
 from kubed.core.registry.access import access_of
 from kubed.core.registry.symbols import name_of
 
@@ -33,7 +33,7 @@ from ..endpoints.probes import is_probe
 from ..problems.edge import asked, row_of
 from ..problems.problem import problem
 from ..serving.foreign import refuse
-from .sign_in import WHO, SignIn
+from .sign_in import SignIn
 
 log = logging.getLogger("kubed.http")
 

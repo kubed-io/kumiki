@@ -165,7 +165,8 @@ def test_a_host_name_is_answered_when_it_is_the_apps(make, serving):
     page = {**public, "origin": "https://weather.example.com"}
     with serving(app) as url:
         assert (_status(url), _status(url, **public)) == (200, 421)
-    with serving(again(app), "--public-url", "https://weather.example.com/") as url:
+    public_url = "--public-url", "https://weather.example.com/", "--no-auth-enabled"
+    with serving(again(app), *public_url) as url:
         assert (_status(url), _status(url, **public), _status(url, **page)) == (
             *(200, 200, 200),
         )
@@ -178,7 +179,7 @@ def test_a_host_name_is_answered_when_it_is_the_apps(make, serving):
 def test_the_names_that_others_in_a_cluster_ask_by(make, serving):
     app, _ = make(TOOL)
     words = "--allowed-hosts", "flows,*.tools.svc"
-    both = *words, "--public-url", "https://weather.example.com"
+    both = *words, "--public-url", "https://weather.example.com", "--no-auth-enabled"
     asked = ("flows:8000", "flows.tools.svc", "weather.example.com", "other")
     for given, said in ((words, (200, 200, 421, 421)), (both, (200, 200, 200, 421))):
         with serving(again(app), *given) as url:

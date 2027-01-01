@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
@@ -15,7 +15,8 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import ToolResult
 from pydantic import ValidationError
 
-from kubed.core.errors import level_of
+from kubed.core.errors import Miswired, level_of
+from kubed.core.principal import WHO, acting_as
 from mcp.shared.exceptions import MCPError
 
 from ..tools.records import McpPrompt, McpTool
@@ -61,9 +62,16 @@ class Edge(Middleware):
         # What is open can be that of the HTTP request which brought this one. Anything
         # else that is open is around the client, and not around this request.
         join = request.request is not None
+        # By the request, and not by what goes with this task: that can have begun with
+        # another one.
+        who = request.request.scope.get(WHO) if join else None
         token = _ANSWERING.set(request)
         try:
-            return await self._in_call(context, call_next, join=join)
+            if join and who is None:
+                with answered(self._asked(context)):
+                    await self._check_that_it_is_open()
+            with acting_as(who) if who is not None else nullcontext():
+                return await self._in_call(context, call_next, join=join)
         except Failed as error:
             if context.method != "tools/call" or error.protocol:
                 raise MCPError(error.number, str(error), error.data) from None
@@ -71,6 +79,18 @@ class Edge(Middleware):
             return ToolResult(str(error), is_error=True, meta=meta)
         finally:
             _ANSWERING.reset(token)
+
+    async def _check_that_it_is_open(self) -> None:
+        """An error when the app has a sign-in, and what serves this over HTTP hasn't
+        asked it. That is a server of somebody's own."""
+        from kubed.http.auth import SignIn
+
+        box = self.container
+        if box.knows(SignIn) and await box.get(SignIn) is not None:
+            raise Miswired(
+                "the app checks who asks, and this MCP server doesn't: serve it with "
+                "the app, or say with auth.enabled = false that it is checked elsewhere"
+            )
 
     async def _in_call(
         self, context: MiddlewareContext[Any], call_next: CallNext[Any, Any], join: bool

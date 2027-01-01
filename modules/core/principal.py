@@ -54,11 +54,20 @@ class Principal:
 ANONYMOUS = Principal("anonymous", "anonymous", admin=True)
 NOBODY = Principal("nobody", "nobody")
 
-_CURRENT: ContextVar[Principal] = ContextVar("kubed_principal", default=ANONYMOUS)
+# Where an edge leaves it in the scope of an HTTP request, for another one inside.
+WHO = "kubed.principal"
+
+_CURRENT: ContextVar[Principal | None] = ContextVar("kubed_principal", default=None)
 
 
 def current() -> Principal:
-    return _CURRENT.get()
+    return _CURRENT.get() or ANONYMOUS
+
+
+def is_known() -> bool:
+    """Whether somebody has said who asks. An edge that always does can tell by it that
+    it was lost on the way, as in a task, and then it isn't the anonymous admin."""
+    return _CURRENT.get() is not None
 
 
 @contextmanager
@@ -89,4 +98,4 @@ def acting_as(principal: Principal) -> Iterator[Principal]:
 
 @provide(lifetime=TRANSIENT)
 def principal() -> Principal:
-    return _CURRENT.get()
+    return current()

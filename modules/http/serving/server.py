@@ -18,8 +18,9 @@ from starlette.websockets import WebSocketDisconnect
 
 from kubed.core import Run, Server, SetupError
 from kubed.core.errors import level_of
+from kubed.core.principal import WHO
 
-from ..auth.sign_in import WHO, SignIn
+from ..auth.sign_in import SignIn
 from ..endpoints.app import put_together
 from ..endpoints.probes import give_way, is_probe, others
 from ..problems.edge import Problems, asked

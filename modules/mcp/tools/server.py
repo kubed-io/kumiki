@@ -24,7 +24,9 @@ from fastmcp.utilities.types import find_kwarg_by_type
 from pydantic.fields import FieldInfo
 
 from kubed.core import hold, place_of
-from kubed.core.errors import Miswired
+from kubed.core.errors import Denied, Miswired
+from kubed.core.principal import current, is_known
+from kubed.core.registry.access import SIGNED_IN, access_of
 
 from ..problems.edge import Edge
 from ..problems.failed import answered
@@ -49,23 +51,27 @@ _TALKERS = (
 )
 
 
-def put_in(container: Container, server: FastMCP) -> FastMCP:
+def put_in(container: Container, server: FastMCP, *, checked: bool = False) -> FastMCP:
     """Puts every tool, resource and prompt that counts in ``container`` in ``server``,
     and gives that back. Nothing that one of them needs is built before a client asks.
 
     From then on each request that the server gets is one call of the container, and an
     error that somebody foresaw reaches the client as its message alone.
+
+    ``checked`` is whether what serves it says who asks each time. Then nothing is done
+    for a call of which that isn't known.
     """
+    filled = functools.partial(_filled, container, checked=checked)
     hold(*_TALKERS)
     for name, tool, _ in container.records(McpTool, use=True):
         with _placed(f"the tool {name}", tool.function):
-            server.add_tool(_tool(container, name, tool))
+            server.add_tool(_tool(filled, name, tool))
     for uri, resource in _in_order(container):
         with _placed(f"the resource {uri}", resource.function):
-            _add_resource(server, container, uri, resource)
+            _add_resource(server, filled, uri, resource)
     for name, prompt, _ in container.records(McpPrompt, use=True):
         with _placed(f"the prompt {name}", prompt.function):
-            server.add_prompt(_prompt(container, name, prompt))
+            server.add_prompt(_prompt(filled, name, prompt))
     # Around what is there: another middleware can refuse somebody by an error too.
     server.middleware.insert(0, Edge(container))
     return server
@@ -83,28 +89,26 @@ def _placed(asked: str, function: Callable[..., Any]) -> Iterator[None]:
         raise
 
 
-def _tool(container: Container, name: str, tool: McpTool) -> FunctionTool:
+def _tool(fill: Callable[..., Any], name: str, tool: McpTool) -> FunctionTool:
     options, function = _with_ui(tool.options), tool.function
     threads = options.get("run_in_thread", True)
     if not threads and options.get("timeout") is not None and not _is_async(function):
         raise Miswired("a timeout can't end what runs with run_in_thread=False")
-    filled = _filled(
-        container, function, f"the tool {name}", tool=True, threads=threads
-    )
+    filled = fill(function, f"the tool {name}", tool=True, threads=threads)
     return Tool.from_function(filled, metadata=ToolMeta(name=name, **options))
 
 
-def _prompt(container: Container, name: str, prompt: McpPrompt) -> FunctionPrompt:
-    filled = _filled(container, prompt.function, f"the prompt {name}")
+def _prompt(fill: Callable[..., Any], name: str, prompt: McpPrompt) -> FunctionPrompt:
+    filled = fill(prompt.function, f"the prompt {name}")
     return Prompt.from_function(
         filled, metadata=PromptMeta(name=name, **prompt.options)
     )
 
 
 def _add_resource(
-    server: FastMCP, container: Container, uri: str, resource: McpResource
+    server: FastMCP, fill: Callable[..., Any], uri: str, resource: McpResource
 ) -> None:
-    filled = _filled(container, resource.function, f"the resource {uri}")
+    filled = fill(resource.function, f"the resource {uri}")
     options = _with_ui(resource.options)
     options["mime_type"] = resolve_ui_mime_type(uri, options.get("mime_type"))
     if "{" in uri or inspect.signature(without_injected_parameters(filled)).parameters:
@@ -156,6 +160,7 @@ def _filled(
     *,
     tool: bool = False,
     threads: bool = True,
+    checked: bool = False,
 ) -> Callable[..., Any]:
     """``function`` as FastMCP sees it: async, whatever it is itself, and without the
     parameters that ``container`` fills."""
@@ -167,8 +172,18 @@ def _filled(
         if each.kind is each.POSITIONAL_ONLY:
             raise Miswired(f"{name!r} is filled by its name, and is positional-only")
 
+    access = access_of(function) or SIGNED_IN
+    if access.public and not _is_endpoint(container, function):
+        raise Miswired(
+            f"{asked} is @public, and a client signs in to all of MCP or to none of "
+            "it: take the mark away, or answer it with an endpoint"
+        )
+
     async def filled(**given: Any) -> Any:
         with answered(asked, tool=tool):
+            if checked and not is_known():
+                raise Denied("nobody says who asks for this")
+            access.check(current())
             # A part of the request. What is called with none, as by a task, is its own.
             async with container.in_call(join=True):
                 return await _called(function, given | await needs.fill(), threads)
@@ -184,6 +199,15 @@ def _filled(
     if signature.return_annotation is not signature.empty:
         made.__annotations__["return"] = signature.return_annotation
     return made
+
+
+def _is_endpoint(container: Container, function: Callable[..., Any]) -> bool:
+    """Whether it answers over HTTP too, which the mark is for then."""
+    from kubed.http.endpoints.endpoints import Endpoint
+
+    inner = inspect.unwrap(function)
+    there = container.records(Endpoint)
+    return any(inspect.unwrap(each.thing.function) is inner for each in there)
 
 
 def _asked_of_fastmcp(
