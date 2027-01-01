@@ -74,7 +74,15 @@ if TYPE_CHECKING:
     from .registry.later import Setting, later
     from .resources import Connection, ConnectionProvider, Connections
     from .run import Run
-    from .serving import RoundEnded, RoundStarting, Serving
+    from .serving import (
+        Checks,
+        Live,
+        Ready,
+        RoundEnded,
+        RoundStarting,
+        Serving,
+        Started,
+    )
 
 __version__ = version("kubed-core")
 
@@ -84,6 +92,7 @@ __all__ = [
     "TRANSIENT",
     "App",
     "Arguments",
+    "Checks",
     "Client",
     "Command",
     "CommandEnded",
@@ -105,10 +114,12 @@ __all__ = [
     "KubedError",
     "KubedModule",
     "Label",
+    "Live",
     "Logging",
     "Modules",
     "NotFound",
     "Property",
+    "Ready",
     "Recipe",
     "Reference",
     "References",
@@ -119,6 +130,7 @@ __all__ = [
     "Serving",
     "Setting",
     "SetupError",
+    "Started",
     "Stopping",
     "Unavailable",
     "after",
@@ -164,6 +176,7 @@ _ERRORS = (
 _HOMES = {
     **dict.fromkeys(__all__, "registry"),
     **dict.fromkeys(("App", "CommandEnded", "CommandStarting", "Exit"), "app"),
+    **dict.fromkeys(("Checks", "Live", "Ready", "Started"), "serving"),
     **dict.fromkeys(("RoundEnded", "RoundStarting", "Serving"), "serving"),
     "Modules": "modules",
     "Run": "run",

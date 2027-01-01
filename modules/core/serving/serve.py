@@ -27,6 +27,7 @@ from ..registry.registry import provide
 from ..registry.running import Worker, command
 from ..registry.symbols import name_of
 from ..run import Run
+from .rounds import Rounds
 
 log = logging.getLogger("kubed.core")
 
@@ -81,6 +82,7 @@ class Serving:
         self._run = run
         self._begun = False
         self._server: Server | None = None
+        self.rounds: list[Rounds] = []  # of each worker that runs, for ``Checks``
         self._answering: asyncio.Task[Any] | None = None
         self._tasks: dict[asyncio.Task[Any], str] = {}
         self._waits: list[asyncio.Task[Any]] = []
@@ -135,10 +137,11 @@ class Serving:
             )
         if self._run.told:  # while the server was built
             return
+        self.rounds = [Rounds(each) for each in workers]
         if self._server is not None:
             self._answering = self._start("the server", self._server.serve())
-        for each in workers:
-            task = self._start(f"the worker {each.name}", self._rounds(each))
+        for each, rounds in zip(workers, self.rounds, strict=True):
+            task = self._start(f"the worker {each.name}", self._go_round(each, rounds))
             if each.every is None:
                 self._waits.append(task)
         self._say(workers)
@@ -167,13 +170,12 @@ class Serving:
         self._tasks[task] = name
         return task
 
-    async def _rounds(self, worker: Worker) -> None:
+    async def _go_round(self, worker: Worker, rounds: Rounds) -> None:
         """Round after round. One that fails is logged, and the next one comes. But when
         its needs can't be met at first, the app doesn't start, unless what is missing
         is only out of reach for now."""
         every, begun = worker.every, False
-        failed = 0  # rounds since the last one that worked
-        seen: set[type] = set()  # and the errors that were foreseen in them
+        seen: set[type] = set()  # errors foreseen since the last round that worked
         if callable(every):
             async with self._container.in_call():
                 every = await self._container.call(every)
@@ -182,8 +184,10 @@ class Serving:
                     f"every of the worker {worker.name} gave {every!r}, and not a "
                     "number of seconds above 0"
                 )
+        rounds.every = every or 0.0
         while not self._over.is_set():
             at, pause = monotonic(), 0.0
+            rounds.begin()
             try:
                 async with self._container.in_call():
                     asked = self._container._refuse_session
@@ -193,20 +197,22 @@ class Serving:
                     begun = True
                     if self._run.told:  # while its needs were built
                         return
+                    rounds.needs_met()
                     await between(
                         self._container,
                         lambda kwargs=kwargs: _made(worker.function, kwargs),
                         RoundStarting(worker.name),
                         lambda error=None: RoundEnded(worker.name, error),
                     )
-                if failed:
-                    log.info("%s works again, after %d rounds", worker.name, failed)
-                failed = 0
+                if rounds.failed:
+                    said = "%s works again, after %d rounds"
+                    log.info(said, worker.name, rounds.failed)
+                rounds.end()
                 seen.clear()
             except Exception as error:
                 if not begun and not isinstance(error, Unavailable):
                     raise
-                failed += 1
+                rounds.end(failed=True)
                 _failed(worker.name, error, seen)
                 pause = _AFTER_A_FAILURE
             if every is not None:

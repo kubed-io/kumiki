@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 from kubed.core import (
     KubedModule,
     Label,
+    Modules,
     Property,
     Run,
     Server,
@@ -20,8 +21,10 @@ from kubed.core import (
     provide,
     quiet,
 )
+from kubed.core.registry.running import Worker
 
 from .endpoints.endpoints import Endpoint
+from .endpoints.probes import others
 from .serving.assembling import Assembling
 from .serving.settings import SETTINGS
 
@@ -39,7 +42,8 @@ later("server", SETTINGS, _section)
 
 
 class HttpModule(KubedModule):
-    """Brings the key ``server`` of the config, and the ``Server`` called ``http``."""
+    """Brings the key ``server`` of the config, the ``Server`` called ``http``, and what
+    answers ``/health``, ``/started`` and ``/ready``."""
 
     def on_load(self) -> None:
         # It writes the path of a websocket at INFO, with any token that is in it.
@@ -51,14 +55,16 @@ class HttpModule(KubedModule):
         """None when there is nothing to serve over HTTP, so that an app with workers
         alone opens no port because this is installed. It is known only now: a hook
         before the command can still have loaded a module with endpoints."""
-        if not self._wanted():
+        for_probes = self._for_probes()
+        if not (for_probes or self._wanted()):
             yield None
             return
         from .serving.server import opened
 
         box = self.container
         settings: Any = await box.get(Property, "server")
-        async with opened(box, settings, await box.get(Run)) as server:
+        run = await box.get(Run)
+        async with opened(box, settings, run, for_probes=for_probes) as server:
             yield server
 
     def _wanted(self) -> bool:
@@ -66,4 +72,13 @@ class HttpModule(KubedModule):
         box = self.container
         things = [*box.values.values(), *box.built.values()]
         asked: Any = Assembling(None, {})  # type: ignore[arg-type]
-        return bool(box.names(Endpoint) or box.hooks.next(asked, things, {}))
+        return bool(others(box) or box.hooks.next(asked, things, {}))
+
+    def _for_probes(self) -> bool:
+        """Whether an app with workers and no endpoint answers the probes. It does when
+        it loads this by name or by class, ``app.load("http")``. What is only installed
+        may be there for something else, and the port can be another app's."""
+        box = self.container
+        modules: Any = box.values.get(Modules)
+        named = modules is not None and type(self) in modules.asked_for
+        return bool(named and box.names(Worker) and box.names(Endpoint))

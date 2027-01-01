@@ -27,6 +27,9 @@ class Modules:
     def __init__(self, container: Container) -> None:
         self.container = container
         self.loaded: dict[type[KubedModule], KubedModule] = {}
+        # Those that somebody named, and that aren't there because they are installed or
+        # because another module loads them.
+        self.asked_for: set[type[KubedModule]] = set()
         self._lock = threading.RLock()
         self._making: set[type] = set()
         self._points: dict[str, list[metadata.EntryPoint]] | None = None
@@ -41,11 +44,17 @@ class Modules:
     def load_all(self) -> None:
         """Loads each that is installed."""
         for name in self.installed:
-            self.load(name)
+            self._one(name)
 
     def load(self, module: str | type[M]) -> M:
         """Loads one, once, and gives it: by the name that its package lists it under,
         or the class itself, which somebody imported."""
+        made = self._one(module)
+        if BRINGING.get() is None:
+            self.asked_for.add(type(made))
+        return made
+
+    def _one(self, module: str | type[M]) -> M:
         cls: Any = self._named(module) if isinstance(module, str) else module
         if not (inspect.isclass(cls) and issubclass(cls, KubedModule)):
             raise Miswired(f"{name_of(cls)} is no KubedModule, so it can't be loaded")

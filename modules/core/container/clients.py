@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from functools import partial
 from time import monotonic
 from typing import TYPE_CHECKING, Annotated, Any, NamedTuple
 
@@ -35,6 +36,7 @@ class Health(NamedTuple):
 class Clients:
     def __init__(self, meanings: Meanings) -> None:
         self.meanings = meanings
+        self.left: dict[asyncio.Task[Health], str] = {}  # asked, and going on since
 
     def stands_for(self, client: ClientOf) -> tuple[Any, bool]:
         """The symbol of what ``client`` lists, and whether others are made as that is:
@@ -148,12 +150,45 @@ async def check_clients(
     One that doesn't answer ``within`` so many seconds isn't well, and neither is one
     that fails. No error is raised or logged: it is in the answer.
     """
-    found = container.meanings.clients.built(container)
-    answers = {name: Health(None) for name in found}
-    asked = {
-        asyncio.create_task(_ask(thing, ping)): name
+    clients = container.meanings.clients
+    found = clients.built(container)
+    asks = {
+        name: partial(_ping, thing, ping)
         for name, (thing, ping) in found.items()
         if ping is not None
+    }
+    answers = {name: Health(None) for name in found}
+    return answers | await all_answer(asks, within, clients.left)
+
+
+def _ping(thing: Any, ping: Any) -> Any:
+    return getattr(thing, ping)() if isinstance(ping, str) else ping(thing)
+
+
+class NoAnswer(Unavailable, TimeoutError):
+    """It had the time to answer, and didn't."""
+
+
+async def all_answer(
+    asks: dict[str, Callable[[], Any]],
+    within: float,
+    left: dict[asyncio.Task[Health], str],
+) -> dict[str, Health]:
+    """Calls all of ``asks`` at once, and gives what each said by its name.
+
+    One that goes on after it was told to end is in ``left``, and isn't asked again
+    before it has: whoever asks every few seconds would pile them up.
+    """
+    still = set(left.values())
+    answers = {
+        name: Health(False, NoAnswer(f"{name} still hasn't answered the last time"))
+        for name in asks
+        if name in still
+    }
+    asked = {
+        asyncio.create_task(_ask(ask)): name
+        for name, ask in asks.items()
+        if name not in still
     }
     if not asked:
         return answers
@@ -163,11 +198,11 @@ async def check_clients(
         late = [task for task in asked if not task.done()]
         for task in late:
             task.cancel()
-            _LEFT.add(task)
-            task.add_done_callback(_LEFT.discard)
+            left[task] = asked[task]  # also so that it isn't collected before
+            task.add_done_callback(left.pop)
     for task, name in asked.items():
         if task in late:
-            error = TimeoutError(f"{name} didn't answer within {within:g} seconds")
+            error = NoAnswer(f"{name} didn't answer within {within:g} seconds")
             answers[name] = Health(False, error, within)
         elif task.cancelled():
             answers[name] = Health(False, RuntimeError(f"{name} was cancelled"))
@@ -176,15 +211,11 @@ async def check_clients(
     return answers
 
 
-# Those that go on after they were told to end, so that they aren't collected before.
-_LEFT: set[asyncio.Task[Health]] = set()
-
-
-async def _ask(thing: Any, ping: Any) -> Health:
+async def _ask(ask: Callable[[], Any]) -> Health:
     began = monotonic()
 
     async def answer() -> Any:
-        said = getattr(thing, ping)() if isinstance(ping, str) else ping(thing)
+        said = ask()
         return await said if inspect.isawaitable(said) else said
 
     error: BaseException | None

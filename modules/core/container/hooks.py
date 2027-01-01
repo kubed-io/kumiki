@@ -65,6 +65,11 @@ class Hooks:
         left.sort(key=lambda found: found.order)
         return left[-1 if getattr(moment, "last_first", False) else 0]
 
+    def all(self, moment: Any, things: Iterable[Any]) -> list[Found]:
+        """Each of them once, in order, for whoever asks them all at once."""
+        found = {each.key: each for each in self._of(moment, things)}
+        return sorted(found.values(), key=lambda each: each.order)
+
     def _of(self, moment: Any, things: Iterable[Any]) -> Iterator[Found]:
         def counts(each: hooks.Hook) -> bool:
             return meant(each.moment, each.names) and (not each.when or each.when())

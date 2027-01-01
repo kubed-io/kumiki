@@ -913,12 +913,12 @@ class Container(_Keeper):
             # It is an ExceptionGroup, unless something in it is no Exception.
             raise BaseExceptionGroup(f"hooks of {name_of(type(moment))} failed", errors)
 
-    async def _tell_one(self, function: Any, moment: Any) -> None:
+    async def _tell_one(self, function: Any, moment: Any) -> Any:
         call = _CALL.get()
         inside = call is not None and call.container is self
         async with nullcontext() if inside else self.in_call():
             check = None if inside else self._refuse_session
-            await _made(
+            return await _made(
                 function, await self._arguments(function, (), check, told=moment)
             )
 

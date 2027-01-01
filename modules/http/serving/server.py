@@ -20,7 +20,7 @@ from kubed.core import Run, Server, SetupError
 from kubed.core.errors import level_of
 
 from ..endpoints.app import put_together
-from ..endpoints.endpoints import Endpoint
+from ..endpoints.probes import give_way, is_probe, others
 from ..problems.edge import Problems, asked
 from ..problems.problem import problem
 
@@ -41,19 +41,20 @@ _BACKLOG = 2048  # uvicorn's own
 
 @asynccontextmanager
 async def opened(
-    container: Container, settings: HttpSettings, run: Run
+    container: Container, settings: HttpSettings, run: Run, *, for_probes: bool = False
 ) -> AsyncIterator[HttpServer | None]:
     """The server of an app, with its port taken, or None when nobody put anything in
-    it. It answers once it serves."""
+    it. The probes alone are enough only ``for_probes``. It answers once it serves."""
     about: dict[str, Any] = {"title": run.name, "version": run.version() or "unknown"}
     if not settings.openapi:
         about["openapi_url"] = None
     made = put_together(container, **about)
     had = _served_by(made.app)
     await container.tell(made)
-    if not container.names(Endpoint) and _served_by(made.app) == had:
+    if not (for_probes or others(container) or _served_by(made.app) != had):
         yield None
         return
+    give_way(made.app)
     # Once more, around the middlewares that came: one that refuses somebody does it by
     # an error too. The first one is inside of them, so that they see its answers.
     made.app.add_middleware(Problems, statuses=made.statuses)
@@ -205,11 +206,12 @@ class _Edge:
             log.log(level, "%s failed", asked(scope), exc_info=error)
             raise _Said from None  # or a secret in it is masked here, and hides it
         finally:
-            if requests.isEnabledFor(logging.INFO):
+            level = logging.DEBUG if is_probe(scope.get("endpoint")) else logging.INFO
+            if requests.isEnabledFor(level):
                 took = round(monotonic() - at, 3)
                 client = (scope.get("client") or ("-",))[0]
                 more = {"seconds": took, "client": client}
-                requests.info("%s %s", asked(scope), status or "-", extra=more)
+                requests.log(level, "%s %s", asked(scope), status or "-", extra=more)
 
     async def _lifespan(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Keeps the error for ``serve``: uvicorn would log it, and say nothing."""

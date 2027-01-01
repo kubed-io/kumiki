@@ -24,4 +24,6 @@ All notable changes to `kubed-http` are listed here, in the format of
 - Say by which address your app is reached behind a proxy, with `PUBLIC_URL`, `--public-url` or `server.public_url`, such as `https://weather.example.com`. MCP inside the app answers for that host name then, and not for the local ones alone.
 - Say by which other names your app is asked, such as that of its Service in a cluster, with `ALLOWED_HOSTS=flows,*.tools.svc`, `--allowed-hosts` or the list `server.allowed_hosts`.
 - Put a route, a middleware or a status for an error of your own in the app before it serves, with `@hook(Assembling)`.
+- Point Kubernetes at `/health`, `/started` and `/ready`, which every app that serves HTTP has. `/ready` asks each worker, each client that is connected and your own checks, and the answer is a 200 or a 503 with their names. Why is in the log, once until it changes. `remove(Endpoint, "GET /ready")` takes one away, and your own `@api.get("/ready")` goes before it.
+- Answer them in an app with workers and no endpoint, with `app.load("http")`. One that only has `kubed-http` installed still opens no port.
 - Declare routes and build their OpenAPI 3.1 document, and answer `/health` and `/ready` from a server's parts, without MCP.
