@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from time import monotonic
 from typing import Annotated
 
@@ -156,3 +157,31 @@ async def test_a_run_says_how_long_is_left_to_stop_in():
     assert 5 < run.left() <= 6
     run._since = monotonic() - 20
     assert run.left() == 0
+
+
+@dataclass
+class Card:
+    """What a request sends."""
+
+    name: str
+
+
+class Banner:
+    def __init__(self, motto: Annotated[str, Label("motto")]) -> None: ...
+
+
+@pytest.mark.parametrize("given", [str, Annotated[str, Label("motto")]])
+def test_a_text_that_is_registered_makes_no_need_of_what_is_sent(given):
+    def show(card: Card): ...
+
+    container = Container()
+    container.register(given, Recipe(lambda: "x", SINGLETON))
+    assert [each.name for each in container.needs_of(show).left] == ["card"]
+
+
+def test_one_that_is_asked_for_by_its_label_still_does():
+    def show(banner: Banner): ...
+
+    container = Container()
+    container.register(Annotated[str, Label("motto")], Recipe(lambda: "x", SINGLETON))
+    assert container.needs_of(show) == {"banner": Banner}

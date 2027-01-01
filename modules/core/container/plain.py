@@ -78,14 +78,15 @@ def why_not(
         is_kit(cls)
         or len(parameters) < len(_parameters(cls))
         or any(
-            not optional and (is_candidate(each) or meanings.knows(each))
+            not optional
+            and (is_candidate(each) or not _says_nothing(each) and meanings.knows(each))
             for each, optional in needs
         )
     )
     for parameter, (wanted, optional) in zip(parameters, needs, strict=True):
         fills = meanings.has if optional else meanings.knows
         rest = takes_the_rest(parameter)
-        if not rest and fills(wanted):
+        if not rest and not _says_nothing(wanted) and fills(wanted):
             continue
         if optional and is_part and _may_be_missing(wanted):
             continue  # as it is without the plugin that would fill it (RULE-24)
@@ -101,6 +102,12 @@ def why_not(
         if why := why_not(wanted, asks, who, meanings, seen):
             return why
     return None
+
+
+def _says_nothing(wanted: Any) -> bool:
+    """Whether ``wanted`` is a bare ``str`` or the like. That some text is registered
+    doesn't make it the name of a card in a request."""
+    return inspect.isclass(wanted) and wanted.__module__ == "builtins"
 
 
 def _may_be_missing(wanted: Any) -> bool:
