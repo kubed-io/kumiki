@@ -10,6 +10,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import httpx2
 import jwt
 import pytest
 from an_issuer import (  # noqa: F401
@@ -502,10 +503,7 @@ def test_a_role_gets_in_and_another_makes_an_admin(
                 ask(http, issuer.sign(roles=roles), "/hello").json() == "hello nobody"
             )
             assert status(http, issuer.sign(roles=roles), "/nowhere") == 403
-            assert status(http, issuer.sign(roles=roles), "/.well-known/x") in (
-                403,
-                404,
-            )
+            assert status(http, issuer.sign(roles=roles), "/.well-known/x") == 404
         assert module.SEEN == []
         user, editor, boss = (
             issuer.sign(roles=[r]) for r in ("user", "editor", "boss")
@@ -839,6 +837,22 @@ def test_an_answer_that_is_too_long_is_none(closed, issuer, said):
     issuer.metadata = {"more": "x" * 1_100_000}
     assert status(closed, issuer.sign()) == 503
     assert said("the answer is too long")
+
+
+async def test_an_app_that_somebody_serves_himself_takes_them_too(
+    app_of, issuer, monkeypatch
+):
+    monkeypatch.setenv("OIDC_ISSUER", issuer.url)
+    monkeypatch.setenv("OIDC_AUDIENCE", AUDIENCE)
+    monkeypatch.setenv("OIDC_ROLES", "user")
+    app, module = app_of(ME)
+    app._load_modules()
+    transport = httpx2.ASGITransport(app=module.make_app(app.container))
+    async with httpx2.AsyncClient(transport=transport) as http:
+        for roles, code in {"user": 200, "other": 403}.items():
+            sent = {"authorization": f"Bearer {issuer.sign(roles=roles)}"}
+            answer = await http.get("http://localhost/me", headers=sent)
+            assert answer.status_code == code
 
 
 # --- The log, and what goes on --------------------------------------------------------

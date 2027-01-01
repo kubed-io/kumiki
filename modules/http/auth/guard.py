@@ -115,22 +115,23 @@ class Guard:
         needs = [each for its in marks for each in its if not each.public]
         public = bool(marks) and all(marks) and not needs
         well_known = not needs and _all(found, _is_well_known)
+        nowhere = not found and scope["path"].startswith(_WELL_KNOWN)
+        who = NOBODY
         try:
             scope[WHO] = who = await self._who(scope)
         except Exception as error:
-            if not (public or well_known):
+            if not (public or well_known or nowhere):
                 if isinstance(error, NotLetIn):
                     scope[WHO] = error.who  # for the log alone
                 raise
             said = "%s is answered as nobody's: the sign-in failed"
             what = asked({**scope, **_route(found)})
             log.log(_level(error, logging.ERROR), said, what, exc_info=error)
-            return
         if who is not NOBODY:
             for each in needs:
                 each.check(who)
             return
-        if not found and scope["path"].startswith(_WELL_KNOWN):
+        if nowhere:
             raise NotFound  # a client takes that for no, and a 401 for a fault
         if not (public or well_known or _all(found, _refuses)):
             raise NotSignedIn("sign in first")

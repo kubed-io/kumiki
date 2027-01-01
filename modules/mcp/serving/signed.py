@@ -7,9 +7,10 @@ says where to sign in.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
-from fastmcp.server.auth import AccessToken, TokenVerifier
+from fastmcp.server.auth import AccessToken, RemoteAuthProvider, TokenVerifier
 from starlette.authentication import AuthCredentials
 from starlette.middleware import Middleware
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -17,6 +18,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from kubed.core.principal import NOBODY, WHO, Principal
 from mcp.server.auth.middleware.auth_context import AuthContextMiddleware
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+from mcp.server.auth.routes import build_resource_metadata_url
 
 _SENT = b"authorization", b"Bearer -"
 
@@ -28,8 +30,48 @@ class ByTheGuard(TokenVerifier):
         """Nobody gets in by what FastMCP finds itself."""
         return
 
+    def page(self, path: str) -> str | None:
+        """Where a client of the MCP at ``path`` reads how to sign in."""
+        return None
+
     def get_middleware(self) -> list[Any]:
-        return [Middleware(_Told), Middleware(AuthContextMiddleware)]
+        return _middleware()
+
+
+class WithAPage(RemoteAuthProvider):
+    """The same, and its 401 says where the page is that names the issuer (RFC 9728).
+
+    The scopes are only said. To have FastMCP check them would refuse the admin's token,
+    which has none."""
+
+    def __init__(
+        self, issuer: str, public_url: str, scopes: Sequence[str], name: str
+    ) -> None:
+        its: Any = [issuer]  # a text, since pydantic's own URL would get a slash
+        self._asked = [*scopes]
+        super().__init__(
+            ByTheGuard(),
+            its,
+            public_url,
+            challenge_scopes=self._asked,
+            resource_name=name,
+        )
+
+    @property
+    def scopes_supported(self) -> Any:
+        """None at all leaves it to the client, which an empty list doesn't."""
+        return self._asked or None
+
+    def page(self, path: str) -> str:
+        url: Any = self._get_resource_url(path)
+        return str(build_resource_metadata_url(url))
+
+    def get_middleware(self) -> list[Any]:
+        return _middleware()
+
+
+def _middleware() -> list[Any]:
+    return [Middleware(_Told), Middleware(AuthContextMiddleware)]
 
 
 class _Told:

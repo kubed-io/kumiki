@@ -104,14 +104,14 @@ class McpModule(KubedModule):
                 getattr(settings, "public_url", None),
                 getattr(settings, "allowed_hosts", ()),
                 getattr(settings, "allowed_origins", ()),
-                checked=await self._is_checked(),
+                sign_in=await self._sign_in(),
             )
 
-    async def _is_checked(self) -> bool:
+    async def _sign_in(self) -> Any:
         from kubed.http.auth import SignIn
 
         box = self.container
-        return box.knows(SignIn) and await box.get(SignIn) is not None
+        return await box.get(SignIn) if box.knows(SignIn) else None
 
     @hook(Draining)
     def end_listening(self) -> None:

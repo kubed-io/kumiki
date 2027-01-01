@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
@@ -16,12 +17,15 @@ from kubed.server.stop import Stop
 
 from .assembled import assembled
 from .shutdown import _EndListens
-from .signed import ByTheGuard
+from .signed import ByTheGuard, WithAPage
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
     from kubed.core import Container
+    from kubed.http.auth import SignIn
+
+log = logging.getLogger("kubed.mcp")
 
 PATH = "/mcp"
 
@@ -33,34 +37,49 @@ async def put_inside(
     allowed_hosts: Sequence[str] = (),
     allowed_origins: Sequence[str] = (),
     *,
-    checked: bool = False,
+    sign_in: SignIn | None = None,
 ) -> Stop | None:
     """Puts MCP in ``app``, and gives what ends the streams that a client listens on,
     once it is told that the app stops. None when there was nothing to put in.
-    ``checked`` is whether the app's guard says who asks."""
+    ``sign_in`` is that of the app, whose guard says who asks."""
     quiet("mcp.server.streamable_http_manager", at_debug=True)  # it has no sessions
     router = app.router
     routes, lifespan = [*router.routes], router.lifespan_context
-    auth: dict[str, Any] = {"auth": ByTheGuard()} if checked else {}
+    auth = _told_by(sign_in, public_url, app.title) if sign_in else None
+    given: dict[str, Any] = {} if auth is None else {"auth": auth}
     with _reached_as(public_url, allowed_hosts, allowed_origins):
         try:
-            server = app.mcp(PATH, **auth)
+            server = app.mcp(PATH, **given)
         except ValueError as error:  # the app has an endpoint there
             raise Miswired(f"MCP is served at {PATH}: {error}") from error
     its = router.routes[len(routes) :]
-    for each in its if checked else ():
-        if getattr(each, "path", "") == PATH:
-            refuses_itself(each)
-    served = await assembled(container, server, checked=checked)
+    for each in its:
+        if auth is not None and getattr(each, "path", "") == PATH:
+            refuses_itself(each, auth.page(PATH))
+    served = await assembled(container, server, checked=auth is not None)
     # It goes first, as an exact path does: the app can have one that takes the rest.
     router.routes[:] = [*its, *routes] if served else routes
     router._mark_routes_changed()
     if not served:
         router.lifespan_context = lifespan
         return None
+    if sign_in and sign_in.issuer and not public_url:
+        log.warning(
+            "an MCP client isn't told where to sign in, since the app doesn't know its "
+            "own address: set PUBLIC_URL to the one that the client has, without %s",
+            PATH,
+        )
     stop = Stop()
     app.add_middleware(_EndListens, stop=stop)
     return stop
+
+
+def _told_by(
+    sign_in: SignIn, public_url: str | None, name: str
+) -> ByTheGuard | WithAPage:
+    if sign_in.issuer and public_url:
+        return WithAPage(sign_in.issuer, public_url, sign_in.scopes, name)
+    return ByTheGuard()
 
 
 @contextmanager

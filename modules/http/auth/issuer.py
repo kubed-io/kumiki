@@ -41,6 +41,7 @@ class ByIssuer(SignIn):
     def __init__(self, oidc: Any, token: ByToken | None = None) -> None:
         self.oidc, self.token = oidc, token
         self.kinds = (*(token.kinds if token else ()), "oidc")
+        self.issuer, self.scopes = oidc.issuer, tuple(oidc.scopes)
         self.keys = Keys(oidc.issuer, oidc.jwks_uri)
         self.header = None if oidc.header.lower() == "authorization" else oidc.header
         for name in ("issuer", "jwks_uri"):
@@ -73,10 +74,10 @@ class ByIssuer(SignIn):
         if self.oidc.roles and not who.admin and who.roles.isdisjoint(self.oidc.roles):
             log.info("a JWT was refused: %s", Refused("it has no role", who.subject))
             raise NotLetIn("none of your roles gets in here", who)
-        if missing := [each for each in self.oidc.scopes if each not in who.scopes]:
+        if missing := [each for each in self.scopes if each not in who.scopes]:
             log.info("a JWT was refused: %s", Refused("it lacks a scope", who.subject))
             said = f"the token lacks the scope {' '.join(missing)}"
-            raise NotLetIn(said, who, scopes=self.oidc.scopes)
+            raise NotLetIn(said, who, scopes=self.scopes)
         return who
 
     async def _checked(self, token: str) -> dict[str, Any]:

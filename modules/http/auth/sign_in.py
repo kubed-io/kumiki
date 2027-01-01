@@ -46,9 +46,12 @@ class NotLetIn(Denied):
 
 class SignIn:
     """Finds out who asks. An app has one, or None when nobody is checked. ``kinds`` is
-    what the log calls it when the app starts."""
+    what the log calls it when the app starts. ``issuer`` is where somebody signs in,
+    and ``scopes`` are what to ask for there: a client of MCP is told both."""
 
     kinds: tuple[str, ...] = ()
+    issuer: str | None = None
+    scopes: tuple[str, ...] = ()
 
     async def who(self, asked: HTTPConnection) -> Principal | None:
         """Who it is, or None for somebody who hasn't signed in. An error is never
