@@ -11,7 +11,7 @@ import inspect
 import os
 import re
 import typing
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
@@ -60,6 +60,11 @@ def input_of(parameter: inspect.Parameter) -> Input | None:
         if not isinstance(given, Mapping) or not {"env", "arg"} & set(given):
             continue
         arg = given.get("arg") or ""
+        if not isinstance(arg, str):
+            raise Miswired(
+                f"{parameter.name} has arg={arg!r}, which is for a config key. A "
+                'command\'s words go by its parameters, each with arg="name"'
+            )
         default = parameter.default
         if default is _EMPTY and not getattr(extra, "is_required", lambda: True)():
             default = extra.get_default(call_default_factory=True)
@@ -67,7 +72,7 @@ def input_of(parameter: inspect.Parameter) -> Input | None:
             parameter.name,
             parameter.annotation,
             tuple(sorted(arg.split(), key=len)) if arg.startswith("-") else (),
-            given.get("env"),
+            given.get("env") or None,
             default,
             line=bool(arg),
             doc=" ".join((getattr(extra, "description", None) or "").split()),
@@ -114,13 +119,14 @@ class Arguments:
     """
 
     def __init__(self, words: Sequence[str] = ()) -> None:
-        words = list(words)
+        self.words = words = list(words)
         at = words.index("--") if "--" in words else len(words)
         self.left = words[:at]
         self._literal = words[at + 1 :]  # none of these is a flag
         self._taken: dict[str, tuple[Input, Any]] = {}
         self.owned: Mapping[str, Owned] = {}  # the flags of config keys
         self.settings: dict[str, Any] = {}  # the text of those that were given
+        self.behind: Callable[[], Arguments | None] = lambda: None  # the app's own
         self.running = False  # the hooks before the command were called
 
     def word(self) -> str:
@@ -156,8 +162,8 @@ class Arguments:
     def lift(self, owned: Mapping[str, Owned]) -> list[str]:
         """Takes the flags of config keys, as text, from wherever they stand, and says
         which there were."""
-        self.owned = owned
         if not self.left or not owned:
+            self.owned = owned
             return []
         parser = _parser("the line")
         dests: dict[str, str] = {}
@@ -168,6 +174,7 @@ class Arguments:
                 dests[flag] = f"k{len(dests)}"
                 _add(parser, (flag,), dests[flag], each.kind)
         read, self.left = parser.parse_known_args(self.left)
+        self.owned = owned
         found = {f: vars(read)[dest] for f, dest in dests.items() if dest in read}
         self.settings |= found
         return list(found)
@@ -184,7 +191,10 @@ class Arguments:
                     f"{who} and {owned.whose} both have the flag {owned.flag}, and not "
                     "the same. One of them has to have another"
                 )
-            self._taken[_key(who, each)] = (each, self.settings.get(owned.flag))
+            text = self.settings.get(owned.flag)
+            if text is None and (behind := self.behind()) is not None:
+                text = behind.settings.get(owned.flag)
+            self._taken[_key(who, each)] = (each, text)
             return True
         return False
 
@@ -226,14 +236,22 @@ def without_values(words: Iterable[str]) -> str:
     alone, since what comes after one that is mistyped can be a secret."""
     said, after = [], False
     for word in words:
-        is_flag = re.match(r"-[^\d\s]", word) is not None
-        after = after or is_flag
-        if is_flag:  # one letter has its value right behind it
-            word = re.split(r"[=\s]", word)[0]
-            said.append(word if word.startswith("--") else word[:2])
+        after = after or is_flag(word)
+        if is_flag(word):
+            said.append(flag_of(word))
         elif not after:
             said.append(word)
     return " ".join(said)
+
+
+def is_flag(word: str) -> bool:
+    return re.match(r"-[^\d\s]", word) is not None
+
+
+def flag_of(word: str) -> str:
+    """The flag in ``word``, without its value, which one letter has right behind it."""
+    word = re.split(r"[=\s]", word)[0]
+    return word if word.startswith("--") else word[:2]
 
 
 def _parser(who: str) -> _Parser:

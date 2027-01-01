@@ -74,7 +74,7 @@ class Command:
         self._builds = builds  # the classes that are built for it
         self._bind = bind  # builds them, and gives what to call for ``function``
         self._method = method  # ``function`` has a parameter for its object
-        self._stands_in = stands_in  # for others, so nobody's hook is about it
+        self.stands_in = stands_in  # for others, so nobody's hook is about it
         self._stands_for = stands_for  # the classes whose commands come after it
         self.doc = doc
 
@@ -86,7 +86,7 @@ class Command:
             raise TypeError(f"{self.name} takes {len(parameters)} arguments")
         given = {**dict(zip([p.name for p in parameters], args, strict=False)), **given}
         self._check_line(parameters, given)
-        if self._stands_in:
+        if self.stands_in:
             return await self._run(given)
         return await between(
             self._container,
@@ -116,6 +116,13 @@ class Command:
         """Whether a word after its name can be a value of its own."""
         return any(not each.flags for each in self.own_inputs())
 
+    @property
+    def reads_the_line(self) -> bool:
+        """Whether it goes on with what is left of it in its own way."""
+        return any(
+            need_of(each.annotation)[0] is Arguments for each in self._parameters()
+        )
+
     def _check_line(
         self, parameters: list[inspect.Parameter], given: dict[str, Any]
     ) -> None:
@@ -129,16 +136,19 @@ class Command:
         for who, inputs in box.meanings.takers(self._builds, needs):
             line.take(who, inputs)
         line.take(self.name, [each for p in left if (each := input_of(p)) is not None])
-        if all(need_of(each.annotation)[0] is not Arguments for each in parameters):
+        if not self.reads_the_line:
             line.end(self.name)
 
     async def _run(self, given: dict[str, Any]) -> Any:
         """What it gives. While one that isn't async runs, nothing else does, so a
         signal has to break into it."""
+        from ..container.unheard import warn_of_the_line
+
         box = self._container
-        if (line := box.values.get(Arguments)) and not self._stands_in:
+        if (line := box.values.get(Arguments)) and not self.stands_in:
             line.running = True
             box.warn_of_the_file()
+            warn_of_the_line(box, line)
         function = await self._bind() if self._bind else self.function
         kwargs = await box._arguments(
             function, (), box._refuse_session, given=given, who=self.name

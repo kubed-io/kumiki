@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import dataclasses
+import sys
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from ..container.container import Container
 from ..errors import Missing
+from ..registry.keys import REQUIRED, Declared, how_of
 from ..registry.registry import provide
+from ..registry.running import command
 from ..registry.symbols import Label, Property
 
 if TYPE_CHECKING:
@@ -46,7 +49,49 @@ class ConfigService:
         """The same for code that isn't async. A key with a reference that has to be
         awaited, such as ``op://``, is an error here until somebody has got it."""
         symbol = Annotated[Property, Label(path.partition(".")[0])]
+        self._container.meanings.keys.by_code.got(symbol)
         return _in(self._container._now(symbol, (), None), path)
+
+    def set(self, path: str, value: Any) -> None:
+        """Has code say what is at ``path``, over the file, the env vars and the flags:
+
+            config.set("server.port", 9000)
+            config.set("server", {"host": "example.com", "port": 9000})
+            config.set("started_by", "cron")  # which nothing declares, so code alone
+
+        It has to come before anybody has read that key, since whoever holds the old
+        value would go on with it. It is checked now, and can't be a reference: for what
+        is behind a URI that code knows there is ``References``. A mapping sets what it
+        has of a key with keys in it. For any other key it is the whole value.
+        """
+        self._container.meanings.keys.by_code.set(self._container, path, value)
+
+    def register(
+        self,
+        name: str,
+        type: Any,
+        default: Any = REQUIRED,
+        *,
+        doc: str | None = None,
+        env: str | Literal[False] | None = None,
+        arg: str | int | None = None,
+        file: bool = True,
+    ) -> None:
+        """Declares a top-level key for this app alone, as ``key`` does for all at the
+        top of a file. It has to come before anybody has read one of that name."""
+        how = how_of(default, doc, env, arg, file)
+        declared = Declared(name, type, how, sys._getframe(1))
+        self._container.meanings.keys.by_code.register(self._container, declared)
+
+    @command
+    def schema(self) -> dict[str, Any]:
+        """Prints the JSON Schema of the config file.
+
+        It has every key of the app and of its modules. An editor checks the file by it
+        when the file names it under $schema. No value is read for it, and nothing is
+        opened.
+        """
+        return self._container.meanings.keys.schema()
 
 
 def _in(value: Any, path: str) -> Any:
@@ -85,12 +130,12 @@ class NoSuchKey(Missing, AttributeError):
 class AppConfig:
     """What ``app.config`` is: the app's ``ConfigService``, for a main function, which
     isn't async. ``app.config.server.port`` and ``app.config["server.port"]`` are the
-    same."""
+    same, and ``app.config["server.port"] = 9000`` is ``ConfigService.set``."""
 
     __slots__ = ("_app",)
 
     def __init__(self, app: App) -> None:
-        self._app = app
+        object.__setattr__(self, "_app", app)
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):  # as Python asks of any object
@@ -102,6 +147,13 @@ class AppConfig:
 
     def __getitem__(self, path: str) -> Any:
         return self._app._configured(path)
+
+    def __setitem__(self, path: str, value: Any) -> None:
+        self._app._the_config().set(path, value)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        # One level down it couldn't be written so, where the values are fixed.
+        raise AttributeError(f'set it by its path: app.config["{name}"] = ...')
 
     def __dir__(self) -> list[str]:
         return sorted(self._app.container.names(Property))

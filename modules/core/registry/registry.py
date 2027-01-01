@@ -61,6 +61,7 @@ class Classifier(Recorded):
     """
 
     stands_for = True  # what gives it. A command is only made from its class
+    module: type | None = None  # what gave it to one container alone, if a module did
 
     def __init__(
         self,

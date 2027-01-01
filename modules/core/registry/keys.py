@@ -15,7 +15,7 @@ import typing
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, TypeVar
+from typing import TYPE_CHECKING, Annotated, Any, Literal, TypeVar
 
 from ..errors import Misconfigured
 from . import registry
@@ -44,27 +44,37 @@ log = logging.getLogger("kubed.core")
 CONFIG_FILE = "CONFIG_FILE"  # names the config file, and so does this flag
 CONFIG_FLAG = "--config-file"
 
-_REQUIRED: Any = object()
+REQUIRED: Any = object()
 
 
 def key(
     name: str,
     type: Any,
-    default: Any = _REQUIRED,
+    default: Any = REQUIRED,
     *,
     doc: str | None = None,
-    env: str | None = None,
-    arg: str | None = None,
+    env: str | Literal[False] | None = None,
+    arg: str | int | None = None,
+    file: bool = True,
 ) -> None:
     """Declares one top-level key of the config: ``key("description", str, "none yet")``
     is set by ``description:`` in the config file, by ``DESCRIPTION`` and by
     ``--description``, each over the one before. ``env`` and ``arg`` state other names.
 
+    ``arg=1`` is the first word that the app is started with, in place of a flag.
+    ``env=False``, ``arg=False`` and ``file=False`` say that it can't be set there. With
+    all three, code sets it: ``config.set("description", ...)``.
+
     Whatever needs it has a parameter of that name, ``description: Property[str]``. It
     is read then, and nothing is read here. Without a ``default`` it has to be given.
     """
-    given = {} if default is _REQUIRED else {"default": default}
-    _record(name, type, {**given, "doc": doc, "env": env, "arg": arg}, "key")
+    _record(name, type, how_of(default, doc, env, arg, file), "key")
+
+
+def how_of(default: Any, doc: Any, env: Any, arg: Any, file: bool) -> dict[str, Any]:
+    """What a ``Key`` is made with beside its name and its type."""
+    how = {"doc": doc, "env": env, "arg": arg, "file": file}
+    return how if default is REQUIRED else {"default": default, **how}
 
 
 def config(name: str) -> Callable[[C], C]:
@@ -96,7 +106,8 @@ def check_the_top(caller: Any, said: str, name: str) -> None:
         # It would stay for every app in the process, each time the function runs.
         raise TypeError(
             f"{said} is for the top of a file, and the config key {name!r} is "
-            f"declared in {caller.f_code.co_name}"
+            f"declared in {caller.f_code.co_name}. There it is config.register(...) of "
+            "the ConfigService, for that app alone"
         )
 
 
@@ -146,16 +157,21 @@ class _Reading:
         """The value, or what gives it once it is awaited: when something in it is a
         reference that somebody in the container answers."""
         keys, line = container.meanings.keys, container.values.get(Arguments)
-        with _in_a_line():
+        with in_a_line():
             own = keys.named(self.declared)
             keys.check_names(own)
             schemes = container.names(Reference)
-            flags = line.settings if line else {}
+            texts = keys.texts_of(own)
             for each in own.flags:
                 keys.read_with.pop(each.name, None)
-                if each.name in flags:
-                    keys.read_with[each.name] = flags[each.name]
-            merged = own.merged(file.file, flags=flags, schemes=schemes)
+                if each.name in texts:
+                    keys.read_with[each.name] = texts[each.name]
+            merged = own.merged(
+                file.file,
+                flags=texts,
+                schemes=schemes,
+                code=keys.by_code.given(self.declared),
+            )
         theirs = [each for each in merged.references if each.scheme not in OWN]
 
         def value(read: Callable[[str], str]) -> Any:
@@ -163,7 +179,7 @@ class _Reading:
 
             # A scheme that was moved is still answered, and isn't listed.
             known = dict.fromkeys([*schemes, *(each.scheme for each in theirs)], read)
-            with _in_a_line():
+            with in_a_line():
                 found = merged.resolved(Resolver(os.environ, Path.cwd(), known))
             if (masks := sys.modules.get("kubed.core.logs.masks")) is not None:
                 masks.keep(found.value)
@@ -180,7 +196,7 @@ class _Reading:
 
 
 @contextmanager
-def _in_a_line() -> Iterator[None]:
+def in_a_line() -> Iterator[None]:
     """What is wrong with a value, as an error for who runs the app."""
     from kubed.config import ConfigError
 
@@ -201,9 +217,15 @@ class KeyFile:
         self.file = ConfigFile(path) if path else None
         self._said = False
 
-    def warn(self, known: Iterable[str], moved: Callable[[str], str]) -> None:
+    def warn(
+        self,
+        known: Iterable[str],
+        moved: Callable[[str], str],
+        closed: Callable[[str], bool],
+    ) -> None:
         """Says once which of its names are no key. A key that a module brings is known
-        when that is loaded, so it is said when what loads any has had its turn."""
+        when that is loaded, so it is said when what loads any has had its turn. And
+        which are ``closed`` to the file, which is as good as none."""
         from kubed.config import ConfigError, unknown_keys
 
         if self._said or self.file is None:
@@ -211,7 +233,15 @@ class KeyFile:
         self._said = True
         with suppress(ConfigError):  # whoever asked for a key was told
             names = list(known)
-            if unknown := unknown_keys(self.file, names):
+            unknown = unknown_keys(self.file, names)
+            there = unknown_keys(self.file, unknown)
+            if shut := [each for each in there if closed(each)]:
+                log.warning(
+                    "%s has %s, which the config file can't set",
+                    self.file.path,
+                    ", ".join(map(repr, shut)),
+                )
+            if unknown:
                 said = [
                     f"{each!r}" + (f" (it is {now!r} by now)" if now != each else "")
                     for each in unknown
@@ -227,8 +257,7 @@ class KeyFile:
 
 @registry.provide
 def key_file(container: THE_CONTAINER) -> KeyFile:
-    line = container.values.get(Arguments)
-    given = line.settings.get(CONFIG_FLAG, "") if line else ""
+    given = container.meanings.keys.text_of(CONFIG_FLAG) or ""
     container.meanings.keys.read_with[CONFIG_FLAG] = given or None
     path = given if str(given).strip() else os.environ.get(CONFIG_FILE, "")
     return KeyFile(path if path.strip() else None)

@@ -5,6 +5,7 @@ from __future__ import annotations
 from .changes import move, remove
 from .clients import Client, client
 from .each import each
+from .given import AppArguments
 from .hooks import hook
 from .inputs import Arguments
 from .keys import config, key
@@ -32,6 +33,7 @@ __all__ = [
     "SESSION",
     "SINGLETON",
     "TRANSIENT",
+    "AppArguments",
     "Arguments",
     "Classifier",
     "Client",

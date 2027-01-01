@@ -154,4 +154,5 @@ def set_up_again(container: Container, words: Sequence[str]) -> None:
     for symbol, value in {**container.built, **container.values}.items():
         if type_of(symbol) is Property:  # read before this, or set by code
             keep(value)
+    container.meanings.keys.by_code.keep_secrets()
     LEVELS.say_marks()

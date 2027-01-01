@@ -20,16 +20,19 @@ if TYPE_CHECKING:
 
 
 class Setting(NamedTuple):
-    """One setting, with what ``kubed.config.Setting`` has."""
+    """One setting, with what ``kubed.config.Setting`` has. ``None`` for ``env`` or
+    ``arg`` is that it has none."""
 
     path: str
     type: Any
-    env: str
-    arg: str
+    env: str | None
+    arg: str | None
     doc: str
     default: Any
     kind: str = "value"
     required: bool = False
+    word: int | None = None
+    file: bool = True
 
 
 class _Key:
@@ -37,6 +40,7 @@ class _Key:
 
     def __init__(self, name: str, later: Later) -> None:
         self.name, self.settings, self._later = name, later.settings, later
+        self.file = later._load_type is not None or later.settings[0].file
 
     @cached_property
     def _key(self) -> Key:
@@ -83,7 +87,9 @@ class Later(Declared):
             return {}
         (one,) = self.settings
         given = {} if one.required else {"default": one.default}
-        return {**given, "doc": one.doc, "env": one.env, "arg": one.arg}
+        arg = one.word or one.arg or False
+        its = {"doc": one.doc, "env": one.env or False, "arg": arg, "file": one.file}
+        return {**given, **its}
 
 
 def later(

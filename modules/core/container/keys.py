@@ -7,9 +7,11 @@ for.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Annotated, Any, NamedTuple
 
 from ..errors import Missing, Miswired, TooLate
+from ..registry.given import AppArguments
 from ..registry.inputs import Arguments, Input, Owned, written
 from ..registry.keys import (
     CONFIG_FILE,
@@ -19,7 +21,15 @@ from ..registry.keys import (
     declared_by,
     fits,
 )
-from ..registry.symbols import Label, Property, asked_of, label_of, name_of, need_of
+from ..registry.symbols import (
+    Label,
+    Property,
+    asked_of,
+    label_of,
+    name_of,
+    need_of,
+)
+from .by_code import ByCode
 from .changes import Traced
 
 if TYPE_CHECKING:
@@ -35,13 +45,15 @@ class There(NamedTuple):
     envs: dict[str, dict[str, None]]  # the names of the keys that read each
     flags: dict[str, dict[str, None]]
     owned: dict[str, Owned]
+    words: dict[int, dict[str, Input]]  # by their number on the app's own line
 
 
 class Keys:
     def __init__(self, meanings: Meanings) -> None:
         self.meanings = meanings
-        self._there: tuple[Any, There] = (None, There({}, {}, {}, {}))
+        self._there: tuple[Any, There] = (None, There({}, {}, {}, {}, {}))
         self.read_with: dict[str, Any] = {}  # the text of each flag, when it was read
+        self.by_code = ByCode(meanings)
 
     def changed(self) -> None:
         self._there = (None, self._there[1])
@@ -52,7 +64,7 @@ class Keys:
         return self._there[1]
 
     def _found(self) -> There:
-        meanings, there = self.meanings, There({}, {}, {}, {})
+        meanings, there = self.meanings, There({}, {}, {}, {}, {})
         declared = [c for c in meanings._classifiers() if isinstance(c, Declared)]
         for each in sorted(declared, key=lambda c: meanings.place(c.file)):
             traced = meanings.changes.trace(each)
@@ -70,6 +82,8 @@ class Keys:
                 for one in settings:
                     if one.env is not None:
                         there.envs.setdefault(one.env, {})[name] = None
+                    if one.word is not None:
+                        there.words.setdefault(one.word, {})[name] = _input(one)
                     if one.arg is None:
                         continue
                     owned = Owned(_input(one), one.kind, name_of(each.symbol))
@@ -109,8 +123,25 @@ class Keys:
             self._one_owner(f"env var {one.env}", there.envs.get(one.env or "", {}))
             for flag in written(one.arg, one.kind) if one.arg else ():
                 self._one_owner(f"flag {flag}", there.flags.get(flag, {}))
+            if one.word is not None:
+                self._one_owner(f"word {one.word}", there.words.get(one.word, {}))
+                self._check_the_rest(one.word)
 
-    def _one_owner(self, said: str, names: dict[str, None]) -> None:
+    def _check_the_rest(self, number: int) -> None:
+        """An error when a list takes every word from its own place on, the word
+        ``number`` too, and isn't the last."""
+        words = self.there().words
+        for at, those in words.items():
+            for name, each in those.items():
+                after = [n for m in words if m > at for n in words[m]]
+                if each.many and after and number >= at:
+                    raise Miswired(
+                        f"the config key {name!r} has every word from {at} on, and "
+                        f"{' and '.join(map(repr, after))} would have one of them: a "
+                        "list has to be the last"
+                    )
+
+    def _one_owner(self, said: str, names: Mapping[str, object]) -> None:
         if len(names) > 1:
             keys = self.there().keys
             places = [f"{name!r}, from {keys[name][0].made.place}" for name in names]
@@ -124,6 +155,43 @@ class Keys:
         is done when it is known that there are no more."""
         there = self.there()
         return [] if line.owned is there.owned else line.lift(there.owned)
+
+    def given(self) -> AppArguments | None:
+        """What the app was started with, without the flags of the keys that there are
+        by now, which are in its ``settings``."""
+        if (given := self.meanings.values.get(AppArguments)) is not None:
+            self.lift(given)
+        return given
+
+    def text_of(self, flag: str) -> Any:
+        """The text of a key's flag: what the command that runs was given, or else the
+        app."""
+        for line in (self.meanings.values.get(Arguments), self.given()):
+            if line is not None and flag in line.settings:
+                return line.settings[flag]
+        return None
+
+    def texts_of(self, key: Key) -> dict[str | int, Any]:
+        """The text of each flag of ``key``, and of each word that is for it."""
+        found: dict[str | int, Any] = {}
+        for one in key.settings:
+            if one.arg is not None:
+                found[one.arg] = self.text_of(one.arg)
+            elif one.word is not None and (given := self.given()) is not None:
+                many = one.kind == "repeated"
+                found[one.word] = given.at(one.word, many, one.path)
+        return {name: text for name, text in found.items() if text is not None}
+
+    def hand_over(self, line: Arguments) -> None:
+        """A command is given ``line``. A word of the app's own in it can't be for a key
+        too."""
+        given = self.meanings.values.get(AppArguments)
+        if given is None or not given.words or not (words := self.there().words):
+            return
+        self.given()
+        for number, names in words.items():
+            read = (n for n in names if _symbol(n) in self.meanings.built)
+            given.hand_over(line.words, number, next(read, None))
 
     def schema(self) -> dict[str, Any]:
         """The JSON Schema of a config file with all of them. Reads none of them."""
@@ -144,17 +212,23 @@ class Keys:
         """What the keys take from any line, for ``--help``. Reads none of them."""
         return [each.input for each in self.there().owned.values()]
 
+    def inputs_by_word(self) -> list[Input]:
+        """What the keys take by its place from what the app is started with."""
+        words = self.there().words
+        return [each for number in sorted(words) for each in words[number].values()]
+
     def take(self, line: Arguments) -> None:
         """Takes the flags of every key from ``line``, wherever they stand, for who is
         to read them. It is done again when there are more, as after a module was
         loaded. A key is read once, and another value for it is an error then."""
         there = self.there()
+        line.behind = self.given
         for flag in self.lift(line):
             names = there.flags.get(flag, {})
             for each in there.owned[flag].written:
                 self._one_owner(f"flag {each}", there.flags.get(each, {}))
             for name in names:
-                symbol = Annotated[Property, Label(name)]
+                symbol = _symbol(name)
                 if len(there.keys[name]) > 1:
                     self.meanings.of(symbol)  # which says whose they are
                 if symbol in self.meanings.built and self._differs(flag, line):
@@ -183,6 +257,7 @@ class Keys:
                 f"there is no config key at all{meanings.changes.why(symbol)}"
                 f"{meanings.left_out(symbol)}. {who} asks for {label_of(symbol)!r}"
             )
+        self.by_code.got(symbol)
         declared = declared_by(meaning.steps[0])
         wanted = asked_of(annotation)
         if declared is not None and not fits(declared.type, wanted):
@@ -193,17 +268,23 @@ class Keys:
 
     def warn(self, file: KeyFile) -> None:
         names = self.meanings.labels(Property)
-        file.warn(names, lambda name: self.meanings.followed(Property, name))
+        moved = lambda name: self.meanings.followed(Property, name)  # noqa: E731
+        file.warn(names, moved, self.by_code.is_closed)
 
 
 _NONE: Any = object()
+
+
+def _symbol(name: str) -> Any:
+    return Annotated[Property, Label(name)]
 
 
 def _input(one: Setting) -> Input:
     """``one`` as ``--help`` shows it. None is required of a command: it may come from
     the file, or not be needed at all."""
     flags, doc = (one.arg,) if one.arg else (), " ".join((one.doc or "").split())
-    return Input(one.path, one.type, flags, one.env, one.default, doc=doc)
+    name = one.path if flags else one.path.replace(".", "_")
+    return Input(name, one.type, flags, one.env, one.default, doc=doc)
 
 
 def _was_read(what: str, flag: str) -> TooLate:

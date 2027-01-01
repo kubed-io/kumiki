@@ -109,7 +109,7 @@ class Meanings:
         self.clients = ClientNames(self)
         self.methods = Methods(self)
         self._taking: set[Any] = set()  # the services whose lifetime is being found
-        self._brought: list[registry.Brought] = []
+        self._brought: list[Classifier] = []  # into this one alone
         self._theirs: list[tuple[type, Any, Any]] = []  # defaults that modules set
         self._counted: tuple[Any, dict[str, bool]] = (None, {})
         self._there: tuple[Any, list[Classifier]] = (None, [])

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from ..errors import Misconfigured
 from ..registry import registry
+from ..registry.given import AppArguments
 from ..registry.inputs import Arguments
 from ..registry.keys import CONFIG_FILE, CONFIG_FLAG, declared_by, key_file
 from ..registry.later import Later, Setting
@@ -79,11 +80,14 @@ def section_of(container: Container, source: Any, words: Sequence[str]) -> Any:
         return source
     if (declared := declared_by(source)) is None:
         return container.build_now(_giving)
-    if declared is OURS and _nothing_set(words):
+    keys, values = container.meanings.keys, container.values
+    keys.by_code.beside.add(declared)
+    given = values.get(AppArguments)
+    every = [*(given.words if given else ()), *words]
+    if declared is OURS and _nothing_set(every) and not keys.by_code.sets.get(OURS):
         return SimpleNamespace(
             **{s.path.partition(".")[2]: s.default for s in SETTINGS}
         )
-    keys, values = container.meanings.keys, container.values
     its = {CONFIG_FLAG, *(one.arg for one in keys.named(declared).settings)}
     line, was = Arguments(words), values.get(Arguments)
     line.lift({flag: each for flag, each in keys.there().owned.items() if flag in its})
@@ -111,5 +115,5 @@ def _nothing_set(words: Sequence[str], environ: Mapping[str, str] = os.environ) 
     flags = {CONFIG_FLAG, *(one.arg for one in SETTINGS)}
     names = (CONFIG_FILE, *(one.env for one in SETTINGS))
     return flags.isdisjoint(word.partition("=")[0] for word in words) and not any(
-        environ.get(name, "").strip() for name in names
+        environ.get(name or "", "").strip() for name in names
     )

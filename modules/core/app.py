@@ -28,7 +28,7 @@ import os
 import sys
 import threading
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from contextvars import copy_context
 from enum import IntEnum
@@ -39,12 +39,22 @@ from . import principal, serving  # noqa: F401 - what the core brings is there
 from .container.container import Container
 from .container.moments import also
 from .container.plain import package_of
-from .errors import Invalid, KubedError, Missing, SetupError, known, level_of, more_of
+from .errors import (
+    Invalid,
+    KubedError,
+    Misconfigured,
+    Missing,
+    SetupError,
+    known,
+    level_of,
+    more_of,
+)
 from .interfaces import Server, Worker
 from .leaving import held
 from .logs import key  # noqa: F401 - the core's own key
 from .modules import Modules
 from .registry import registry
+from .registry.given import AppArguments
 from .registry.inputs import Arguments, without_values
 from .registry.module import KubedModule
 from .registry.running import (
@@ -59,7 +69,7 @@ from .usage import usage
 M = TypeVar("M", bound=KubedModule)
 
 if TYPE_CHECKING:
-    from .serving.config import AppConfig
+    from .serving.config import AppConfig, ConfigService
     from .serving.serve import Serving
 
 __all__ = [
@@ -94,6 +104,11 @@ class App:
 
     Before the first command it loads every module that is installed. With ``autoload``
     off it loads none, and whatever decides calls ``load`` (RULE-91).
+
+    ``args`` is what the app was started with: by default the arguments of the process,
+    as for ``argparse``. The flags of config keys among them count for ``app.config``
+    and for whatever it runs. A test gives its own, or ``args=[]``, since those of the
+    process are pytest's.
     """
 
     def __init__(
@@ -103,7 +118,10 @@ class App:
         file: str | None = None,
         autoload: bool = True,
         version: str | None = None,
+        args: Sequence[str] | None = None,
     ) -> None:
+        if isinstance(args, str):
+            raise TypeError("args is a list of words, as sys.argv[1:] is")
         file = file or self._maker()
         if file != "__main__":
             import_module(file)
@@ -115,6 +133,8 @@ class App:
         self.container.provide(Container, self.container)
         self.modules = Modules(self.container)
         self.container.provide(Modules, self.modules)
+        self._args = AppArguments(sys.argv[1:] if args is None else args)
+        self.container.provide(AppArguments, self._args)
         self.autoload = autoload
         self._version = version
         self.container.restrict(Command, implies=implied)
@@ -126,6 +146,7 @@ class App:
         self._runner: asyncio.Runner | None = None
         self._drop: Any = None
         self._watched = False
+        self._explained = False  # since the app was started with --help
         self._is_ready = False  # its logging is set up, and its modules are loaded
         for each in type(self).__mro__:
             if issubclass(each, App):
@@ -149,10 +170,13 @@ class App:
         ``words`` are the command's name and its arguments, as a person types them:
         ``app.run(*sys.argv[1:])``. What the container has of type ``Command`` with that
         name is called: the app's, one of a module that is loaded, or the core's. What
-        is ``given`` goes before the command line, an env var and a default.
+        is ``given`` goes before the command line, an env var and a default. A flag of a
+        config key counts from the app's own ``args`` too, after those in ``words``.
 
         With ``--help`` anywhere in it, nothing is run, and what the words lead to is
-        explained. ``--version`` in place of a command prints the app's version alone.
+        explained. When the app was started with it, and it isn't in ``words``, what the
+        app can be started with is. ``--version`` in place of a command prints the app's
+        version alone.
         """
         if words[:1] == ("--version",):
             print(self.name, self.version)
@@ -162,8 +186,26 @@ class App:
             self._load_modules()
             left = [each for each in flags if each != "--help"]
             return self._until_stopped(lambda: self._helping(left))
+        if self._args.help and self._explains(words):
+            return Exit.OK
         self._get_ready(flags)
         return self._until_stopped(lambda: self._running(words, given))
+
+    def _explains(self, words: Sequence[str]) -> bool:
+        """Says once what the app can be started with, when somebody asks for that. With
+        a word that no key takes, they ask about a command, and the main function has to
+        hand the line to it."""
+        from .usage import usage_of_the_app
+
+        self._load_modules()
+        keys = self.container.meanings.keys
+        keys.given()
+        if self._args.more_than(max(keys.there().words, default=0)):
+            return False
+        if not self._explained:
+            self._explained = True
+            print(usage_of_the_app(self.container, self.name, words))
+        return True
 
     @property
     def config(self) -> AppConfig:
@@ -173,8 +215,9 @@ class App:
             app.run(app.config.entrypoint)
             port = app.config.server.port
 
-        A key is read when it is asked for, and stays as it is from then on. Whatever
-        the container fills in needs the ``ConfigService`` for the same.
+        A key is read when it is asked for, and stays as it is from then on. Until then
+        code can set it: ``app.config["server.port"] = 9000``. Whatever the container
+        fills in needs the ``ConfigService`` for the same.
         """
         from .serving.config import AppConfig
 
@@ -183,15 +226,25 @@ class App:
         return AppConfig(self)
 
     def _configured(self, path: str) -> Any:
+        self.container.meanings.keys.given()  # or a wrong line is a key's fault
+        config = self._the_config()
+        if _in_a_loop():  # within a command, which can't wait for what isn't async
+            return config.get_now(path)
+        try:
+            return self._the_runner().run(config.get(path), context=copy_context())
+        except (Invalid, Misconfigured):
+            # Whoever asks how the app is started doesn't know yet what it needs.
+            if self._args.help and self._explains(()):
+                raise SystemExit(Exit.OK) from None
+            raise
+
+    def _the_config(self) -> ConfigService:
         from .serving.config import ConfigService
 
-        async def got() -> Any:
-            return await (await self.container.get(ConfigService)).get(path)
-
-        if not _in_a_loop():
-            return self._the_runner().run(got(), context=copy_context())
-        # Within a command, which can't wait for what isn't async.
-        return self.container._now(ConfigService, (), None).get_now(path)
+        if _in_a_loop():
+            return self.container._now(ConfigService, (), None)
+        found = self.container.get(ConfigService)
+        return self._the_runner().run(found, context=copy_context())
 
     def _get_ready(self, flags: tuple[str, ...]) -> None:
         from .logs.setup import set_up, set_up_again  # which ``--help`` doesn't need
@@ -373,6 +426,7 @@ class App:
         box, failed = self.container, None
         line = Arguments(words)
         box.meanings.keys.take(line)  # they may stand before the command's name
+        box.meanings.keys.hand_over(line)
         names = list(dict.fromkeys(n.partition(" ")[0] for n in box.names(Command)))
         name = line.left.pop(0) if line.left else line.word()
         if name not in names:

@@ -10,11 +10,12 @@ from __future__ import annotations
 import enum
 import inspect
 import typing
-from collections.abc import Iterable, Iterator
-from typing import Any
+from collections.abc import Iterable, Iterator, Sequence
+from typing import Annotated, Any
 
 from .registry.inputs import Arguments, Input
 from .registry.running import Command
+from .registry.symbols import Label
 
 
 async def usage(
@@ -44,12 +45,33 @@ async def usage(
     lost = word if word and below and not takes_it else None
     full = {word: f"{name} {word}".strip() for word in below}
     commands = [(word, await _summary(container, full[word])) for word in below]
-    return "\n".join(_said(program, name, path, commands, keys.inputs())), lost
+    places = [] if path else keys.inputs_by_word()
+    return "\n".join(_said(program, name, path, commands, keys.inputs(), places)), lost
+
+
+def usage_of_the_app(container: Any, program: str, runs: Sequence[str]) -> str:
+    """What an app can be started with whose main function says what is run: the words
+    and flags of its keys, and no flag of a command. It is called with what ``runs``
+    first, which says what the app does when no word of the line does."""
+    keys, names = container.meanings.keys, container.names(Command)
+    places, path, commands = keys.inputs_by_word(), [], []
+    if places:  # one of them may be the name of a command
+        commands = [(n, _first(_get(container, n).doc)) for n in _next_words(names, "")]
+    elif runs and runs[0] in names:
+        path = [_get(container, runs[0])]
+    return "\n".join(_said(program, "", path, commands, keys.inputs(), places, True))
+
+
+def _get(container: Any, name: str) -> Command:
+    return container._now(Annotated[Command, Label(name)], (), None)
 
 
 async def _summary(container: Any, name: str) -> str:
     """The first sentence of what the command ``name`` says of itself."""
-    doc = (await container.get(Command, name)).doc
+    return _first((await container.get(Command, name)).doc)
+
+
+def _first(doc: str) -> str:
     first = " ".join(doc.partition("\n\n")[0].split())
     return first.partition(". ")[0].removesuffix(".")
 
@@ -67,18 +89,21 @@ def _said(
     path: list[Command],
     commands: list[tuple[str, str]],
     of_keys: list[Input],
+    words: list[Input],
+    only_keys: bool = False,
 ) -> Iterator[str]:
     leaf = path[-1] if path else None
-    own = leaf.own_inputs() if leaf else []
-    takes = [inputs for each in reversed(path) for _, inputs in each.takes()]
+    own = leaf.own_inputs() if leaf and not only_keys else []
+    used = [] if only_keys else path
+    takes = [inputs for each in reversed(used) for _, inputs in each.takes()]
     every = {each.flags: each for inputs in takes for each in inputs if each.flags}
     mine = {each.flags for each in own}
     shared = [each for flags, each in every.items() if flags not in mine]
-    places = [each for each in own if not each.flags]
+    places = [*words, *(each for each in own if not each.flags)]
     flags = [each for each in own if each.flags]
     everywhere = [each for each in of_keys if each.flags not in every]
     usual = [each.said + ("..." if each.many else "") for each in places]
-    rest = ["<command>"] if commands else []
+    rest = ["<command>"] if commands and not words else []
     ends = ["[flags]"] if flags or shared or everywhere else []
     yield " ".join(["usage:", program, *name.split(), *usual, *rest, *ends])
     if leaf and leaf.doc:

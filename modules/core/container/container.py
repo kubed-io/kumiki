@@ -414,6 +414,8 @@ class Container(_Keeper):
         asker = building.meaning.recipe.factory if building else None
         if is_asked(key) and label_of(key) is not None:
             self.meanings.keys.check(key, asker)
+        elif kind is Property:
+            self.meanings.keys.by_code.got(key)
         return await self.resolve(key, (), asker)
 
     def warn_of_the_file(self) -> None:
