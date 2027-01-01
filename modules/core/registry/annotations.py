@@ -7,6 +7,7 @@ import inspect
 import sys
 import types
 import typing
+from collections.abc import Mapping
 from typing import Any
 
 from .symbols import by_name, is_asked, is_host, name_of
@@ -121,10 +122,22 @@ def _parameters(factory: Any) -> list[inspect.Parameter]:
         return []
     namespace = _globals_of(factory)
     found = [
-        p.replace(annotation=by_name(_evaluated(p.annotation, namespace), p.name))
+        _marked(
+            p.replace(annotation=by_name(_evaluated(p.annotation, namespace), p.name))
+        )
         for p in found
     ]
     return found + _kits(factory) if inspect.isclass(factory) else found
+
+
+def _marked(parameter: inspect.Parameter) -> inspect.Parameter:
+    """``number: int = Field(arg="number")`` as ``Annotated`` has it, which is the same
+    to whoever writes it. What is in the place of the default is none."""
+    extra = getattr(parameter.default, "json_schema_extra", None)
+    if not isinstance(extra, Mapping) or extra.keys().isdisjoint(("arg", "env")):
+        return parameter
+    marked = typing.Annotated[parameter.annotation, parameter.default]
+    return parameter.replace(annotation=marked, default=parameter.empty)
 
 
 def takes_the_rest(parameter: inspect.Parameter) -> bool:

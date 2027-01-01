@@ -106,6 +106,8 @@ All notable changes to `kubed-core` are listed here, in the format of
 
 ### Fixed
 
+- A command's input can be marked in the place of its default, `number: int = Field(arg="number")`, as with FastAPI and Typer. It was taken for code alone, and a word on the line for a mistake.
+- A value that only an env var sets is no longer in the usage line of `--help`.
 - A label that nothing has is an error for whoever calls a function by `needs_of`, and no longer left for the request to fill.
 - An object of a pydantic model can be in the container of an app that has a decorator on a method. Whoever asked for a command or an endpoint got pydantic's error.
 - A session isn't forgotten by its `ttl` while a call still uses it.

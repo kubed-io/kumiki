@@ -102,7 +102,8 @@ def _said(
     places = [*words, *(each for each in own if not each.flags)]
     flags = [each for each in own if each.flags]
     everywhere = [each for each in of_keys if each.flags not in every]
-    usual = [each.said + ("..." if each.many else "") for each in places]
+    typed = [each for each in places if each.line]  # and not by an env var alone
+    usual = [each.said + ("..." if each.many else "") for each in typed]
     rest = ["<command>"] if commands and not words else []
     ends = ["[flags]"] if flags or shared or everywhere else []
     yield " ".join(["usage:", program, *name.split(), *usual, *rest, *ends])
