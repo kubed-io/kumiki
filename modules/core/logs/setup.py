@@ -56,7 +56,7 @@ class Logs:
         name = getattr(section, "format", "text")
         pattern = PATTERN if name == "text" else name
         self.handler.setFormatter(Json() if name == "json" else Text(pattern))
-        mask_all()
+        mask_all(self.look_at)
         root.addHandler(self.handler)
 
     def take_off(self) -> None:
@@ -70,6 +70,18 @@ class Logs:
                 self._taken.append((logger, handler, logger.propagate))
                 logger.removeHandler(handler)
                 logger.propagate = True  # or its lines would go nowhere
+
+    def look_at(self, name: str) -> None:
+        """Before a line of the logger ``name`` is written: a library that was imported
+        in the middle of a command has put up its handlers only now."""
+        logger = logging.root.manager.loggerDict.get(name)
+        each = logger if isinstance(logger, logging.Logger) else logging.root
+        while each is not None:
+            for handler in each.handlers:
+                if handler is not self.handler and _to_a_terminal(handler):
+                    self.take_off()
+                    return
+            each = each.parent  # type: ignore[assignment]
 
     def undo(self) -> None:
         """As it was before, but for what somebody else has changed since."""

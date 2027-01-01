@@ -10,7 +10,7 @@ import logging
 import re
 import threading
 import traceback
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from json import dumps
 from typing import Any
 from urllib.parse import quote
@@ -155,13 +155,15 @@ def mask(record: logging.LogRecord) -> logging.LogRecord:
     return record
 
 
-_ON = [False]
+# What is told the logger of each record first, while records are masked.
+_TOLD: list[Callable[[str], None]] = []
 
 
-def mask_all() -> None:
-    """Has every record made from here on masked."""
+def mask_all(first: Callable[[str], None]) -> None:
+    """Has every record made from here on masked, and ``first`` told of its logger,
+    before any handler has the record."""
     KNOWN.forget()
-    _ON[0] = True
+    _TOLD[:] = [first]
     make = logging.getLogRecordFactory()
     # Others may have put theirs around ours by now, or in its place.
     if isinstance(make("", 0, "", 0, "", (), None).__dict__, _Fields):
@@ -169,7 +171,11 @@ def mask_all() -> None:
 
     def masking(*args: Any, **kwargs: Any) -> logging.LogRecord:
         record = make(*args, **kwargs)
-        return mask(record) if _ON[0] else record
+        if not _TOLD:
+            return record
+        for told in _TOLD:
+            told(record.name)
+        return mask(record)
 
     logging.setLogRecordFactory(masking)
 
@@ -178,4 +184,4 @@ def mask_none() -> None:
     """Leaves them be. What made them stays, since others may have put theirs around
     it."""
     KNOWN.forget()
-    _ON[0] = False
+    _TOLD.clear()

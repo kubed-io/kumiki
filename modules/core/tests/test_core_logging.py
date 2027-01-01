@@ -410,6 +410,19 @@ lib.handlers = [logging.StreamHandler(), logging.StreamHandler(sys.stdout),
     lib.handlers, lib.propagate = [], True
 
 
+def test_what_a_library_puts_up_in_the_middle_is_taken_off_before_it_writes(said):
+    late = """lib = logging.getLogger("acme.late")
+    lib.addHandler(logging.StreamHandler())
+    lib.propagate = False
+    logging.getLogger("acme.late.part").warning("x")
+    log.info("y")"""
+    assert said(late) == ["WARNING acme.late.part: x", "INFO acme.poll: y"]
+    LOGS.undo()
+    lib = logging.getLogger("acme.late")
+    assert len(lib.handlers) == 1 and lib.propagate is False
+    lib.handlers, lib.propagate = [], True
+
+
 def test_a_test_that_listens_hears_more_than_is_written(said, caplog):
     caplog.set_level(logging.DEBUG)
     assert said(THREE) == ["INFO acme.poll: i", "INFO other: o"]
