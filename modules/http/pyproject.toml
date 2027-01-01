@@ -29,6 +29,10 @@ dependencies = [
   "kubed-core>=0.1.dev0",
   # Endpoints are served by FastAPI. app.mcp() came in 0.169.
   "fastapi>=0.169,<1",
+  # What listens on the port. Our tests ran with 0.54 and 0.58.
+  "uvicorn>=0.54,<1",
+  # The key `server` of the config: the host, the port and the time to stop in.
+  "kubed-server>=0.1.dev0",
   # A part's key on the probes is its config section's.
   "kubed-config>=0.1.dev0",
   # The bodies of the routes and the probes' answers are pydantic models.
@@ -38,6 +42,9 @@ dependencies = [
   # /ready asks every part at once. The range is kubed-mcp's, so they share one install.
   "anyio>=4.9,<4.17",
 ]
+
+[project.entry-points."plugins.kubed.io"]
+http = "kubed.http.plugin:HttpPlugin"
 
 [build-system]
 requires = ["setuptools>=77.0.3", "setuptools_scm[toml]>=8"]
@@ -67,6 +74,8 @@ packages = [
   "kubed.http.document",
   "kubed.http.answers",
   "kubed.http.probes",
+  "kubed.http.problems",
+  "kubed.http.serving",
 ]
 include-package-data = false
 

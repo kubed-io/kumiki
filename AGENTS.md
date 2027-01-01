@@ -16,7 +16,7 @@ one.
 | `modules/config` | `kubed.config` | the config loader, from quick-mcp |
 | `modules/core` | `kubed.core` | the container, hooks, the extension points, and `App`, which runs an app and stops it |
 | `modules/devtools` | `kubed.devtools` | the dev tools, and the MCP server that serves [`plugin/`](plugin) |
-| `modules/http` | `kubed.http` | routes' records, their OpenAPI document and the probes, from quick-mcp |
+| `modules/http` | `kubed.http` | endpoints on FastAPI, the server for them and the answers to errors; and from quick-mcp routes' records, their OpenAPI document and the probes |
 | `modules/server` | `kubed.server` | the server section and the record of a stop, from quick-mcp |
 | `modules/store` | `kubed.store` | the store, the bus, the inbox and their Redis, from quick-mcp |
 | `modules/telemetry` | `kubed.telemetry` | logging, telemetry and profiles' source links, from quick-mcp |

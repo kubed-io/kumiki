@@ -137,7 +137,8 @@ class _Session(_Keeper):
 
 def _mark(error: Exception, name: str, *, shared: bool) -> None:
     """Says once what was being built, on the error that every asker gets. A session
-    can be one requester's, so there it is a note alone."""
+    can be one requester's, so there it is a note alone, and no ``building``, by which
+    an edge knows that the error isn't about who asked (RULE-60)."""
     if shared and (foreseen := known(error)):
         for each in foreseen:
             each.building = each.building or name
@@ -146,6 +147,8 @@ def _mark(error: Exception, name: str, *, shared: bool) -> None:
     if note not in getattr(error, "__notes__", ()):
         with suppress(Exception):  # a frozen dataclass takes no note
             error.add_note(note)
+            if shared and not hasattr(error, "building"):
+                error.building = name  # type: ignore[attr-defined]
 
 
 class _Kept:

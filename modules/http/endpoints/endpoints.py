@@ -7,21 +7,30 @@ loaded when an app is made and not here.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, NamedTuple, TypeVar
+from dataclasses import dataclass
+from typing import Any, TypeVar
+
+from kubed.core.registry import registry
+from kubed.core.registry.running import _thing
+from kubed.core.registry.symbols import place_of
 
 F = TypeVar("F", bound=Callable[..., Any])
 
 
-class Endpoint(NamedTuple):
+@dataclass(frozen=True)
+class Endpoint:
+    """What answers one method on one path.
+
+    It is in the container under both, as in ``container.names(Endpoint)``. So a
+    plugin's counts where that is loaded, the app's own replaces it, and
+    ``remove(Endpoint, "GET /metrics")`` or ``move`` are as for anything else.
+    """
+
     method: str
     path: str
     function: Callable[..., Any]
     # FastAPI's own, such as status_code and tags.
     options: dict[str, Any]
-
-
-# Append-only, as the core's list of what is registered.
-ENDPOINTS: list[Endpoint] = []
 
 
 def endpoint(method: str, path: str, **options: Any) -> Callable[[F], F]:
@@ -33,7 +42,15 @@ def endpoint(method: str, path: str, **options: Any) -> Callable[[F], F]:
     """
 
     def record(function: F) -> F:
-        ENDPOINTS.append(Endpoint(method.upper(), path, function, options))
+        outer = getattr(function, "__qualname__", "").rpartition(".")[0]
+        if outer and not outer.endswith("<locals>"):
+            raise TypeError(
+                f"{place_of(function)} is a method, and an endpoint is a function: "
+                "what it works on is a parameter of it"
+            )
+        made = Endpoint(method.upper(), path, function, options)
+        label = f"{made.method} {made.path}"
+        registry.CLASSIFIERS.append(_thing(function, label, made))
         return function
 
     return record

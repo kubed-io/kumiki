@@ -6,7 +6,7 @@ import subprocess
 import sys
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
-from typing import Annotated, Any
+from typing import Annotated
 
 import httpx2
 import pytest
@@ -16,8 +16,8 @@ from starlette.requests import Request
 from starlette.responses import StreamingResponse
 
 from kubed.core import SINGLETON, TRANSIENT, Container, Label, Recipe
+from kubed.core.registry import registry
 from kubed.http import get, make_app, post
-from kubed.http.endpoints import endpoints
 
 pytestmark = pytest.mark.unit
 
@@ -40,9 +40,8 @@ class Work:
 
 
 @pytest.fixture(autouse=True)
-def registered(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
-    monkeypatch.setattr(endpoints, "ENDPOINTS", [])
-    return endpoints.ENDPOINTS
+def registered(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(registry, "CLASSIFIERS", list(registry.CLASSIFIERS))
 
 
 @pytest.fixture
@@ -171,7 +170,9 @@ def test_two_on_one_method_and_path_are_refused_by_name(container):
     @get("/same")
     async def two() -> None: ...
 
-    with pytest.raises(ValueError, match=r"GET /same is registered twice.*one.*two"):
+    with pytest.raises(
+        LookupError, match=r"fills Endpoint labelled 'GET /same'.*one.*two"
+    ):
         make_app(container)
 
 

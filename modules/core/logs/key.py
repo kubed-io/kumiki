@@ -9,40 +9,24 @@ from __future__ import annotations
 
 import inspect
 import os
-import sys
 from collections.abc import Mapping, Sequence
-from functools import cached_property
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from ..errors import Misconfigured
 from ..registry import registry
 from ..registry.inputs import Arguments
-from ..registry.keys import CONFIG_FILE, CONFIG_FLAG, Declared, declared_by, key_file
+from ..registry.keys import CONFIG_FILE, CONFIG_FLAG, declared_by, key_file
+from ..registry.later import Later, Setting
 from ..registry.symbols import Label, Property, Recipe
 
 if TYPE_CHECKING:
-    from kubed.config import Key
-
     from ..container import Container
 
 NAME = "logging"
 SYMBOL: Any = Annotated[Property, Label(NAME)]
 
 Level = Literal["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"]
-
-
-class Setting(NamedTuple):
-    """One setting, with what ``kubed.config.Setting`` has."""
-
-    path: str
-    type: Any
-    env: str
-    arg: str
-    doc: str
-    default: Any
-    kind: str = "value"
-    required: bool = False
 
 
 LEVEL = Setting(
@@ -63,42 +47,13 @@ LEVELS = Setting(
 SETTINGS = (LEVEL, FORMAT, LEVELS)
 
 
-class _Later:
-    """The ``Key``, which is made once more is asked of it than its settings."""
+def _section() -> type:
+    from .section import Logging
 
-    settings = SETTINGS
-
-    def __init__(self, name: str) -> None:
-        self.name = name
-
-    @cached_property
-    def _key(self) -> Key:
-        from kubed.config import Key
-
-        from .section import Logging
-
-        return Key(self.name, Logging)
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._key, name)
+    return Logging
 
 
-class _Ours(Declared):
-    def __init__(self) -> None:
-        super().__init__(NAME, None, {}, sys._getframe())
-        del self.type  # it is looked up below, once somebody asks
-
-    def called(self, name: str) -> Any:
-        return self._named.setdefault(name, _Later(name))  # type: ignore[arg-type]
-
-    @cached_property
-    def type(self) -> Any:  # type: ignore[override]
-        from .section import Logging
-
-        return Logging
-
-
-OURS = _Ours()
+OURS = Later(NAME, SETTINGS, _section)
 registry.CLASSIFIERS.append(OURS)
 
 

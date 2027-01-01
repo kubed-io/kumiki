@@ -14,4 +14,10 @@ All notable changes to `kubed-http` are listed here, in the format of
 ### Added
 
 - Register an endpoint with `@get`, `@post`, `@put`, `@patch` or `@delete`, and get FastAPI's own app with all of them from `make_app(container)`. The container fills in what an endpoint needs, a class of your own that nobody registered too.
+- Serve your endpoints with `app.run("serve")`. Installing `kubed-http` is all it takes, and an app without an endpoint opens no port. `HOST`, `PORT`, `GRACEFUL_TIMEOUT`, `OPENAPI`, their flags or the section `server` set it. No other command loads FastAPI for it.
+- Stop while requests are running: what has begun is finished, a stream too, and what takes longer than the app has is cut off before anything that it uses is closed.
+- Bring endpoints with a plugin. They count in an app that loaded it, the app's own go before them, and `remove(Endpoint, "GET /metrics")` or `move` are as for anything else. A more exact path is tried first, in whatever file it is.
+- Raise `NotFound`, `Denied`, `Conflict`, `Invalid` or `Unavailable`, and whoever asked gets its status and its message as problem details (RFC 9457), and never its detail. FastAPI's own errors have that form too, and so has the document. What fails while something shared is built is a 503 that says nothing.
+- Read in the log why an answer was a 500 or more, once. The line for each request is at `LOG_LEVELS=kubed.http.requests=info`, and has the path as its endpoint has it, `/agents/{name}`, so that no token is in it.
+- Put a route, a middleware or a status for an error of your own in the app before it serves, with `@hook(Assembling)`.
 - Declare routes and build their OpenAPI 3.1 document, and answer `/health` and `/ready` from a server's parts, without MCP.

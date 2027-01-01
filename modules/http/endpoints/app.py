@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import functools
 import inspect
-from collections.abc import AsyncIterator, Callable
+import re
+from collections.abc import AsyncIterator, Callable, Iterator
+from dataclasses import replace
 from typing import TYPE_CHECKING, Annotated, Any
 
-from kubed.core.registry.symbols import place_of
+from kubed.core.errors import Miswired
+from kubed.core.registry.symbols import Label, place_of
 
-from . import endpoints
+from ..serving.assembling import Assembling
+from .endpoints import Endpoint
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -20,22 +24,20 @@ _NEEDS = "_kubed_needs"
 
 
 def make_app(container: Container, **options: Any) -> FastAPI:
-    """FastAPI's own app, with every endpoint that is registered. ``options`` are
-    FastAPI's. Nothing that an endpoint needs is built before a request asks for it."""
-    from fastapi import FastAPI
+    """FastAPI's own app, with every endpoint that counts in ``container``, and with
+    each error as a problem. ``options`` are FastAPI's. Nothing that an endpoint needs
+    is built before a request asks for it."""
+    return put_together(container, **options).app
 
-    app = FastAPI(**options)
-    taken: dict[tuple[str, str], Callable[..., Any]] = {}
-    for each in endpoints.ENDPOINTS:
-        where = (each.method, each.path)
-        if where in taken:  # FastAPI would serve the first and never say so
-            raise ValueError(
-                f"{each.method} {each.path} is registered twice: "
-                f"{place_of(taken[where])} and {place_of(each.function)}"
-            )
-        taken[where] = each.function
+
+def put_together(container: Container, **options: Any) -> Assembling:
+    """The app that ``make_app`` gives, and what can still be changed in it."""
+    from ..problems.app import with_problems
+
+    made = with_problems(options)
+    for each in _in_order(container):
         try:
-            app.add_api_route(
+            made.app.add_api_route(
                 each.path,
                 _filled(container, each.function),
                 methods=[each.method],
@@ -47,7 +49,48 @@ def make_app(container: Container, **options: Any) -> FastAPI:
                 "nothing provides is read as a part of the request"
             )
             raise
-    return app
+    return made
+
+
+def _in_order(container: Container) -> list[Endpoint]:
+    """The endpoints as they are tried: a more exact path first, since who writes
+    ``/users/{id}`` may not know of a ``/users/me`` in another file. The app's own goes
+    before a plugin's, also when the two name a part of the path differently."""
+    meanings = container.meanings
+
+    def apps(each: Endpoint) -> bool:
+        return meanings.of_the_app(each.function.__module__)
+
+    ordered: dict[tuple[str, str], Endpoint] = {}
+    for each in sorted(
+        _registered(container), key=lambda one: (_openness(one.path), not apps(one))
+    ):
+        where = (each.method, re.sub(r"{\w+", "{", each.path))
+        first = ordered.setdefault(where, each)
+        if first is not each and apps(first) == apps(each):
+            raise Miswired(  # FastAPI would serve the first and never say so
+                f"{each.method} {first.path} and {each.path} are one path: "
+                f"{place_of(first.function)} and {place_of(each.function)}"
+            )
+    return list(ordered.values())
+
+
+def _registered(container: Container) -> Iterator[Endpoint]:
+    for label in container.names(Endpoint):
+
+        def give(found: Any) -> Any:
+            return found
+
+        give.__annotations__ = {"found": Annotated[Endpoint, Label(label)]}
+        # By the name that it has there: it may have been moved.
+        method, _, path = label.partition(" ")
+        yield replace(container.build_now(give), method=method, path=path)
+
+
+def _openness(path: str) -> list[int]:
+    """For each part of ``path``: whether it is a text, a parameter, or all the rest."""
+    parts = path.split("/")
+    return [("{" in part) + (":path}" in part) for part in parts]
 
 
 def _filled(container: Container, function: Callable[..., Any]) -> Callable[..., Any]:

@@ -1,0 +1,214 @@
+"""The core's ``Server``, on uvicorn."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import socket
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
+from time import monotonic
+from typing import TYPE_CHECKING, Any
+
+import uvicorn
+from starlette.requests import ClientDisconnect
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+from starlette.websockets import WebSocketDisconnect
+
+from kubed.core.container.limit import Limit
+from kubed.core.errors import SetupError, level_of
+from kubed.core.interfaces import Server
+from kubed.core.run import Run
+
+from ..endpoints.app import put_together
+from ..endpoints.endpoints import Endpoint
+from ..problems.edge import Problems, asked
+from ..problems.problem import problem
+
+if TYPE_CHECKING:
+    from fastapi import FastAPI
+
+    from kubed.core import Container
+    from kubed.server import ServerSettings
+
+log = logging.getLogger("kubed.http")
+requests = logging.getLogger("kubed.http.requests")
+
+# Of what is left when it is told to stop. The core gives ``serve`` half of that.
+_SHARE = 0.4
+_BACKLOG = 2048  # uvicorn's own
+
+
+@asynccontextmanager
+async def opened(
+    container: Container, settings: ServerSettings, run: Run
+) -> AsyncIterator[HttpServer | None]:
+    """The server of an app, with its port taken, or None when nobody put anything in
+    it. It answers once it serves."""
+    about: dict[str, Any] = {"title": run.name, "version": run.version() or "unknown"}
+    if not settings.openapi:
+        about["openapi_url"] = None
+    made = put_together(container, **about)
+    had = _served_by(made.app)
+    await container.tell(made)
+    if not container.names(Endpoint) and _served_by(made.app) == had:
+        yield None
+        return
+    # Once more, around the middlewares that came: one that refuses somebody does it by
+    # an error too. The first one is inside of them, so that they see its answers.
+    made.app.add_middleware(Problems, statuses=made.statuses)
+    sockets = await _listening(settings.host, settings.port)
+    try:
+        yield HttpServer(made.app, sockets, settings.graceful_timeout, run)
+    finally:
+        for each in sockets:
+            each.close()
+
+
+def _served_by(app: FastAPI) -> int:
+    """How many routes it has. FastAPI keeps those of ``app.frontend`` by themselves."""
+    return len(app.routes) + len(getattr(app.router, "_low_priority_routes", ()))
+
+
+async def _listening(host: str, port: int) -> list[socket.socket]:
+    """The sockets of an address, as asyncio takes them. Here and not in uvicorn, which
+    would leave with a code of its own after the app said that it has started."""
+    loop = asyncio.get_running_loop()
+    try:
+        taken = await loop.create_server(
+            asyncio.Protocol, host, port, start_serving=False
+        )
+    except (OSError, OverflowError) as error:  # the latter for a port above 65535
+        raise SetupError(f"can't listen on {host}:{port}") from error
+    sockets = [each.dup() for each in taken.sockets]
+    taken.close()
+    try:
+        for each in sockets:  # on Linux, two can have one port until one listens
+            each.listen(_BACKLOG)
+    except OSError as error:
+        for each in sockets:
+            each.close()
+        raise SetupError(f"can't listen on {host}:{port}") from error
+    return sockets
+
+
+class HttpServer(Server):
+    def __init__(
+        self, app: ASGIApp, sockets: list[socket.socket], graceful: float, run: Run
+    ) -> None:
+        self.sockets, self.graceful, self.run = sockets, graceful, run
+        logging.getLogger("uvicorn.error").addFilter(_unsaid)
+        self.edge = _Edge(app)
+        self.uvicorn = _Uvicorn(
+            uvicorn.Config(self.edge, lifespan="on", log_config=None, access_log=False)
+        )
+
+    async def serve(self) -> None:
+        try:
+            await self.uvicorn.serve(self.sockets)
+        except SystemExit:  # its way to say that the app's lifespan didn't start
+            if self.edge.failed is None:
+                raise
+        except asyncio.CancelledError:
+            self._cut()
+            raise
+        finally:  # what was cut ends before anything that it uses is closed
+            if left := [*self.uvicorn.server_state.tasks]:
+                await asyncio.wait(left, timeout=1)
+        if self.edge.failed is not None:
+            raise self.edge.failed
+
+    def _cut(self) -> None:
+        for each in getattr(self.uvicorn, "servers", ()):  # when it got that far
+            each.close()
+        for task in self.uvicorn.server_state.tasks:
+            task.cancel()
+
+    async def stop(self) -> None:
+        """Takes nothing new, and gives what has begun the time that there is."""
+        left = Limit(self.run.within, since=self.run.stopping()).left()
+        within: Any = min(self.graceful, left * _SHARE)
+        self.uvicorn.config.timeout_graceful_shutdown = within
+        self.uvicorn.should_exit = True
+
+
+class _Uvicorn(uvicorn.Server):
+    @contextlib.contextmanager
+    def capture_signals(self) -> Iterator[None]:
+        """They are the core's (RULE-47)."""
+        yield
+
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        await super().startup(sockets)
+        for each in sockets or ():
+            host, port = each.getsockname()[:2]
+            host = f"[{host}]" if ":" in host else host
+            log.info("listening on http://%s:%d", host, port)
+
+
+class _Said(Exception):
+    """An answer has failed, and that is in the log. Uvicorn has to hear of it, to cut
+    the connection when the answer had begun."""
+
+
+def _unsaid(record: logging.LogRecord) -> bool:
+    """A filter for uvicorn's logger, which would say it again."""
+    return not (record.exc_info and isinstance(record.exc_info[1], _Said))
+
+
+class _Edge:
+    """Around the whole app: the line for each request, and for what failed and nothing
+    inside has dealt with."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        self.failed: Exception | None = None  # what its lifespan raised
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "lifespan":
+            await self._lifespan(scope, receive, send)
+            return
+        at, status = monotonic(), 0
+
+        async def sending(message: Message) -> None:
+            nonlocal status
+            if message["type"] == "websocket.accept":
+                status = 101
+            elif message["type"] == "websocket.close" and not status:
+                status = 403
+            status = message.get("status", status)
+            await send(message)
+
+        try:
+            await self.app(scope, receive, sending)
+        except (ClientDisconnect, WebSocketDisconnect):
+            pass  # nobody is there to be answered
+        except asyncio.CancelledError:  # it took longer than there was to stop in
+            log.error("%s was cut off: the app had to stop", asked(scope))
+            if status or scope["type"] != "http":
+                raise _Said from None
+            await problem(503)(scope, receive, sending)
+        except Exception as error:
+            level = level_of(error, logging.ERROR)
+            log.log(level, "%s failed", asked(scope), exc_info=error)
+            raise _Said from None  # or a secret in it is masked here, and hides it
+        finally:
+            if requests.isEnabledFor(logging.INFO):
+                took = round(monotonic() - at, 3)
+                client = (scope.get("client") or ("-",))[0]
+                more = {"seconds": took, "client": client}
+                requests.info("%s %s", asked(scope), status or "-", extra=more)
+
+    async def _lifespan(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Keeps the error for ``serve``: uvicorn would log it, and say nothing."""
+
+        async def sending(message: Message) -> None:
+            message.pop("message", None)  # its traceback, as a text
+            await send(message)
+
+        try:
+            await self.app(scope, receive, sending)
+        except Exception as error:
+            self.failed = error
+            raise
