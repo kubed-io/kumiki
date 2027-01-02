@@ -14,7 +14,7 @@ from ..container.container import _made
 from ..container.moments import between
 from ..errors import KubedError, Unavailable, known, level_of
 from ..interfaces.worker import Worker
-from ..settings.held import value_of
+from ..registry.symbols import held_by
 from .rounds import Rounds
 
 if TYPE_CHECKING:
@@ -138,7 +138,7 @@ class Loop(Worker):
         if callable(every):
             with self._waiting():
                 async with self._container.in_call():
-                    every = value_of(await self._container.call(every))
+                    every = held_by(await self._container.call(every))
             if not isinstance(every, int | float) or not every > 0:
                 raise ValueError(
                     f"every of the worker {self.name} gave {every!r}, and not a number "

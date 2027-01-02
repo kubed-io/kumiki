@@ -130,7 +130,8 @@ class Arguments:
         self._taken: dict[str, tuple[Input, Any]] = {}
         self.owned: Mapping[str, Owned] = {}  # the flags of settings
         self.settings: dict[str, Any] = {}  # the text of those that were given
-        self.behind: Callable[[], Arguments | None] = lambda: None  # the app's own
+        # The text that a setting's flag has on the app's own line.
+        self.behind: Callable[[str], Any] = lambda flag: None
 
     def word(self) -> str:
         """Takes the next word, or gives ``""`` when there is none. A flag before it is
@@ -165,8 +166,7 @@ class Arguments:
     def lift(self, owned: Mapping[str, Owned]) -> list[str]:
         """Takes the flags of settings, as text, from wherever they stand, and says
         which there were."""
-        if not self.left or not owned:
-            self.owned = owned
+        if not owned or not any(map(is_flag, self.left)):
             return []
         parser = _parser("the line")
         dests: dict[str, str] = {}
@@ -177,7 +177,6 @@ class Arguments:
                 dests[flag] = f"k{len(dests)}"
                 _add(parser, each.input.flags, dests[flag], each.kind)
         read, self.left = parser.parse_known_args(self.left)
-        self.owned = owned
         found = {f: vars(read)[dest] for f, dest in dests.items() if dest in read}
         self.settings |= found
         return list(found)
@@ -195,8 +194,8 @@ class Arguments:
                     "the same. One of them has to have another"
                 )
             text = self.settings.get(owned.flag)
-            if text is None and (behind := self.behind()) is not None:
-                text = behind.settings.get(owned.flag)
+            if text is None:
+                text = self.behind(owned.flag)
             self._taken[_key(who, each)] = (each, text)
             return True
         return False

@@ -93,7 +93,7 @@ class Command:
         if len(args) > len(parameters):
             raise TypeError(f"{self.name} takes {len(parameters)} arguments")
         given = {**dict(zip([p.name for p in parameters], args, strict=False)), **given}
-        self._check_line(parameters, given)
+        await self._check_line(parameters, given)
         if self.stands_in:
             return await self._run(given)
         return await between(
@@ -131,14 +131,16 @@ class Command:
             need_of(each.annotation)[0] is Arguments for each in self._parameters()
         )
 
-    def _check_line(
+    async def _check_line(
         self, parameters: list[inspect.Parameter], given: dict[str, Any]
     ) -> None:
         """Reads all that it takes from the line, which keeps it for whoever is built,
         and an error when some of it is wrong or something is left."""
+        from ..configured import take_out
+
         box = self._container
         line = box.values.get(Arguments) or Arguments()
-        box.meanings.settings.take(line)  # a module that came since can have more
+        await take_out(box, line)  # a module that came since can have more
         left = [each for each in parameters if each.name not in given]
         needs = [need_of(each.annotation)[0] for each in left]
         for who, inputs in box.meanings.takers(self._builds, needs):

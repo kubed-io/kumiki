@@ -185,7 +185,9 @@ async def test_where_code_set_it(started, tmp_path):
     assert (nobody, nobody.source) == (3, "code")
     (tmp_path / "c.yaml").write_text("region: x")
     app, _ = started("--config-file", str(tmp_path / "c.yaml"))
-    assert (await app.container.get(Setting, "region")).source == "the config file"
+    assert (await app.container.get(Setting, "region")).source == (
+        "the config file (--config-file)"
+    )
 
 
 # --- Secrets ---------------------------------------------------------------------------

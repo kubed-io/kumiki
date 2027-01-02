@@ -14,16 +14,16 @@ import logging
 import sys
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
-from functools import partial
 from pathlib import Path
-from typing import Annotated, Any, NamedTuple
+from typing import Annotated, Any, NamedTuple, TypeVar
 
-from ..errors import Missing, Miswired
+from ..errors import Missing
 from ..registry import changes as recorded
 from ..registry import module as modules
 from ..registry import registry
 from ..registry.annotations import _parameters, file_of, takes_the_rest
 from ..registry.clients import Client, ClientOf
+from ..registry.givers import GIVERS, Giver, owner_of
 from ..registry.inputs import Input, inputs_of
 from ..registry.marks import SELF
 from ..registry.module import BRINGING, modules_of
@@ -36,6 +36,7 @@ from ..registry.symbols import (
     Label,
     Recipe,
     all_of,
+    is_asked,
     label_of,
     name_of,
     need_of,
@@ -45,18 +46,16 @@ from ..registry.symbols import (
     type_of,
 )
 from ..registry.traits import has_trait, is_trait, with_traits
-from ..settings.definition import Definition
-from ..settings.held import Setting
 from .changes import APP, CORE, MODULE, Changes, Traced, too_late
 from .clients import ClientNames
 from .each import Eaches, NoSuchLabel, one_of
-from .giving import Gives
 from .methods import Methods
 from .plain import is_candidate, is_interface, package_of, why_not
-from .settings import Settings
 from .strict import Strict, implied_by
 
 log = logging.getLogger("kubed.core")
+
+G = TypeVar("G", bound=Giver)
 
 
 class Meaning(NamedTuple):
@@ -107,10 +106,9 @@ class Meanings:
         self.unloaded: Callable[[], list[str]] = list
         self.file = ""
         self.changes = Changes(self)
-        self.settings = Settings(self)
         self.eaches = Eaches(self)
         self.clients = ClientNames(self)
-        self.methods = Methods(self)
+        self._givers: list[Giver] = [Methods(self)]
         self._taking: set[Any] = set()  # the services whose lifetime is being found
         self._brought: list[Classifier] = []  # into this one alone
         self._theirs: list[tuple[type, Any, Any]] = []  # defaults that modules set
@@ -126,6 +124,37 @@ class Meanings:
         brought = len(self._brought)
         there = len(registry.CLASSIFIERS), len(registry.APPS), len(modules.MODULES)
         return *there, len(recorded.CHANGES), brought, loaded
+
+    def givers(self) -> list[Giver]:
+        """What gives things in another form than they are registered in."""
+        if len(self._givers) <= len(GIVERS):
+            self._givers += [each(self) for each in GIVERS[len(self._givers) - 1 :]]
+        return self._givers
+
+    def its(self, giver: type[G]) -> G:
+        """This one's own of that class."""
+        return next(each for each in self.givers() if type(each) is giver)  # type: ignore[return-value]
+
+    def giver_of(self, symbol: Any) -> Giver | None:
+        """What alone gives ``symbol``, if it is such a thing."""
+        found = owner_of(symbol)
+        return found and self.its(found)
+
+    def itself(self, symbol: Any) -> Any:
+        """What ``symbol`` stands for, as a class does for what is given as it."""
+        owner = self.giver_of(symbol)
+        return symbol if owner is None else owner.itself(symbol)
+
+    def check(self, annotation: Any, asker: Any) -> None:
+        """An error when ``asker`` can't have what it asks for by ``annotation``."""
+        if (owner := self.giver_of(need_of(annotation)[0])) is not None:
+            owner.check(annotation, asker)
+
+    def told(self, value: Any) -> Any:
+        """``value`` as it is printed."""
+        for each in self.givers():
+            value = each.told(value)
+        return value
 
     def _classifiers(self) -> list[Classifier]:
         """What is registered and was loaded into this one."""
@@ -158,7 +187,8 @@ class Meanings:
         if self.loaded is None:
             return ""
         # Another setting is no help, and neither is another scheme.
-        as_asked = symbol_of if type_of(bare) in (Setting, Reference) else type_of
+        by_name = is_asked(bare) or type_of(bare) is Reference
+        as_asked = symbol_of if by_name else type_of
         out = [
             place_of(c.made)
             for c in list(registry.CLASSIFIERS)
@@ -196,9 +226,9 @@ class Meanings:
     def changed(self) -> None:
         self._found = self._in_words = (None, {})
         self.changes.changed()
-        self.settings.changed()
         self.eaches.changed()
-        self.methods.changed()
+        for each in self._givers:
+            each.changed()
 
     def of(self, key: Any) -> Meaning | None:
         """What ``key`` stands for now, or None when nothing fills it."""
@@ -487,13 +517,10 @@ class Meanings:
     def _wrapped(self, meaning: Meaning) -> Meaning:
         """``meaning`` with every wrapper around it, each kept as long as it is."""
         wrappers = self._wrappers(meaning.symbol, one_of(meaning) is not None)
-        of_setting = type_of(meaning.symbol) is Setting
-        it = None
-        if of_setting and meaning.recipe is not None:
-            factory = meaning.recipe.factory
-            it = getattr(factory, "declared", None)
-            if it is None and not getattr(factory, "is_setting", False):
-                made = Gives(factory, meaning.symbol)
+        owner, base = self.giver_of(meaning.symbol), None
+        if owner is not None and meaning.recipe is not None:
+            base = meaning.recipe.factory
+            if (made := owner.made(base, meaning.symbol)) is not base:
                 meaning = meaning._replace(recipe=replace(meaning.recipe, factory=made))
         if not wrappers:
             return meaning
@@ -502,9 +529,8 @@ class Meanings:
             meaning = meaning._replace(symbol=_below(symbol, meaning.recipe.factory))
         for each in wrappers:
             factory = each.recipe.factory
-            if of_setting:
-                about = it and partial(self.settings.bound, it)
-                factory = Gives(factory, symbol, each.symbol, about)
+            if owner is not None:
+                factory = owner.made(factory, symbol, each.symbol, base)
             own = symbol if each is wrappers[-1] else _below(symbol, factory)
             meaning = Meaning(own, replace(kept, factory=factory), meaning, each.symbol)
         return meaning
@@ -513,8 +539,9 @@ class Meanings:
         """What wraps ``symbol``, the innermost first. ``as_type`` is for what is made
         as the type alone is, and so is wrapped as that too."""
         bare, found = type_of(symbol), []
-        if bare is not Setting and self.settings.is_given(bare):
-            return []  # the setting itself is wrapped, so that everybody has the same
+        owner = self.giver_of(symbol)
+        if owner is not None and not is_asked(symbol):
+            return []  # what it stands for is wrapped, so that everybody has the same
         for classifier in self._classifiers():
             if classifier.wraps and classifier.live:
                 read = read_of(classifier)
@@ -523,7 +550,7 @@ class Meanings:
                     self._warn(f"what {place} wraps can't be read: {read}")
                 elif (
                     read == symbol
-                    or self.settings.is_of(read, symbol)
+                    or (owner is not None and owner.wraps(read, symbol))
                     or (
                         (read == bare or self.changes.now(read) == symbol)
                         and ((as_type and read == bare) or self._means(read, symbol))
@@ -623,15 +650,10 @@ class Meanings:
             for c in self._classifiers()
             if not c.wraps and type_of(read_of(c)) == bare and c.live
         ]
-        settings = self.settings.standing_for(bare)
-        if settings and found:
-            places = " and ".join(place_of(each.made) for each in found)
-            name = name_of(self.settings.itself(bare))
-            raise Miswired(
-                f"{places} gives a {name_of(bare)}, which is {name}: a function that "
-                "gives it says so, @provide(symbol=Annotated[Setting, Label(...)])"
-            )
-        return [*found, *settings, *self.methods.of(bare)]
+        for each in self.givers():
+            if more := each.of(bare, found):
+                found = [*found, *more]
+        return found
 
     def there_are(self, bare: Any) -> tuple[list[Any], dict[Any, list[Traced]]]:
         """The symbols of the type ``bare`` that are this container's own, and what else
@@ -819,7 +841,7 @@ class Meanings:
         wanted, optional = need_of(parameter.annotation)
         if optional:
             return wanted if self.has(wanted) else None
-        if label_of(wanted) is not None or self.settings.is_given(type_of(wanted)):
+        if label_of(wanted) is not None or owner_of(wanted) is not None:
             return wanted
         if parameter.default is parameter.empty and self.plain(wanted, asker):
             return wanted
@@ -830,7 +852,7 @@ class Meanings:
         answers for the type alone."""
         if key in self.overrides or not self.knows(key):
             return key in self.overrides
-        by_type = label_of(key) is None and not isinstance(key, Definition)
+        by_type = label_of(key) is None and owner_of(key) is None
         if by_type and not self.changes.lost(key):
             return True
         try:
@@ -846,7 +868,7 @@ class Meanings:
         except TypeError:  # an unhashable annotation is never a key
             return False
         bare = type_of(key)
-        if bare is Setting or isinstance(bare, Definition):
+        if is_asked(key) or (owner_of(key) and not inspect.isclass(bare)):
             return True  # so that a wrong name is an error that says so
         if any(type_of(s) == bare for s in (*self.values, *self.recipes)) or any(
             not self.changes.trace(e).gone for e in self.registered(bare)
@@ -932,8 +954,8 @@ def _within(file: str, package: str) -> bool:
 
 def _labels(symbols: dict[Any, None]) -> str:
     labels = sorted(repr(label_of(s)) for s in symbols if label_of(s) is not None)
-    what = "settings" if any(type_of(s) is Setting for s in symbols) else "labels"
-    listed = [f"the {what} are {', '.join(labels)}"] if labels else []
+    called = next((type_of(s).__kubed_called__ for s in symbols if is_asked(s)), None)
+    listed = [f"{called or 'the label'}s are {', '.join(labels)}"] if labels else []
     if any(label_of(s) is None for s in symbols):
         listed.append("there is one with no label")
     return ", and ".join(listed)

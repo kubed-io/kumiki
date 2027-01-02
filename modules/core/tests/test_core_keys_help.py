@@ -9,7 +9,7 @@ import pytest
 from entrypoint_dists import dist
 from test_core_keys import HEAD, PAGE, RABBIT, make, nothing_set
 
-from kubed.core import Invalid
+from kubed.core import ConfigService, Invalid
 from kubed.core.errors import Missing
 from kubed.core.registry.inputs import without_values
 
@@ -64,7 +64,8 @@ def helped(make, capsys, monkeypatch):
 
     def run(line: str) -> str:
         assert app.run(*line.split()) == 0
-        assert module.SEEN == [] and app.container.built == {}
+        # Who says what the flags are is there, and nothing that they are for.
+        assert module.SEEN == [] and {*app.container.built} <= {ConfigService}
         return capsys.readouterr().out
 
     return run

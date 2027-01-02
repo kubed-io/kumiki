@@ -1,36 +1,33 @@
-"""A setting as it was declared, and the reading of it when somebody asks for it.
+"""A setting as the code describes it, and who is asked for it when somebody needs it.
 
 One is a thing in the container like any other: of the type ``Setting``, with its name
 as the label. So layers, modules, ``remove`` and ``move`` are what they are for
-everything else. ``kubed.config`` reads it, and is only imported then.
+everything else. The app's ``ConfigService`` says what its value is, and nothing here
+reads one.
 """
 
 from __future__ import annotations
 
 import inspect
 import logging
-import os
-import sys
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from functools import cached_property
-from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
-from ..errors import Misconfigured, Miswired
+from ..errors import KubedError, Misconfigured, Missing, Miswired
+from ..interfaces.config import ConfigService
+from ..interfaces.setting import MASK, About, Setting
 from ..registry import registry
 from ..registry.annotations import _parameters, file_of, takes_the_rest
 from ..registry.inputs import input_of
-from ..registry.references import OWN, Reference, References
-from ..registry.symbols import SINGLETON, Label, Recipe, place_of
+from ..registry.symbols import SINGLETON, Label, Recipe, name_of, place_of
 from .definition import (
     UNSAID,
     Definition,
+    at_the_top,
     check_defaults,
-    check_how,
     check_name,
-    check_the_top,
-    only_of_a_class,
 )
 from .fields import (
     CLASSES,
@@ -45,21 +42,18 @@ from .fields import (
     said_by,
     said_of,
 )
-from .held import MASK, About, Setting
-from .make import Own, Refused, default_of, taken_apart
+from .make import Needs, Own, Refused, default_of
+from .walk import hide
 
 if TYPE_CHECKING:
-    from kubed.config import Found, Key, Merged
     from kubed.config.plain.parts import Part
 
     from ..container import Container as THE_CONTAINER
+    from .there import Settings
 else:
     from ..registry.registry import THE_CONTAINER
 
 log = logging.getLogger("kubed.core")
-
-CONFIG_FILE = "CONFIG_FILE"  # names the config file, and so does this flag
-CONFIG_FLAG = "--config-file"
 
 
 def symbol(name: str) -> Any:
@@ -72,29 +66,37 @@ def symbol(name: str) -> Any:
 def declare_line(name: str, kind: Any, how: dict[str, Any], caller: Any) -> Any:
     """``setting("region", default="north")``. With no type and no default it may be the
     decorator of a class or a function too, which Python calls it with right after."""
-    check_the_top(caller, f"setting({name!r})")
+    for_all = at_the_top(caller, f"setting({name!r})")
     path = tuple(name.split("."))
     for each in path:
         check_name(each)
-    if len(path) > 1:
-        made = Definition(name, kind, how, caller)
-        registry.CLASSIFIERS.append(Again(made, path, caller))
-        return made
     made = Definition(name, kind, how, caller)
-    pending = kind is UNSAID and not how.keys() & {"default", "make"}
-    declared = Declared(name, made, caller)
-    if pending:
-        made._waits = lambda it: _instead(declared, it, name, how, caller)
+    if len(path) > 1:
+        made.declared = Again(made)
     else:
-        check_defaults(path, how)
-    registry.CLASSIFIERS.append(declared)
+        made.declared = Declared(name, made, *_where(caller))
+        if kind is UNSAID and not how.keys() & {"default", "make"}:
+            made._waits = lambda it: _instead(made, it, name, how, caller)
+        else:
+            check_defaults(path, how)
+    _record(made.declared, for_all)
     return made
 
 
-def _instead(was: Declared, made: Any, name: str, how: Any, caller: Any) -> Any:
+def _record(declared: registry.Classifier, for_all: bool) -> None:
+    if for_all:
+        registry.CLASSIFIERS.append(declared)
+
+
+def _where(caller: Any) -> tuple[str, int]:
+    return caller.f_globals.get("__name__", ""), caller.f_lineno
+
+
+def _instead(was: Definition, made: Any, name: str, how: Any, caller: Any) -> Any:
     from .definition import decorated
 
-    registry.CLASSIFIERS.remove(was)
+    if was.declared in registry.CLASSIFIERS:
+        registry.CLASSIFIERS.remove(was.declared)
     return decorated(made, name, how, caller)
 
 
@@ -103,7 +105,7 @@ def declare_function(
 ) -> Definition:
     """``@setting`` over a function: its name, its type and what makes its default."""
     name = name or getattr(function, "__name__", "")
-    check_the_top(caller, f"setting {name!r}")
+    for_all = at_the_top(caller, f"setting {name!r}")
     place = place_of(function)
     if inspect.iscoroutinefunction(function):
         raise TypeError(f"{place} is async, and a setting's default is made at once")
@@ -121,7 +123,8 @@ def declare_function(
     how = {**about, "make": function, **how}
     made = Definition(name, Returned(function), how, caller)
     check_defaults(path, how)
-    registry.CLASSIFIERS.append(Declared(name, made, caller))
+    made.declared = Declared(name, made, *_where(caller))
+    _record(made.declared, for_all)
     return made
 
 
@@ -144,11 +147,28 @@ def declare_class(
             "an object of it"
         )
     if name is not None:
-        check_the_top(caller, f"setting({name!r})")
+        for_all = at_the_top(caller, f"setting({name!r})")
         check_name(name)
-        registry.CLASSIFIERS.append(Declared(name, cls, caller, how))
+        declared = Declared(name, cls, *_where(caller), how)
+        cls.__kubed_setting__ = declared  # type: ignore[attr-defined]
+        _record(declared, for_all)
     CLASSES.add(cls)
     return cls
+
+
+def declared_of(thing: Any) -> Declared | Again:
+    """What ``config.register`` is given, as the config has it."""
+    found = None
+    if isinstance(thing, Definition):
+        found = thing.declared
+    elif inspect.isclass(thing):
+        found = vars(thing).get("__kubed_setting__")
+    if found is None:
+        raise TypeError(
+            "register takes what setting(...) gives for a name, or a class with "
+            f'@setting("its_name"), and not {name_of(thing)}'
+        )
+    return found
 
 
 class Declared(registry.Classifier):
@@ -158,10 +178,21 @@ class Declared(registry.Classifier):
     stands_for = False
 
     def __init__(
-        self, name: str, made: Any, caller: Any, how: Mapping[str, Any] | None = None
+        self,
+        name: str,
+        made: Any,
+        file: str,
+        line: int,
+        how: Mapping[str, Any] | None = None,
     ) -> None:
-        self.definition, self._of_a_class = made, dict(how or {})
-        super().__init__(Reading(self, name, caller), symbol(name), SINGLETON)
+        self.name, self.definition, self._of_a_class = name, made, dict(how or {})
+        super().__init__(Asking(self, name, file, line), symbol(name), SINGLETON)
+
+    def anew(self) -> Declared:
+        """Another one of the same, for one container."""
+        reading, how = self.made, self._of_a_class
+        file, line = reading.__module__, reading.__firstlineno__
+        return Declared(self.name, self.definition, file, line, how)
 
     @cached_property
     def said(self) -> Said:
@@ -176,31 +207,21 @@ class Declared(registry.Classifier):
         return None if isinstance(made, Definition) else made
 
 
-def registered(
-    name: str, kind: Any, default: Any, how: dict[str, Any], caller: Any
-) -> Declared:
-    """What ``config.register`` declares, for one container."""
-    how = how if default is UNSAID else {**how, "default": default}
-    check_how(name, how)
-    check_name(name)
-    if class_in(kind) is not None and isinstance(kind, type):
-        only_of_a_class(kind, how)
-        return Declared(name, kind, caller, how)
-    check_defaults((name,), how)
-    return Declared(name, Definition(name, kind, how, caller), caller)
-
-
 class Again(registry.Classifier):
     """What was said again of one setting in a class, by its path."""
 
     stands_for = False
 
-    def __init__(self, definition: Definition, path: tuple[str, ...], caller: Any):
+    def __init__(self, definition: Definition) -> None:
         super().__init__(definition, self)
-        self.path, self.definition = path, definition
+        self.name, self.definition = definition.name, definition
+        self.path = tuple(self.name.split("."))
         self.file = definition.__module__
         self._load = registry.load_of(self.file)
         self.at = f"setting({definition.name!r}) in {self.file} ({definition.place})"
+
+    def anew(self) -> Again:
+        return Again(self.definition)
 
     def read(self) -> Any:
         return self
@@ -224,17 +245,7 @@ class Bound:
         self.declared, self.name = declared, name
         self.said, self.changes = said, changes
         self.parts: list[Part] = list(parts_of((name,), said, changes))
-
-    @cached_property
-    def key(self) -> Key:
-        from .model import key_of
-
-        try:
-            return key_of(self.name, self.said, self.changes)
-        except Miswired:
-            raise
-        except (TypeError, ValueError) as error:
-            raise Miswired(f"{error}. It is from {self.declared.place}") from None
+        self.key: Any = None  # what reads it, which is for the service
 
     @property
     def inputs(self) -> list[Part]:
@@ -286,11 +297,10 @@ def _shortly(part: Part) -> str:
     return " or ".join(filter(None, (part.env, part.arg, word)))
 
 
-class Known(About):
-    """What a container knows of a setting that it gave."""
+class Described(About):
+    """What is known of a setting by what the code says of it alone."""
 
-    def __init__(self, box: THE_CONTAINER, it: Bound) -> None:
-        self._box, self._it = box, it
+    def __init__(self, it: Bound) -> None:
         part = it.parts[0]
         self.type, self.doc = it.said.type, part.doc or ""
         given = it.said.how.get("default")
@@ -298,38 +308,35 @@ class Known(About):
         self.default = MASK if hides else part.default
         self.sensitive = any(each.sensitive for each in it.parts)
         self.hidden = it.hidden
-        self.merged: Merged | None = None  # when something in it was a reference
-
-    @property
-    def parts(self) -> list[Part]:
-        return self._it.parts
-
-    def schema(self) -> dict[str, Any]:
-        with in_a_line():
-            return self._it.key.schema()
-
-    async def check(self, setting: Setting[Any]) -> None:
-        with in_a_line():
-            self._it.key.set_by_code((), taken_apart(setting.value))
-
-    async def again(self, setting: Setting[Any]) -> None:
-        if self.merged is None:
-            return
-        from .again import ask_again
-
-        references = await self._box.resolve(References, (), type(setting))
-        await ask_again(setting, self, references)
 
 
-class Reading:
-    """What the container calls for a setting. It is from where that was declared, and
-    needs what the constructors of its classes do."""
+def done(it: Bound, value: Any, source: str, about: About | None = None) -> Any:
+    """The ``Setting`` of ``it``, whose secrets the log hides from now on."""
+    made: Setting[Any] = Setting(it.name, value, source, about=about or Described(it))
+    hide(made)
+    return made
 
-    def __init__(self, declared: Declared, name: str, caller: Any) -> None:
+
+def coded(it: Bound, needs: Needs) -> Setting[Any]:
+    """The setting as the code has it, which is all that there is when nobody reads."""
+    try:
+        value = default_of(it.said, it.changes, needs, (it.name,), checked=False)
+    except Refused as error:
+        raise it.refused(error, {}) from None
+    return done(it, value, "its default")
+
+
+class Asking:
+    """What the container calls for a setting: it asks the app's ``ConfigService``. It
+    is from where the setting was declared, and needs what the constructors of its
+    classes do."""
+
+    is_setting = True  # what it gives is one
+
+    def __init__(self, declared: Declared, name: str, file: str, line: int) -> None:
         self.declared = declared
-        self.__module__ = caller.f_globals.get("__name__", "")
+        self.__module__, self.__firstlineno__ = file, line
         self.__qualname__ = f"setting({name!r})"
-        self.__firstlineno__ = caller.f_lineno
 
     @property
     def __kubed_home__(self) -> str:
@@ -354,7 +361,7 @@ class Reading:
                         f"a class of settings has settings: {each.name} = setting(...)"
                     )
                 name = each.name
-                while name in found or name in ("_box", "_file"):
+                while name in found or name in ("_box", "_config"):
                     name += "_"
                 found[name] = (
                     cls,
@@ -366,7 +373,7 @@ class Reading:
     @property
     def __signature__(self) -> inspect.Signature:
         by_name = inspect.Parameter.KEYWORD_ONLY
-        mine = {"_box": THE_CONTAINER, "_file": KeyFile}
+        mine = {"_box": THE_CONTAINER, "_config": ConfigService}
         needs = [
             each.replace(name=name, kind=by_name)
             for name, (_, _, each) in self._takes.items()
@@ -377,6 +384,10 @@ class Reading:
             + needs
         )
 
+    @property
+    def needs_something(self) -> bool:
+        return any(isinstance(e, inspect.Parameter) for _, _, e in self._takes.values())
+
     def _needs(self, given: Mapping[str, Any]) -> dict[type, dict[str, Any]]:
         found: dict[type, dict[str, Any]] = {}
         for name, (cls, its, each) in self._takes.items():
@@ -386,83 +397,49 @@ class Reading:
                 found.setdefault(cls, {})[its] = given[name]
         return found
 
-    def __call__(self, _box: THE_CONTAINER, _file: KeyFile, **given: Any) -> Any:
-        """The ``Setting``, or what gives it once it is awaited: when something in it is
-        a reference that somebody in the container answers."""
-        settings, needs = _box.meanings.settings, self._needs(given)
-        it = settings.bound(self.declared)
-        settings.check_names(it)
-        texts = settings.texts_of(it)
-        for each in it.inputs:
-            if each.arg is not None:
-                settings.read_with.pop(each.arg, None)
-                if each.arg in texts:
-                    settings.read_with[each.arg] = texts[each.arg]
-        code = settings.by_code.given(self.declared)
-        about = Known(_box, it)
-        if not (
-            texts or code or _file.file or any(map(_in_the_environment, it.inputs))
-        ):
-            try:
-                value = default_of(it.said, it.changes, needs, (it.name,))
-            except Refused as error:
-                raise it.refused(error, {}) from None
-            if value is not UNSAID:  # and then nothing of it needed pydantic
-                return self._done(it, value, {}, about)
-        return self._read(_box, _file, it, texts, code, needs, about)
-
-    def _read(
-        self,
-        box: THE_CONTAINER,
-        file: KeyFile,
-        it: Bound,
-        texts: Any,
-        code: Any,
-        needs: Any,
-        about: Known,
+    def __call__(
+        self, _box: THE_CONTAINER, _config: ConfigService, **given: Any
     ) -> Any:
-        from .model import as_its_own
+        """The ``Setting``, or what gives it once it is awaited."""
+        it, needs = of(_box).bound(self.declared), self._needs(given)
+        if (found := _config.read(it, needs)) is not None:
+            return found
+        kind: Any = type(_config)
+        waits = kind.resolve is not ConfigService.resolve
+        if not waits and kind.get is ConfigService.get:
+            return coded(it, needs)
 
-        with in_a_line():
-            schemes = box.names(Reference)
-            merged = it.key.merged(file.file, flags=texts, schemes=schemes, code=code)
-        theirs = [each for each in merged.references if each.scheme not in OWN]
-        about.merged = merged if merged.references else None
-
-        def finish(found: Found) -> Any:
-            by = {p: s for p, s in found.sources.items() if s.kind != "default"}
+        @contextmanager
+        def asking() -> Iterator[None]:
             try:
-                return as_its_own(found.value, needs, (it.name,))
-            except Refused as error:
-                raise it.refused(error, by) from None
+                yield
+            except KubedError:
+                raise
+            except LookupError as error:
+                raise Missing(
+                    f"{name_of(kind)} has no {it.name!r}, which is a setting by "
+                    f"{self.declared.place}"
+                ) from error
 
-        def value(read: Callable[[str], str]) -> Any:
-            from kubed.config import Resolver
+        def give(value: Any) -> Any:
+            held = isinstance(value, Setting)
+            return value if held else done(it, value, name_of(kind))
 
-            # A scheme that was moved is still answered, and isn't listed.
-            known = dict.fromkeys([*schemes, *(each.scheme for each in theirs)], read)
-            with in_a_line():
-                found = merged.resolved(Resolver(os.environ, Path.cwd(), known))
-            return self._done(it, finish(found), found.sources, about)
+        async def wait() -> Any:
+            with asking():
+                return give(await _config.resolve(it.name))
 
-        async def found() -> Any:
-            references = await box.resolve(References, (), self)
-            await references.find(theirs)
-            return value(references.last)
+        if waits:
+            return wait()
+        with asking():
+            return give(_config.get(it.name))
 
-        return found() if theirs else value(str)  # which nothing calls
 
-    def _done(
-        self,
-        it: Bound,
-        value: Any,
-        sources: Mapping[str, Any],
-        about: Known,
-    ) -> Setting[Any]:
-        made: Setting[Any] = Setting(it.name, value, _said(sources), about=about)
-        if (masks := sys.modules.get("kubed.core.logs.masks")) is not None:
-            masks.keep(made)
-        return made
+def of(container: THE_CONTAINER) -> Settings:
+    """The settings in that container."""
+    from .there import Settings
+
+    return container.meanings.its(Settings)
 
 
 def _classes_in(kind: Any, seen: dict[type, None] | None = None) -> dict[type, None]:
@@ -478,25 +455,6 @@ def _classes_in(kind: Any, seen: dict[type, None] | None = None) -> dict[type, N
             for said in said_by(each).values():
                 _classes_in(said.type, seen)
     return seen
-
-
-def _in_the_environment(part: Part) -> bool:
-    return bool(part.env and os.environ.get(part.env, "").strip())
-
-
-def _said(sources: Mapping[str, Any]) -> str:
-    """What set a setting, for a person."""
-    said = {"file": "the config file", "code": "code", "word": "word"}
-    found = dict.fromkeys(
-        each.name
-        if each.kind in ("env", "arg")
-        else f"word {each.name}"
-        if each.kind == "word"
-        else said.get(each.kind, str(each))
-        for each in sources.values()
-        if each.kind != "default"
-    )
-    return ", ".join(map(str, found)) or "its default"
 
 
 def bound(
@@ -540,47 +498,6 @@ def _check_path(said: Said, path: tuple[str, ...], more: Again, name: str) -> No
                 f"{more.at}: there is no {each!r} in {at!r}, which has {', '.join(its)}"
             )
         said, at = its[each], f"{at}.{each}"
-
-
-@contextmanager
-def in_a_line() -> Iterator[None]:
-    """What is wrong with a value, as an error for who runs the app."""
-    from kubed.config import ConfigError
-
-    try:
-        yield
-    except ConfigError as error:
-        first, *wrong = str(error).splitlines()
-        said = "; ".join(map(str.strip, wrong)) or first
-        raise Misconfigured(said) from None
-
-
-class KeyFile:
-    """The config file, which is read once, or none."""
-
-    def __init__(self, path: str | None) -> None:
-        self.file: Any = None
-        if path:
-            from kubed.config import ConfigFile
-
-            self.file = ConfigFile(path)
-
-    def unknown(self, known: Iterable[str]) -> tuple[str, ...]:
-        """Which of its names aren't among ``known``."""
-        if self.file is None:
-            return ()
-        from kubed.config import unknown_keys
-
-        with in_a_line():
-            return unknown_keys(self.file, known)
-
-
-@registry.provide
-def key_file(container: THE_CONTAINER) -> KeyFile:
-    given = container.meanings.settings.text_of(CONFIG_FLAG) or ""
-    container.meanings.settings.read_with[CONFIG_FLAG] = given or None
-    path = given if str(given).strip() else os.environ.get(CONFIG_FILE, "")
-    return KeyFile(path if path.strip() else None)
 
 
 def declared_by(recipe: Recipe | None) -> Declared | None:

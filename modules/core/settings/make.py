@@ -6,7 +6,8 @@ import re
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
-from ..errors import KubedError
+from ..errors import KubedError, Misconfigured
+from ..interfaces.setting import hidden_in
 from .definition import UNSAID
 from .fields import (
     Changes,
@@ -19,7 +20,6 @@ from .fields import (
     is_setting_class,
     names_in,
 )
-from .held import hidden_in
 from .walk import secrets_in
 
 Needs = Mapping[
@@ -122,11 +122,23 @@ def rebuilt(value: Any, each: Callable[[Any], Any]) -> Any:
 # -- without pydantic ------------------------------------------------------------------
 
 
-def default_of(said: Said, changes: Changes, needs: Needs, path: Path) -> Any:
+def default_of(
+    said: Said, changes: Changes, needs: Needs, path: Path, *, checked: bool = True
+) -> Any:
     """What the setting is when nothing sets it, or ``UNSAID`` when that can't be told
-    without pydantic: when it has no default, or one that has to be checked."""
+    without pydantic: when it has no default, or one that has to be checked. Not
+    ``checked``, it is what the code says, and an error when it says nothing."""
     kind, how = said
-    if "default" in how:
+    given: Any = {}
+    if not checked and how.keys() & {"default", "make"}:
+        given = copied(how["default"]) if "default" in how else how["make"]()
+        if class_in(kind) is None or not isinstance(given, Mapping) or "read" in how:
+            return given
+    elif not checked and (class_in(kind) is None or "read" in how):
+        raise Misconfigured(
+            f"{'.'.join(path)} has no default, and this app has nothing that reads one"
+        )
+    if checked and "default" in how:
         value = how["default"]
         # No default is a reference, which pydantic's side says.
         may_be_one = is_secret(said) or how.get("references")
@@ -134,14 +146,17 @@ def default_of(said: Said, changes: Changes, needs: Needs, path: Path) -> Any:
         if set(how) - _FREE or is_one or not _is_of(value, kind):
             return UNSAID
         return float(value) if kind is float else copied(value)
-    if "make" in how and kind in _PLAIN and not set(how) - _FREE:
+    if checked and "make" in how and kind in _PLAIN and not set(how) - _FREE:
         value = how["make"]()
         return value if type(value) is kind and not is_secret(said) else UNSAID
-    if "make" in how or (cls := class_in(kind)) is None or "read" in how:
+    cls = class_in(kind)
+    if cls is None or (checked and how.keys() & {"make", "read"}):
         return UNSAID
-    values = {}
+    values = {**given}
     for name, its, more in fields_of(cls, changes):
-        values[name] = default_of(its, more, needs, (*path, name))
+        if name in given:
+            continue
+        values[name] = default_of(its, more, needs, (*path, name), checked=checked)
         if values[name] is UNSAID:
             return UNSAID
     return put_together(cls, values, needs, path)

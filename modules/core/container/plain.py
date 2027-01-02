@@ -53,8 +53,9 @@ def why_not(
     register = f"Register {name} with @provide"
     if is_kit(cls):
         register = "Give it a default, or make it an input with Field(...)"
-    if said := meanings.settings.why_no_class(cls):
-        return said
+    for each in meanings.givers():
+        if said := each.why_not(cls):
+            return said
     if kind := _kind(cls):
         return f"{name} is {kind}. Register what gives it with @provide"
     if (symbol := meanings.registered_as(cls)) is not None:

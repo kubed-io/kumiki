@@ -16,7 +16,7 @@ from app_ends import again
 from entrypoint_dists import dist
 from test_core_keys import HEAD, PAGE, RABBIT, make, nothing_set, value
 
-from kubed.core import Arguments, Invalid, Label, Setting
+from kubed.core import Arguments, ConfigService, Invalid, Label, Setting
 from kubed.core.errors import Misconfigured, Missing, Miswired, TooLate
 
 pytestmark = pytest.mark.unit
@@ -280,7 +280,7 @@ class Deep:
     async def url(self, container: Container): return await url(container)
 """
     )
-    assert app.config.unknown.file == ("rabbitmq",)
+    assert app.config.unknown.file == ("modules", "rabbitmq")
     assert app.run(*words) == 0
     assert app.config.unknown.file == ()
 
@@ -331,7 +331,7 @@ async def test_code_wins_over_the_flag(make):
     app, _ = make(APP)
     app.container.provide(Annotated[Setting, Label("description")], "code")
     app.container.values[Arguments] = line = Arguments(["--description", "flag"])
-    app.container.meanings.settings.take(line)
+    (await app.container.get(ConfigService)).take(line)
     assert line.left == []
     assert await value(app, "description") == "code"
 

@@ -32,6 +32,7 @@ from .annotations import _parameters, returned
 from .symbols import (
     SESSION,
     SINGLETON,
+    THE_CONTAINER,  # noqa: F401 - as it is asked for here
     TRANSIENT,
     Recipe,
     by_name,
@@ -179,13 +180,6 @@ def _entered(factory: Any) -> Any:
             yield value
 
     return opened
-
-
-class _TheContainer:
-    """What a factory of the core's own asks for its container by."""
-
-
-THE_CONTAINER = _TheContainer
 
 
 # Append-only. A container reads its length to know that something came.

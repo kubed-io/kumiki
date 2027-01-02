@@ -8,11 +8,11 @@ from collections.abc import Callable
 from typing import Any
 
 from ..errors import KubedError, Misconfigured
+from ..interfaces.setting import About, Setting
 from ..registry.annotations import _parameters
 from ..registry.symbols import label_of, need_of
-from ..settings.declared import Bound
-from ..settings.held import About, Setting
-from ..settings.make import Refused
+from .declared import Bound
+from .make import Refused
 
 
 class Gives:

@@ -32,7 +32,7 @@ if TYPE_CHECKING:
         known,
     )
     from .extensions import Group, Implementations
-    from .interfaces import Worker
+    from .interfaces import ConfigService, Setting, Worker
     from .logs.loggers import hold, quiet
     from .logs.section import Logging
     from .modules import Modules
@@ -77,7 +77,6 @@ if TYPE_CHECKING:
     from .serving import (
         Checks,
         Clients,
-        ConfigService,
         Health,
         Live,
         Ready,
@@ -88,7 +87,6 @@ if TYPE_CHECKING:
     )
     from .settings.definition import setting
     from .settings.files import file
-    from .settings.held import Setting
     from .settings.secret import SecretStr
 
 __version__ = version("kubed-core")
@@ -188,7 +186,7 @@ _HOMES = {
     **dict.fromkeys(__all__, "registry"),
     **dict.fromkeys(("App", "CommandEnded", "CommandStarting", "Exit"), "app"),
     **dict.fromkeys(("Checks", "Live", "Ready", "Started"), "serving"),
-    **dict.fromkeys(("Clients", "ConfigService", "Health"), "serving"),
+    **dict.fromkeys(("Clients", "Health"), "serving"),
     **dict.fromkeys(("RoundEnded", "RoundStarting", "Workers"), "serving"),
     "Background": "background",
     "Modules": "modules",
@@ -197,9 +195,9 @@ _HOMES = {
     "Run": "run",
     "setting": "settings.definition",
     "file": "settings.files",
-    "Setting": "settings.held",
+    "Setting": "settings",
     "SecretStr": "settings.secret",
-    "Worker": "interfaces",
+    **dict.fromkeys(("ConfigService", "Worker"), "interfaces"),
     "Logging": "logs.section",
     **dict.fromkeys(("hold", "quiet"), "logs.loggers"),
     **dict.fromkeys(_ERRORS, "errors"),

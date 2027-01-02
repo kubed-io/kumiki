@@ -80,6 +80,7 @@ class Definition(NewType):
         self.owner: type | None = None
         self.place = f"{caller.f_code.co_filename}:{caller.f_lineno}"
         self._waits: Callable[[Any], Any] | None = None  # for what it is a decorator of
+        self.declared: Any = None  # as the config has it, when it is a part of that
 
     @property
     def __supertype__(self) -> Any:  # type: ignore[override]
@@ -215,6 +216,9 @@ def setting(
 
     An app says one thing of a module's setting again by its path, and the rest stays:
     ``setting("server.port", default=9000)``. So does a class that extends another.
+
+    In a function it declares nothing by itself. ``config.register(setting(...))`` has
+    it for that app alone.
     """
     caller = sys._getframe(1)
     how = {
@@ -330,21 +334,15 @@ def check_defaults(path: tuple[str, ...], how: Mapping[str, Any]) -> None:
         )
 
 
-_TOP = frozenset({"<module>"})
-
-
-def check_the_top(caller: Any, said: str) -> None:
-    """Says when what is for the top of a file is somewhere else. It would stay for
-    every app in the process, each time the function runs."""
+def at_the_top(caller: Any, said: str) -> bool:
+    """Whether what is called there is for every app. In a function it is for whoever
+    registers it, or it would stay for every app in the process, each time that runs."""
     where = caller.f_code.co_name
-    if where in _TOP:
-        return
+    if where == "<module>":
+        return True
     if "__qualname__" in caller.f_locals and "__module__" in caller.f_locals:
         raise TypeError(
             f"{said} is in the class {where}, where a setting has the name that it is "
             "given there: setting(default=...)"
         )
-    raise TypeError(
-        f"{said} is for the top of a file, and is in {where}. There it is "
-        "config.register(...) of the ConfigService, for that app alone"
-    )
+    return False

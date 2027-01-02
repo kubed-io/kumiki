@@ -6,11 +6,11 @@ from __future__ import annotations
 import inspect
 from typing import Annotated, Any
 
+from ..interfaces.setting import Setting
 from ..registry.registry import Classifier
 from ..registry.symbols import SINGLETON, Label, name_of
-from ..settings.declared import Declared
-from ..settings.definition import Definition
-from ..settings.held import Setting
+from .declared import Declared
+from .definition import Definition
 
 
 def named_ones(made: Any) -> list[Any]:

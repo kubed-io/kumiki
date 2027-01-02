@@ -10,7 +10,6 @@ import typing
 from collections.abc import Mapping
 from typing import Any
 
-from ..settings.held import Setting
 from .symbols import by_name, is_asked, is_host, name_of, type_of
 
 TRAITS = "__kubed_traits__"  # on a class: those that it has
@@ -153,8 +152,8 @@ def _evaluated(annotation: Any, namespace: dict[str, Any]) -> Any:
         annotation = annotation.__forward_arg__
     if isinstance(annotation, str):
         annotation = eval(annotation, namespace)
-    if is_asked(annotation) and annotation is not Setting:  # Setting["Later"]
-        annotation = _of_a_setting(annotation, namespace)
+    if is_asked(annotation):  # Setting["Later"]
+        annotation = _of_a_value(annotation, namespace)
     if isinstance(annotation, type):  # as most are
         return annotation
     origin = typing.get_origin(annotation)
@@ -171,11 +170,12 @@ def _evaluated(annotation: Any, namespace: dict[str, Any]) -> Any:
     return annotation
 
 
-def _of_a_setting(annotation: Any, namespace: dict[str, Any]) -> Any:
-    args = typing.get_args(type_of(annotation))
+def _of_a_value(annotation: Any, namespace: dict[str, Any]) -> Any:
+    bare = type_of(annotation)
+    args = typing.get_args(bare)
     if not args or not isinstance(args[0], str | typing.ForwardRef):
         return annotation
-    read = Setting[_evaluated(args[0], namespace)]
+    read = typing.get_origin(bare)[_evaluated(args[0], namespace)]
     marks = getattr(annotation, "__metadata__", ())
     return typing.Annotated[(read, *marks)] if marks else read
 

@@ -296,7 +296,7 @@ def test_without_an_event_loop(started):
         + """
 @command
 def go(config: ConfigService):
-    return f"{config.get_now('export.every')} {config.get_now(Export) is config.get_now('export')}"
+    return f"{config.get('export.every')} {config.get(Export) is config.get('export')}"
 """
     )
     assert app.run("go") == 0

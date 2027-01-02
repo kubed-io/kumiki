@@ -24,6 +24,7 @@ from ..registry.symbols import (
     Label,
     Recipe,
     asked_of,
+    bare_of,
     is_asked,
     is_union,
     label_of,
@@ -33,8 +34,6 @@ from ..registry.symbols import (
     type_of,
 )
 from ..registry.traits import make
-from ..settings.fits import _bare
-from ..settings.held import Setting
 from .changes import APP, MODULE, Traced
 
 if TYPE_CHECKING:
@@ -258,15 +257,16 @@ class Eaches:
         base, meanings = meaning.steps[0], self.meanings
         for parameter in _parameters(base.factory) if base else ():
             wanted, optional = need_of(parameter.annotation)
-            if optional or not meanings.settings.is_given(type_of(wanted)):
+            if optional or (owner := meanings.giver_of(wanted)) is None:
                 continue
             if not meanings.has(wanted):
-                why = meanings.settings.why_gone(wanted)
+                why = owner.why_not(type_of(wanted)) or (
+                    f"{name_of(wanted)} isn't there{meanings.changes.why(wanted)}"
+                )
                 raise NoSuchLabel(
                     f"{name_of(bare)} alone stands for none of those that "
-                    f"{self.of(bare)[-1].place} lists, and {name_of(wanted)} isn't "
-                    f"there for one of its own{why}. Ask "
-                    "for one by its label, or name the default: "
+                    f"{self.of(bare)[-1].place} lists, and for one of its own {why}. "
+                    "Ask for one by its label, or name the default: "
                     f"@each({name_of(bare)}, default=...)"
                 )
 
@@ -320,8 +320,10 @@ async def settings_of(
         for way, settings in found:
             one.gave = way
             name, asked = _parameter(one, way, settings)
-            if is_asked(asked):
-                settings = Setting(label_of(one.symbol) or "", settings, way.made.place)
+            bare = type_of(need_of(asked)[0])
+            if is_asked(asked) and (owner := meanings.giver_of(bare)) is not None:
+                called = Annotated[bare, Label(label_of(one.symbol) or "")]
+                settings = owner.kept(called, settings, way.made.place)
             return {name: settings}
     labels = dict.fromkeys(await all_names(container, kind, path))
     there = ", ".join(sorted(map(repr, labels)))
@@ -394,7 +396,7 @@ def _parameter(one: One, way: Traced, settings: Any) -> tuple[str, Any]:
 def _fit(value: Any, wanted: Any) -> int:
     """How near ``wanted`` is to the type of ``value``: 2 when it is that, 1 when it is
     above it, and 0 when it isn't, or can't be told."""
-    wanted = _bare(wanted)
+    wanted = bare_of(wanted)
     if is_union(wanted):
         return max(_fit(value, each) for each in typing.get_args(wanted))
     kind = typing.get_origin(wanted) or wanted

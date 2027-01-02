@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import sys
+from collections.abc import Callable, Mapping, Sequence
 from enum import Enum
 from typing import Any
 
-from .fields import is_setting_class, sensitive_in
-from .held import MASK, Setting, hidden_in, value_of
+from ..errors import Missing
+from ..interfaces.setting import MASK, Setting, value_of
+from .fields import is_setting_class, names_in, sensitive_in
 
 Paths = frozenset[tuple[str, ...]]
 
@@ -62,8 +64,6 @@ def _key(key: Any) -> str:
 
 def vars_of(value: Any) -> dict[str, Any]:
     """The settings of an object of a class of them, by name."""
-    from .fields import names_in
-
     return {name: getattr(value, name) for name in names_in(type(value))}
 
 
@@ -74,8 +74,62 @@ def secrets_in(value: Any, hidden: Paths = frozenset()) -> list[Any]:
     return found
 
 
-def as_json(value: Any) -> Any:
-    """For what writes JSON, and finds a ``Setting`` or an object of a class of them."""
-    if isinstance(value, Setting) or is_setting_class(type(value)):
-        return told(value_of(value), hidden_in(value))
-    raise TypeError(f"a {type(value).__qualname__} can't be written as JSON")
+def hide(setting: Setting[Any]) -> None:
+    """Has the log hide the secrets in ``setting``, when there is a log."""
+    if (masks := sys.modules.get("kubed.core.logs.masks")) is None:
+        return
+    if setting._about.sensitive is not False:
+        for each in secrets_in(setting.value, setting._about.hidden):
+            masks.keep(each, all_of_it=True)
+    masks.keep(setting.value)
+
+
+# -- by a path -------------------------------------------------------------------------
+
+
+def at_path(value: Any, path: str) -> Any:
+    """What is at ``path`` in ``value``, which is that of the first name in it."""
+    at, *parts = path.split(".")
+    for part in parts:
+        value = value_of(value)
+        try:
+            value = _step(value, part)
+        except (LookupError, AttributeError, ValueError):
+            has = ", ".join(_names_in(value)) or "nothing in it"
+            raise Missing(
+                f"there is no {part!r} in {at!r} of the config: it has {has}"
+            ) from None
+        at = f"{at}.{part}"
+    return value
+
+
+def _step(value: Any, part: str) -> Any:
+    """What is called ``part`` in ``value``. An object is asked as Python asks it, and a
+    mapping or a list by a key or a number."""
+    if isinstance(value, Mapping):
+        return next(each for key, each in value.items() if str(key) == part)
+    if isinstance(value, Sequence) and not isinstance(value, str | bytes):
+        if not part.isdecimal():
+            raise LookupError(part)
+        return value[int(part)]
+    if part not in _names_in(value):
+        raise LookupError(part)
+    return getattr(value, part)
+
+
+def _names_in(value: Any) -> list[str]:
+    """What a path can go on with after ``value``."""
+    if isinstance(value, Mapping):
+        return list(map(str, value))
+    if isinstance(value, Sequence) and not isinstance(value, str | bytes):
+        return [str(i) for i in range(len(value))]
+    cls = type(value)
+    if cls.__module__ == "builtins":
+        return []
+    names = names_in(cls) if is_setting_class(cls) else []
+    own = [*getattr(cls, "model_fields", ()), *getattr(value, "__dict__", ())]
+    # What a class works out of its settings, as `url` of a host and a port.
+    for base in cls.__mro__[:-1]:
+        own += [n for n, each in vars(base).items() if not callable(each)]
+    hidden = ("_", "model_")
+    return list(dict.fromkeys(n for n in (*names, *own) if not n.startswith(hidden)))

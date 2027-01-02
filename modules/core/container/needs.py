@@ -11,8 +11,7 @@ from functools import cached_property
 from typing import Any
 
 from ..registry.annotations import _parameters
-from ..registry.symbols import type_of
-from ..settings.held import Setting
+from ..registry.symbols import is_asked
 from .container import Container, _may_be_none
 from .each import NoSuchName
 
@@ -23,11 +22,11 @@ class Needs(dict[str, Any]):
 
     def __init__(self, container: Container, function: Any) -> None:
         self.container, self.function = container, function
-        self._keys: dict[str, Any] = {}  # those of the config, until one is checked
+        self._keys: dict[str, Any] = {}  # those by a name, until one is checked
         for each in _parameters(function):
             if (need := container.meanings.need(each, function)) is not None:
                 self[each.name] = need
-                if type_of(need) is Setting:
+                if is_asked(need):
                     self._keys[each.name] = each.annotation
 
     @cached_property
@@ -48,7 +47,7 @@ class Needs(dict[str, Any]):
         while self._keys:
             name, asked = next(iter(self._keys.items()))
             if name in self:
-                box.meanings.settings.check(asked, function)
+                box.meanings.check(asked, function)
             del self._keys[name]
         for name, symbol in self.items():
             try:

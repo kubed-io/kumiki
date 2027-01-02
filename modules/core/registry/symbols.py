@@ -10,8 +10,6 @@ import typing
 from dataclasses import dataclass
 from typing import Annotated, Any, TypeVar
 
-from ..settings.held import Setting
-
 T = TypeVar("T")
 
 SINGLETON, SESSION, TRANSIENT = "singleton", "session", "transient"
@@ -47,17 +45,31 @@ class Label:
     name: str
 
 
+class _TheContainer:
+    """What a factory of the core's own asks for its container by."""
+
+
+THE_CONTAINER = _TheContainer
+
+
 def is_asked(annotation: Any) -> bool:
-    """Whether it is a ``Setting[...]``, and so needs the name of one."""
+    """Whether its type says, by ``__kubed_called__``, that one of it is only ever asked
+    for by its name. ``Setting[...]`` is such a type: what is in the brackets is that of
+    its ``value``."""
     bare = type_of(annotation)
-    return bare is Setting or typing.get_origin(bare) is Setting
+    return hasattr(typing.get_origin(bare) or bare, "__kubed_called__")
+
+
+def held_by(thing: Any) -> Any:
+    """``thing``, or its value when it holds one, as a ``Setting`` does."""
+    return thing.value if is_asked(type(thing)) else thing
 
 
 def by_name(annotation: Any, name: str) -> Any:
     """``annotation`` of the parameter ``name``. A ``Setting[...]`` in it gets that as
     its label, unless it has one, and so does a class that says how its are called, as
     ``Command`` does."""
-    if isinstance(annotation, type) and annotation is not Setting:
+    if isinstance(annotation, type):
         # As most are, and every need of every call asks.
         called = getattr(annotation, "__kubed_label__", None)
         return Annotated[annotation, Label(called(name))] if called else annotation
@@ -76,7 +88,7 @@ def by_name(annotation: Any, name: str) -> Any:
 
 
 def asked_of(annotation: Any) -> Any:
-    """The type that is asked of a setting's value, by what ``by_name`` gives."""
+    """The type that is asked of a value, by what ``by_name`` gives."""
     asked = next(filter(is_asked, (annotation, *_held(annotation))))
     return next(iter(typing.get_args(type_of(asked))), Any)
 
@@ -102,9 +114,11 @@ def symbol_of(annotation: Any) -> Any:
     """What an annotation asks for: its type, with its label when it has one. Whatever
     else ``Annotated`` holds is left out, so one symbol is always one key."""
     if not hasattr(annotation, "__metadata__"):
-        return Setting if typing.get_origin(annotation) is Setting else annotation
-    label = label_of(annotation)
-    bare = Setting if is_asked(annotation) else type_of(annotation)
+        origin = typing.get_origin(annotation)
+        return origin if origin is not None and is_asked(origin) else annotation
+    label, bare = label_of(annotation), type_of(annotation)
+    if is_asked(annotation):
+        bare = typing.get_origin(bare) or bare
     return bare if label is None else Annotated[bare, Label(label)]
 
 
@@ -130,7 +144,7 @@ def all_of(annotation: Any) -> Any:
     if name is not str or is_asked(kind) or label_of(kind) is not None:
         return None
     kind = type_of(kind)
-    if kind in (Setting, Any) or is_union(kind):
+    if kind is Any or is_union(kind):
         return None
     plain = isinstance(kind, type) and kind.__module__ == "builtins"
     return None if plain else kind
@@ -144,6 +158,19 @@ def type_of(symbol: Any) -> Any:
     return symbol.__origin__ if hasattr(symbol, "__metadata__") else symbol
 
 
+def bare_of(kind: Any) -> Any:
+    """The type under any ``Annotated``, ``NewType`` and alias around it."""
+    while True:
+        if hasattr(kind, "__metadata__"):
+            kind = type_of(kind)
+        elif hasattr(kind, "__supertype__"):
+            kind = kind.__supertype__
+        elif hasattr(kind, "__value__") and not isinstance(kind, type):
+            kind = kind.__value__
+        else:
+            return type(None) if kind is None else kind
+
+
 def label_of(symbol: Any) -> str | None:
     for extra in getattr(symbol, "__metadata__", ()):
         if isinstance(extra, Label):
@@ -154,7 +181,8 @@ def label_of(symbol: Any) -> str | None:
 def name_of(key: Any) -> str:
     if (label := label_of(key)) is not None:
         if is_asked(key):
-            return f"the setting {label!r}"
+            bare = type_of(key)
+            return f"{(typing.get_origin(bare) or bare).__kubed_called__} {label!r}"
         return f"{name_of(type_of(key))} labelled {label!r}"
     if typing.get_origin(key) is not None:  # a subscripted key names its argument too
         return repr(key)

@@ -1,16 +1,10 @@
-"""What nothing of an app knows, of what it was given: ``ConfigService.unknown``."""
+"""What nothing of an app knows, of what it was given: ``KubedConfig.unknown``."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 from ..registry.inputs import flag_of, is_flag
-from ..settings.declared import KeyFile
-from ..settings.held import Setting
-
-if TYPE_CHECKING:
-    from .container import Container
 
 
 @dataclass(frozen=True, repr=False)
@@ -39,16 +33,3 @@ class Unknown:
         return "; ".join([*said, *self.code])
 
     __repr__ = __str__
-
-
-def unknown(container: Container) -> Unknown:
-    """Reads the config file for it, and no setting."""
-    keys = container.meanings.settings
-    given, args = keys.given(), []
-    if given is not None:
-        places = keys.there().words
-        every = any(each.many for those in places.values() for each in those.values())
-        args = given.unused(None if every else max(places, default=0))
-    file = container._now(KeyFile, (), None)
-    names = [n for n in keys.meanings.labels(Setting) if not keys.by_code.is_closed(n)]
-    return Unknown(tuple(args), file.unknown(names), tuple(keys.said_of_nothing()))

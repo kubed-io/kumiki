@@ -10,11 +10,9 @@ from __future__ import annotations
 import sys
 from typing import Annotated, Any
 
-from ..settings.definition import Definition
-from ..settings.fields import is_setting_class
-from ..settings.held import Setting
+from .givers import owner_of
 from .registry import Recorded
-from .symbols import Label, label_of, name_of, symbol_of, type_of
+from .symbols import Label, is_asked, label_of, name_of, symbol_of
 
 
 class Change(Recorded):
@@ -87,15 +85,17 @@ def _record(change: Change, name: str) -> None:
 def _check(kind: Any, name: str) -> None:
     if isinstance(kind, str):
         raise TypeError(f"{name} takes a type before the label, and not {kind!r} alone")
-    if is_setting_class(type_of(kind)) or isinstance(kind, Definition):
+    if (owner := owner_of(kind)) is not None and not is_asked(kind):
+        its = name_of(owner.kind)
         raise TypeError(
-            f"a setting goes by its name, whoever asks for it: {name}(Setting, ...), "
-            f"and not {name}({name_of(kind)})"
+            f"a {its.lower()} goes by its name, whoever asks for it: {name}({its}, "
+            f"...), and not {name}({name_of(kind)})"
         )
 
 
 def _labelled(kind: Any, label: str | None) -> Any:
     symbol = symbol_of(kind if label is None else Annotated[kind, Label(label)])
-    if symbol is Setting:
-        raise TypeError("a setting is only ever asked for by its name")
+    if is_asked(symbol) and label_of(symbol) is None:
+        what = name_of(symbol).lower()
+        raise TypeError(f"a {what} is only ever asked for by its name")
     return symbol

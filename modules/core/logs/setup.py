@@ -4,19 +4,19 @@ from __future__ import annotations
 
 import logging
 import sys
-from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, TextIO
 
 from ..errors import Misconfigured
-from ..registry.symbols import type_of
-from ..settings.held import Setting
+from ..interfaces.setting import Setting
+from ..settings.walk import hide
 from .formats import PATTERN, Json, Text
 from .loggers import LEVELS
-from .masks import keep, mask_all, mask_none
+from .masks import mask_all, mask_none
 from .section import source_of, value_from
 
 if TYPE_CHECKING:
     from ..container import Container
+    from ..registry.inputs import Arguments
 
 
 class _ToStderr(logging.StreamHandler[TextIO]):
@@ -136,24 +136,23 @@ def _to_a_terminal(handler: logging.Handler) -> bool:
 LOGS = Logs()
 
 
-def set_up(container: Container, words: Sequence[str]) -> None:
-    """For a run with ``words``, before the modules are loaded: they can log too."""
+def set_up(container: Container, line: Arguments) -> None:
+    """For a run with ``line``, before the modules are loaded: they can log too."""
     source = source_of(container)
     if source is None:
         LOGS.undo()
         return
-    LOGS.set_up(value_from(container, source, words))
+    LOGS.set_up(value_from(container, source, line))
     LOGS.source = source
 
 
-def set_up_again(container: Container, words: Sequence[str]) -> None:
+def set_up_again(container: Container, line: Arguments) -> None:
     """Once they are loaded: one may have brought a section, a mark or a handler."""
     if source_of(container) is LOGS.source and LOGS.up:
         LOGS.take_off()
     else:
-        set_up(container, words)
-    for symbol, value in {**container.built, **container.values}.items():
-        if type_of(symbol) is Setting:  # read before this, or set by code
-            keep(value)
-    container.meanings.settings.by_code.keep_secrets()
+        set_up(container, line)
+    for each in [*container.built.values(), *container.values.values()]:
+        if isinstance(each, Setting):  # read before this, or given by code
+            hide(each)
     LEVELS.say_marks()

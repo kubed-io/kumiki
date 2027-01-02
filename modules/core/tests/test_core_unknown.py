@@ -36,6 +36,8 @@ LATE = HEAD + "class Plug(KubedModule): ...\nsetting('late', str, default='-')"
 )
 def test_of_the_line(started, said, caplog, line, args, text):
     app = started(line)
+    assert app.config.unknown.args == tuple(w for w in line.split() if w != "--")
+    app.config.parse_known()
     assert app.config.unknown.args == args
     assert (str(app.config.unknown), bool(app.config.unknown)) == (text, bool(args))
     assert said(app, "idle") == "idle"
@@ -43,13 +45,17 @@ def test_of_the_line(started, said, caplog, line, args, text):
 
 
 def test_a_word_of_a_setting_is_known(started):
-    source = SOURCE + "setting('entrypoint', str, default='idle', arg=1)"
-    assert started("show x y", source).config.unknown.args == ("x", "y")
-    assert not started("show x y", SOURCE + WORDS).config.unknown  # \"rest\" has them
+    alone = SOURCE + "setting('entrypoint', str, default='idle', arg=1)"
+    for source, left in ((alone, ("x", "y")), (SOURCE + WORDS, ())):  # "rest" has them
+        config = started("show x y", source).config
+        assert config.unknown.args == ("show", "x", "y")
+        config.parse_known()
+        assert config.unknown.args == left
 
 
 def test_what_a_run_is_given_is_that_ones(started, said):
     app = started("deploy x --wait --port 9 --oops")
+    app.config.parse_known()
     rest = app.config.unknown.args
     assert rest == ("deploy", "x", "--wait", "--oops")
     assert said(app, *rest[:-1]) == "x True 9"
@@ -74,9 +80,9 @@ def load(modules: Modules):
     modules.load(Plug)
 @command
 async def second(config: ConfigService):
-    config.register("other", int, 0)
+    config.register(setting("other", int, default=0))
     await config.validate()
-    SEEN.append((config.unknown, await config.get("late"), await config.get("other")))
+    SEEN.append((config.unknown, config.get("late"), config.get("other")))
 """
     )
     line = ["--tags", "a", "--late", "line", "--other", "5", "--oops"]

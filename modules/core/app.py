@@ -33,23 +33,23 @@ from contextlib import suppress
 from contextvars import copy_context
 from enum import IntEnum
 from importlib import import_module, metadata
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import Any, TypeVar
 
 from . import principal, serving  # noqa: F401 - what the core brings is there
+from .configured import has_own, take_out
 from .container.container import Container
 from .container.moments import also
 from .container.plain import package_of
 from .errors import (
     Invalid,
     KubedError,
-    Misconfigured,
     Missing,
     SetupError,
     known,
     level_of,
     more_of,
 )
-from .interfaces import Worker
+from .interfaces import ConfigService, Worker
 from .leaving import held
 from .logs import section  # noqa: F401 - the core's own setting
 from .modules import Modules
@@ -64,15 +64,9 @@ from .registry.running import (
     implied,
 )
 from .run import APP, Run
-from .settings.fields import is_setting_class
-from .settings.held import Setting, hidden_in, value_of
-from .settings.walk import as_json, told
 from .usage import usage
 
 M = TypeVar("M", bound=KubedModule)
-
-if TYPE_CHECKING:
-    from .serving.config import AppConfig, ConfigService
 
 __all__ = [
     "App",
@@ -136,6 +130,7 @@ class App:
         self.modules = Modules(self.container)
         self.container.provide(Modules, self.modules)
         self._args = AppArguments(sys.argv[1:] if args is None else args)
+        self._args.explain = self._explain
         self.container.provide(AppArguments, self._args)
         self.autoload = autoload
         self._version = version
@@ -193,65 +188,60 @@ class App:
 
     def _explains(self, words: Sequence[str]) -> bool:
         """Says once what the app can be started with, when somebody asks for that. With
-        a word that no setting takes, they ask about a command, and the main function
-        has to hand the line to it."""
+        a word that the config doesn't take, they ask about a command, and the main
+        function has to hand the line to it."""
         from .usage import usage_of_the_app
 
         self._load_modules()
-        settings = self.container.meanings.settings
-        settings.given()
-        if self._args.more_than(max(settings.there().words, default=0)):
+        if has_own(self.container, "parse_known"):
+            self._the_config().parse_known()
+        if self._args.spare:
             return False
         if not self._explained:
             self._explained = True
             print(usage_of_the_app(self.container, self.name, words))
         return True
 
+    def _explain(self) -> None:
+        """For whoever asks the config something that it can't say: who asks how the app
+        is started doesn't know yet what it needs."""
+        if self._args.help and self._explains(()):
+            raise SystemExit(Exit.OK)
+
     @property
-    def config(self) -> AppConfig:
+    def config(self) -> ConfigService:
         """The config, as the file, the env vars and the flags have it, for a main
         function to go by:
 
             app.run(app.config.entrypoint)
             port = app.config.server.port
 
-        A setting is read when it is asked for, and stays as it is from then on. Until
-        then code can set it: ``app.config["server.port"] = 9000``. Whatever the
-        container fills in needs the ``ConfigService`` for the same.
+        It is the ``ConfigService`` that the container has: Kumiki's own, or the app's.
+        Whatever the container fills in needs that by its type. A setting is read when
+        it is asked for, and stays as it is from then on. Until then code can set it:
+        ``app.config["server.port"] = 9000``. What has to be waited for is for a
+        command: ``await config.resolve("token")``.
         """
-        from .serving.config import AppConfig
-
         if not self._is_ready:
             self._get_ready(())
-        return AppConfig(self)
-
-    def _configured(self, path: str) -> Any:
-        self.container.meanings.settings.given()  # or a wrong line is a setting's fault
-        config = self._the_config()
-        if _in_a_loop():  # within a command, which can't wait for what isn't async
-            return config.get_now(path)
-        try:
-            return self._the_runner().run(config.get(path), context=copy_context())
-        except (Invalid, Misconfigured):
-            # Whoever asks how the app is started doesn't know yet what it needs.
-            if self._args.help and self._explains(()):
-                raise SystemExit(Exit.OK) from None
-            raise
+        return self._the_config()
 
     def _the_config(self) -> ConfigService:
-        from .serving.config import ConfigService
-
-        if _in_a_loop():
+        try:
             return self.container._now(ConfigService, (), None)
+        except Missing as error:
+            if not error.waits or _in_a_loop():
+                raise
         found = self.container.get(ConfigService)
         return self._the_runner().run(found, context=copy_context())
 
     def _get_ready(self, flags: tuple[str, ...]) -> None:
         from .logs.setup import set_up, set_up_again  # which ``--help`` doesn't need
 
-        set_up(self.container, flags)
+        line = Arguments(flags)
+        set_up(self.container, line)
         self._load_modules()
-        set_up_again(self.container, flags)
+        set_up_again(self.container, line)
         self._is_ready = True
 
     def _load_modules(self) -> None:
@@ -424,8 +414,8 @@ class App:
     async def _running(self, words: tuple[str, ...], given: dict[str, Any]) -> int:
         box, failed = self.container, None
         line = Arguments(words)
-        box.meanings.settings.take(line)  # they may stand before the command's name
-        box.meanings.settings.hand_over(line)
+        await take_out(box, line)  # before the command's name, where a flag may stand
+        self._args.hand_over(line.words)
         names = list(dict.fromkeys(n.partition(" ")[0] for n in box.names(Command)))
         name = line.left.pop(0) if line.left else line.word()
         if name not in names:
@@ -454,8 +444,29 @@ class App:
                 raise
             also(error, failed)  # from what the command had for its call
         else:
-            return _exit_code(result)
+            return self._exit_code(result)
         raise failed
+
+    def _exit_code(self, result: Any) -> int:
+        """An ``Exit`` is the exit code. Whatever else a command returns is printed. So
+        is a number, as it would be a surprise for ``count`` to fail with 21."""
+        if result is None or isinstance(result, Exit):
+            return result or Exit.OK
+        told = self.container.meanings.told
+
+        def plain(value: Any) -> Any:
+            if (found := told(value)) is value:
+                name = type(value).__qualname__
+                raise TypeError(f"a {name} can't be written as JSON")
+            return found
+
+        result = told(result)
+        if not isinstance(result, str):
+            from pydantic_core import to_json
+
+            result = to_json(result, indent=2, fallback=plain).decode()
+        print(result, flush=True)
+        return Exit.OK
 
 
 def _in_a_loop() -> bool:
@@ -502,18 +513,3 @@ def _left(code: Any) -> int:
         return int(code or 0) & 0xFF
     print(code, file=sys.stderr, flush=True)
     return 1
-
-
-def _exit_code(result: Any) -> int:
-    """An ``Exit`` is the exit code. Whatever else a command returns is printed. So is
-    a number, as it would be a surprise for ``count`` to fail with 21."""
-    if result is None or isinstance(result, Exit):
-        return result or Exit.OK
-    if isinstance(result, Setting) or is_setting_class(type(result)):
-        result = told(value_of(result), hidden_in(result))
-    if not isinstance(result, str):
-        from pydantic_core import to_json
-
-        result = to_json(result, indent=2, fallback=as_json).decode()
-    print(result, flush=True)
-    return Exit.OK

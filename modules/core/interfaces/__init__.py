@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .config import ConfigService
+from .setting import Setting
 from .worker import Worker
 
-__all__ = ["Worker"]
+__all__ = ["ConfigService", "Setting", "Worker"]

@@ -110,6 +110,8 @@ class SetupError(KubedError):
 class Missing(SetupError, LookupError):
     """Nothing gives what is needed, or more than one thing does."""
 
+    waits: bool = False  # it is there for whoever waits for it, and who asked doesn't
+
 
 class Miswired(SetupError, TypeError):
     """What is there doesn't fit together."""

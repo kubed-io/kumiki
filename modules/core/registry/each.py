@@ -13,10 +13,9 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any, TypeVar
 
 from ..errors import Miswired
-from ..settings.held import Setting, value_of
 from . import registry
 from .hooks import check_called_once
-from .symbols import label_of, name_of, symbol_of
+from .symbols import held_by, is_asked, label_of, name_of, symbol_of
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -31,7 +30,7 @@ def each(kind: Any, *, default: str | None = None) -> Callable[[F], F]:
     its needs filled as a factory's are. ``default`` names the one that the type alone
     stands for.
     """
-    if isinstance(kind, str) or label_of(kind) is not None or kind is Setting:
+    if isinstance(kind, str) or label_of(kind) is not None or is_asked(kind):
         raise TypeError(f"@each takes a type that is made, and not {name_of(kind)}")
 
     def record(function: F) -> F:
@@ -71,7 +70,7 @@ class Each(registry.Classifier):
 
 def by_name(found: Any, place: str) -> dict[Any, Any]:
     """What ``found`` holds by name. No message shows a value, which can be secret."""
-    found = value_of(found)
+    found = held_by(found)
     if isinstance(found, Mapping):
         return dict(found)
     if not isinstance(found, Iterable) or isinstance(found, (str, bytes)):

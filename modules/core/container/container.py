@@ -74,7 +74,6 @@ from ..registry.symbols import (
 )
 from ..registry.traits import has_trait, make, trait_of
 from ..run import of_the_app
-from ..settings.held import Setting
 from .all import get_all, get_all_now, shortest, why_not_all
 from .changes import being_built
 from .each import NoSuchName, One, all_names, settings_of
@@ -242,6 +241,12 @@ def _cycle(steps: Iterable[Any]) -> Miswired:
     return Miswired(" -> ".join(name_of(k) for k in steps) + " is a cycle")
 
 
+def _has_to_wait(said: str) -> Missing:
+    error = Missing(said)
+    error.waits = True
+    return error
+
+
 _LOOP = "{} needs the event loop to build: it can't be built before serving"
 
 
@@ -305,7 +310,7 @@ class Container(_Keeper):
     def register(self, key: Any, recipe: Recipe) -> None:
         """This container's own, before what any file registers. An error once ``key``
         is built (RULE-35)."""
-        symbol = self.meanings.settings.itself(symbol_of(key))
+        symbol = self.meanings.itself(symbol_of(key))
         self._check_kept(recipe)
         if self.meanings.bring(symbol, recipe):
             return
@@ -320,13 +325,13 @@ class Container(_Keeper):
 
     def provide(self, key: Any, value: Any) -> None:
         """``key`` resolves to ``value``, which its caller has made."""
+        symbol = self.meanings.itself(symbol_of(key))
         if (module := BRINGING.get()) is not None:
-            symbol = self.meanings.settings.itself(symbol_of(key))
             self.meanings.bring(symbol, Recipe(_Giving(value, module), SINGLETON))
             return
-        symbol = self._replaceable(self.meanings.settings.itself(symbol_of(key)))
-        if type_of(symbol) is Setting and not isinstance(value, Setting):
-            value = Setting(label_of(symbol) or "", value)
+        symbol = self._replaceable(symbol)
+        if (owner := self.meanings.giver_of(symbol)) is not None:
+            value = owner.kept(symbol, value)
         self.recipes.pop(symbol, None)
         self.values[symbol] = value
         self.meanings.changed()
@@ -384,10 +389,10 @@ class Container(_Keeper):
         return meaning.recipe.lifetime if meaning.recipe else None
 
     def _missing(self, key: Any, asker: Any = None) -> Missing:
-        bare, settings = type_of(key), self.meanings.settings
-        if bare is not Setting and settings.is_given(bare):
+        bare, owner = type_of(key), self.meanings.giver_of(key)
+        if owner is not None and (why := owner.why_not(bare)):
             who = "the app" if asker is None else name_of(asker)
-            return Missing(f"{settings.why_not(bare)}. {who} asks for it")
+            return Missing(f"{why}. {who} asks for it")
         hint = self.hints.get(f"{getattr(bare, '__module__', '')}.{name_of(bare)}")
         return Missing(
             f"{name_of(key)} is not registered with this {self.kind}"
@@ -417,10 +422,8 @@ class Container(_Keeper):
         key: Any = kind if label is None else Annotated[kind, Label(label)]
         building = _BUILD.get()
         asker = building.meaning.recipe.factory if building else None
-        if is_asked(key) and kind is not Setting and label_of(key) is not None:
-            self.meanings.settings.check(key, asker)
-        elif kind is Setting:
-            self.meanings.settings.by_code.got(key)
+        if is_asked(key) and label_of(key) is not None:
+            self.meanings.check(key, asker)
         return await self.resolve(key, (), asker)
 
     def names(self, kind: Any) -> list[str]:
@@ -722,8 +725,8 @@ class Container(_Keeper):
                 continue
             need = self.meanings.need(parameter, factory)
             if need is not None:
-                if type_of(wanted) is Setting:
-                    self.meanings.settings.check(parameter.annotation, factory)
+                if is_asked(wanted):
+                    self.meanings.check(parameter.annotation, factory)
                 yield parameter.name, need
             elif parameter.default is parameter.empty:
                 if optional:
@@ -794,14 +797,16 @@ class Container(_Keeper):
         if recipe.lifetime == SESSION:
             raise Missing(f"{name_of(key)} is a {SESSION}: it resolves only in a call")
         if key in self.building:
-            raise Missing(f"{name_of(key)} is being built: it can't be built twice")
+            raise _has_to_wait(
+                f"{name_of(key)} is being built: it can't be built twice"
+            )
         if _needs_the_loop(recipe.factory, recipe.lifetime):
-            raise Missing(_LOOP.format(name_of(key)))
+            raise _has_to_wait(_LOOP.format(name_of(key)))
         kwargs = self._arguments_now(recipe.factory, (*path, key), meaning)
         if recipe.lifetime != SINGLETON:
             made = self._made_now(key, make(recipe.factory, kwargs))
             if isinstance(made, AbstractAsyncContextManager):
-                raise Missing(_LOOP.format(name_of(key)))
+                raise _has_to_wait(_LOOP.format(name_of(key)))
             return made
         # Its needs are there by now, so two threads never wait for each other's.
         with self.locks.setdefault(key, threading.RLock()):
@@ -820,7 +825,7 @@ class Container(_Keeper):
         if inspect.iscoroutine(made):
             made.close()  # never awaited: say so by closing it, not by a warning
         if inspect.isawaitable(made):
-            raise Missing(_LOOP.format(name_of(key)))
+            raise _has_to_wait(_LOOP.format(name_of(key)))
         return made
 
     async def resolve_outside_call(self, key: Any) -> Any:

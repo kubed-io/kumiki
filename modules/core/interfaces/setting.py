@@ -59,6 +59,9 @@ class Setting(Generic[T]):
 
     __slots__ = ("__weakref__", "_about", "_name", "_source", "_value")
 
+    __kubed_called__ = "the setting"  # as messages say it, before the name
+    __kubed_label__ = staticmethod(str)  # a parameter asks by its own name
+
     def __init__(
         self, name: str, value: T, source: str = "code", *, about: About | None = None
     ) -> None:
@@ -97,7 +100,7 @@ class Setting(Generic[T]):
     @property
     def sensitive(self) -> bool:
         """Whether it is a secret, or has one in it."""
-        from .walk import secrets_in
+        from ..settings.walk import secrets_in
 
         known = self._about.sensitive
         return bool(secrets_in(self._value)) if known is None else known
@@ -120,7 +123,7 @@ class Setting(Generic[T]):
         return self._about.schema()
 
     def __str__(self) -> str:
-        from .walk import is_whole, told
+        from ..settings.walk import is_whole, told
 
         value = told(self._value, self._about.hidden)
         if is_whole(self._value):
@@ -133,7 +136,7 @@ class Setting(Generic[T]):
         return f"Setting({self._name!r}, from {self._source})"  # never the value
 
     def __format__(self, spec: str) -> str:
-        from .walk import is_whole, told
+        from ..settings.walk import is_whole, told
 
         value = told(self._value, self._about.hidden)
         whole = spec and is_whole(self._value)

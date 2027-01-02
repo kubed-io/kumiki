@@ -272,7 +272,6 @@ def test_what_fits(has, wanted, good):
         ("setting('help', str)", "--help is the app's own"),
         ("setting('host', str, arg='-h --host')", "-h --host is the app's own"),
         ("setting(3)", "takes a name, a class or a function"),
-        ("def f(): setting('a', str)\nf()", "and is in f. There it is config.register"),
         (
             "class A:\n    setting('a', str)",
             "is in the class A, where a setting has the name",

@@ -5,23 +5,18 @@ from __future__ import annotations
 import inspect
 import json
 import logging
-from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
+from ..configured import beside
 from ..errors import Misconfigured
-from ..registry.inputs import Arguments
+from ..interfaces.setting import Setting, value_of
 from ..registry.symbols import Recipe
-from ..settings.declared import (
-    Reading,
-    declared_by,
-    key_file,
-    symbol,
-)
+from ..settings.declared import coded, declared_by, of, symbol
 from ..settings.definition import setting
-from ..settings.held import Setting, value_of
 
 if TYPE_CHECKING:
     from ..container import Container
+    from ..registry.inputs import Arguments
 
 Level = Literal["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"]
 
@@ -119,39 +114,29 @@ def source_of(container: Container) -> Any:
     return meaning and meaning.recipe
 
 
-def value_from(container: Container, source: Any, words: Sequence[str]) -> Any:
-    """What ``source`` gives for a run with ``words``.
+def value_from(container: Container, source: Any, line: Arguments) -> Any:
+    """What ``source`` gives for a run with ``line``.
 
     It is read beside the container, which would keep it: a module that is loaded later
     can still bring another.
     """
     if not isinstance(source, Recipe):
         return value_of(source)
-    reading: Any = source.factory
-    if (declared := declared_by(source)) is None or _needs_something(reading):
+    declared = declared_by(source)
+    if declared is None or source.factory.needs_something:
         return container.build_now(_giving)
-    settings, values = container.meanings.settings, container.values
-    settings.by_code.beside.add(declared)
-    line, was = Arguments(words), values.get(Arguments)
-    line.lift(settings.owned_by(settings.bound(declared)))
-    values[Arguments] = line
-    try:
-        found = reading(_box=container, _file=key_file(container))
-    finally:
-        values.pop(Arguments)
-        if was is not None:
-            values[Arguments] = was
+    settings = of(container)
+    settings.beside.add(declared)
+    it = settings.bound(declared)
+    with beside(container, line) as service:
+        found = None if service is None else service.read(it, {})
     if inspect.iscoroutine(found):
         found.close()
         raise Misconfigured(
             f"{NAME} has a reference that something in the container answers, and what "
             "is logged is known before that is built"
         )
-    return found.value
-
-
-def _needs_something(reading: Reading) -> bool:
-    return len(reading.__signature__.parameters) > 2
+    return value_of(coded(it, {}) if found is None else found)
 
 
 def _giving(logging: Setting[Any]) -> Any:

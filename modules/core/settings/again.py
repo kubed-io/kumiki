@@ -7,12 +7,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..errors import Misconfigured
+from ..interfaces.setting import Setting
 from ..registry.references import OWN, References
-from .held import Setting
 from .walk import secrets_in
 
 if TYPE_CHECKING:
-    from .declared import Known
+    from .bound import Known
 
 
 async def ask_again(
@@ -22,7 +22,7 @@ async def ask_again(
     another type can't change, so the setting has a new one in its place."""
     from kubed.config import ConfigError, Resolver, reference_of
 
-    from .declared import in_a_line
+    from .bound import in_a_line
 
     merged = about.merged
     assert merged is not None

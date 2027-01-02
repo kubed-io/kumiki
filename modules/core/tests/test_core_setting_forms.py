@@ -372,11 +372,6 @@ def test_it_can_have_any_name(started, name):
             "    a: int = setting(default=1)",
             "slots=True",
         ),
-        ("def f():\n    setting('a', str)\nf()", "config.register"),
-        (
-            "def f():\n    @setting('a')\n    class A: ...\nf()",
-            "config.register",
-        ),
     ],
 )
 def test_what_is_told_where_it_is_written(started, source, said):
@@ -812,6 +807,6 @@ def test_many_threads_make_the_models_of_many_classes(started):
     app.config.c0  # noqa: B018
     config = app._the_config()
     with ThreadPoolExecutor(12) as pool:
-        found = list(pool.map(config.get_now, names))
+        found = list(pool.map(config.get, names))
     assert [each.n for each in found] == [2] * 12
     assert type(found[3].a) is main.Inc3

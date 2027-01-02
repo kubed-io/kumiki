@@ -1,16 +1,17 @@
 """``AppArguments``: what an app was started with, whatever its commands are given.
 
-The flags of settings among them count for the whole life of the app, and a word for
-the setting that says which one it is: ``setting("entrypoint", str, arg=1)``. Everything
-else is left, for the main function to hand to a command, or for nobody.
+The config takes its own out of it, as it comes to know what that is: a flag of a
+setting, and a word for the one that says which word it is: ``setting("entrypoint", str,
+arg=1)``. Everything else is left, for the main function to hand to a command, or for
+nobody.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from ..errors import Invalid, Miswired
-from .inputs import HELP, Arguments, is_flag, without_values
+from .inputs import HELP, Arguments, Owned, is_flag, without_values
 
 
 class AppArguments(Arguments):
@@ -21,14 +22,20 @@ class AppArguments(Arguments):
         # No setting and no word is one of these.
         self.help = any(each in HELP for each in self.left)
         self.left = [each for each in self.left if each not in HELP]
-        # The words that a run was given too. They are the run's then, and no setting's.
-        self._handed: list[str] = []
         self.runs: list[str] = []  # every word that a run was given
+        self._places: dict[int, bool] = {}  # those of settings, and whether it has all
+        self._read: list[tuple[int, list[str], str]] = []  # by whom, when one was
+        # Says how the app is started and leaves, if somebody asked for that.
+        self.explain: Callable[[], None] = lambda: None
 
-    @property
-    def flags(self) -> list[str]:
-        """Those that aren't known, or not yet."""
-        return [each for each in self.left if is_flag(each)]
+    def less(self, owned: Mapping[str, Owned]) -> AppArguments:
+        """These without the flags in ``owned``, which are still here."""
+        found = AppArguments()
+        found.left, found._literal = [*self.left], self._literal
+        found.settings, found.runs = {**self.settings}, self.runs
+        found._read = self._read
+        found.lift(owned)
+        return found
 
     def at(self, number: int, many: bool, whose: str) -> str | list[str] | None:
         """The word with this ``number``, and with ``many`` all from there on. What
@@ -37,12 +44,14 @@ class AppArguments(Arguments):
         words, unsure = self._words()
         found = words[number - 1 :] if many else words[number - 1 : number]
         if unsure and (many or not found):
+            flags = [each for each in self.left if is_flag(each)]
             raise Invalid(
-                f"{without_values(self.flags[:1])} is no flag of a setting, so "
+                f"{without_values(flags[:1])} is no flag of a setting, so "
                 f"nobody can tell which word is the one for {whose}: words go before it"
             )
-        if any(each is word for each in found for word in self._handed):
+        if _shared(found, self.runs):
             raise _both(number, whose)
+        self._read.append((number, found, whose))
         # Copies, so that a run that is given the value isn't taken for one that is
         # given the line.
         copies = [f"{each} "[:-1] for each in found]
@@ -56,35 +65,50 @@ class AppArguments(Arguments):
         rest = [each for each in self.left[at:] if not is_flag(each)]
         return self.left[:at], bool(rest or self._literal)
 
-    def more_than(self, places: int) -> int:
-        """How many words there are after the first ``places``, when no run has them."""
-        return 0 if self._handed else max(0, len(self._words()[0]) - places)
+    def place(self, number: int, many: bool) -> None:
+        """The word with this ``number`` is a setting's, or all from there on."""
+        self._places[number] = many
 
-    def unused(self, places: int | None) -> list[str]:
-        """What is left when the first words, as many as ``places``, are settings, or
-        all with None, and what a run was given is that one's."""
-        words, _ = self._words()
-        mine = len(words) if places is None else min(places, len(words))
-        left = [*self.left, *self._literal][mine:]
-        theirs = [*self.runs]
+    def _of_a_setting(self, number: int) -> bool:
+        return any(
+            number == at or (many and number > at) for at, many in self._places.items()
+        )
+
+    @property
+    def spare(self) -> list[str]:
+        """The words that are no setting's."""
+        words = enumerate(self._words()[0], 1)
+        return [each for number, each in words if not self._of_a_setting(number)]
+
+    def unused(self) -> list[str]:
+        """What is left: no setting has taken it, and no run was given it."""
+        sure, theirs = len(self._words()[0]), [*self.runs]
         found = []
-        for each in left:
+        for number, each in enumerate([*self.left, *self._literal], 1):
+            if number <= sure and self._of_a_setting(number):
+                continue
             if each in theirs:
                 theirs.remove(each)
             else:
                 found.append(each)
         return found
 
-    def hand_over(self, words: Sequence[str], number: int, whose: str | None) -> None:
-        """A run is given ``words``. An error when the one with this ``number`` is among
-        them and a setting, ``whose``, was read from it: it can't be both."""
-        found = self._words()[0][number - 1 : number]
-        # The very one, and not one that reads alike: the main function may name a
-        # command that somebody has typed too. Of one letter, all are the same.
-        theirs = [each for each in found if any(each is word for word in words)]
-        if whose and any(len(each) > 1 for each in theirs):
-            raise _both(number, whose)
-        self._handed += theirs
+    def hand_over(self, words: Sequence[str]) -> None:
+        """A run is given ``words``. An error when one of them is a setting that was
+        read already: it can't be both."""
+        if not self.words:
+            return
+        self.runs += words
+        for number, found, whose in self._read:
+            # Of one letter, all are the same.
+            if any(len(each) > 1 for each in _shared(found, words)):
+                raise _both(number, whose)
+
+
+def _shared(found: Sequence[str], words: Sequence[str]) -> list[str]:
+    """Those of ``found`` that are in ``words``. The very one, and not one that reads
+    alike: the main function may name a command that somebody has typed too."""
+    return [each for each in found if any(each is word for word in words)]
 
 
 def _both(number: int, whose: str) -> Miswired:

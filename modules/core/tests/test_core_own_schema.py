@@ -16,12 +16,13 @@ pytestmark = pytest.mark.unit
 
 OWN = """
 from kubed.core import ConfigService
-class Mine(ConfigService):
+from kubed.core.settings.service import KubedConfig
+class Mine(KubedConfig):
     def schema(self): return {**super().schema(), "title": "Mine"}
     @command
     def check(self): return "checked"
-@provide
-def mine(box: Container) -> ConfigService: return Mine(box)
+@provide(symbol=ConfigService)
+class Its(Mine): ...
 """
 
 

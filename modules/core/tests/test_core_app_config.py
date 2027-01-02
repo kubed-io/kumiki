@@ -49,7 +49,7 @@ async def breakfast(): RAN.append("breakfast")
 
 @command
 async def dinner(config: ConfigService, server: ServerConfig):
-    RAN.append(("dinner", await config.get("server") is server))
+    RAN.append(("dinner", config.get("server") is server))
 
 
 @command
@@ -159,12 +159,19 @@ def test_within_a_command_that_is_not_async(shop):
     assert shop.module.RAN == [9, {}]
 
 
-def test_a_reference_is_followed_for_the_main_function(shop, written):
-    source = "from pydantic import SecretStr\nfrom kubed.core import setting\n"
-    written.load(
-        "shop.more", f'{source}setting("secret", SecretStr, default=SecretStr("x"))'
-    )
+def test_a_reference_is_there_for_the_main_function_once_it_was_resolved(shop, written):
+    source = """
+from pydantic import SecretStr
+from kubed.core import ConfigService, command, setting
+setting("secret", SecretStr, default=SecretStr("x"))
+@command
+async def fetch(config: ConfigService): await config.resolve("secret")
+"""
+    written.load("shop.more", source)
     app = shop(SECRET="op://v/a")
+    with pytest.raises(Missing, match=r"await config.resolve\('secret'\) first"):
+        _ = app.config.secret
+    assert app.run("fetch") == 0
     assert app.config.secret.get_secret_value() == "from op://v/a"
     assert app.config.secret is app.config.secret
     assert shop.module.READ == ["op://v/a"]
@@ -202,12 +209,12 @@ def test_an_app_can_have_a_service_of_its_own(shop, written):
         from kubed.core import ConfigService, provide
 
         class Mine(ConfigService):
-            async def get(self, path):
+            def get(self, path):
                 return "mine " + path
 
         @provide
-        def own(box: __import__("kubed.core").core.Container) -> ConfigService:
-            return Mine(box)
+        def own() -> ConfigService:
+            return Mine()
         """,
     )
     assert shop().config.entrypoint == "mine entrypoint"
@@ -218,4 +225,4 @@ async def test_the_service_lists_and_reads_none(shop):
     service = await app.container.get(ConfigService)
     assert "server" in service.names()
     assert not [s for s in app.container.built if "Setting" in str(s)]
-    assert await service.get("server.port") == service.get_now("server.port") == 8080
+    assert await service.resolve("server.port") == service.get("server.port") == 8080

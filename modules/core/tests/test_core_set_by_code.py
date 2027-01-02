@@ -11,7 +11,7 @@ import pytest
 from app_ends import OURS, again
 from test_core_keys import HEAD, PAGE, RABBIT, make, nothing_set, value
 
-from kubed.core import App, ConfigService, Label, Setting
+from kubed.core import App, ConfigService, Label, Setting, setting
 from kubed.core.errors import Misconfigured, Missing, Miswired, TooLate
 
 pytestmark = pytest.mark.unit
@@ -260,12 +260,12 @@ async def test_a_new_name_is_a_key_that_code_alone_sets(make, monkeypatch, tmp_p
     config.set("greeting", "hi")
     config.set("greeting", "hello")
     assert "greeting" in config.names()
-    assert await config.get("greeting") == config.get_now("greeting") == "hello"
+    assert await config.resolve("greeting") == config.get("greeting") == "hello"
     assert await app.container.call(module.greet) == "hello"
     with pytest.raises(TooLate):
         config.set("greeting", "late")
     assert app.config.greeting == "hello"
-    assert await config.get("server.port") == 80
+    assert await config.resolve("server.port") == 80
     assert config.unknown.file == ("greeting",)
 
 
@@ -287,9 +287,10 @@ def test_a_key_that_one_app_declares_while_it_runs(make, monkeypatch):
         SOURCE
         + """
 @before("it")
-def declare(config: ConfigService): config.register("sizes", list[int], [1], env="ALL_SIZES")
+def declare(config: ConfigService):
+    config.register(setting("sizes", list[int], default=[1], env="ALL_SIZES"))
 @command
-def it(box: Container, config: ConfigService): return config.get_now("sizes")
+def it(box: Container, config: ConfigService): return config.get("sizes")
 """
     )
     other = again(app)
@@ -303,17 +304,17 @@ def it(box: Container, config: ConfigService): return config.get_now("sizes")
 
 async def test_it_is_as_one_at_the_top_of_a_file(app, monkeypatch):
     config = await app.container.get(ConfigService)
-    config.register("region", str, doc="Where.", file=False)
+    config.register(setting("region", str, doc="Where.", file=False))
     with pytest.raises(Misconfigured, match=r"region isn't set: REGION or --region"):
-        await config.get("region")
+        config.get("region")
     assert "region" not in config.schema()["properties"]
     monkeypatch.setenv("REGION", "north")
     assert await app.container.get(Setting[str], "region") == "north"
     with pytest.raises(Exception, match="asks for int"):
         await app.container.get(Setting[int], "region")
-    for name, kind in (("path", TypeError), ("help", ValueError), ("a.b", ValueError)):
+    for name, kind in (("path", TypeError), ("help", ValueError), ("a b", ValueError)):
         with pytest.raises(kind):
-            config.register(name, str, "")
+            config.register(setting(name, str, default=""))
 
 
 def test_registering_one_that_is_there(app):
@@ -321,28 +322,28 @@ def test_registering_one_that_is_there(app):
     with pytest.raises(
         Missing, match="the app registers the setting 'description' twice"
     ):
-        config.register("description", int, 1)
+        config.register(setting("description", int, default=1))
     assert app.config.description == "nothing yet"
     with pytest.raises(TooLate, match="so another one can't be registered"):
-        config.register("description", int, 1)
+        config.register(setting("description", int, default=1))
 
 
 def test_the_apps_goes_before_a_modules(make):
     app, _ = make(SOURCE, plug=RABBIT)
-    app._the_config().register("rabbitmq", str, "mine")
+    app.config.register(setting("rabbitmq", str, default="mine"))
     assert app.config.rabbitmq == "mine"
 
 
 def test_what_was_set_first_is_checked_then(app):
     config = app._the_config()
     config.set("size", "5")
-    config.register("size", int, 1)
+    config.register(setting("size", int, default=1))
     assert app.config.size == 5
     config.set("other", "s3cret")
     with pytest.raises(
         Misconfigured, match=r"other \(code\): Input should be a valid int"
     ):
-        config.register("other", int, 1)
+        config.register(setting("other", int, default=1))
     assert app.config.other == "s3cret"
 
 
@@ -350,15 +351,22 @@ def test_its_flag_may_be_among_what_the_app_was_started_with(make):
     make(SOURCE)
     app = App("acme", file="acme.main", autoload=False, args=["--region", "north"])
     assert app.config.server.port == 80
-    app._the_config().register("region", str, "")
+    app.config.register(setting("region", str, default=""))
     assert app.config.region == "north"
 
 
-def test_key_within_a_function_says_what_to_use():
-    from kubed.core import setting
+def test_one_made_in_a_function_is_nowhere_by_itself(app):
+    region = setting("region", str, default="north")
+    assert "region" not in app.config.names()
 
-    with pytest.raises(TypeError, match=r"There it is config.register\(...\)"):
-        setting("x", str)
+    def ask(region):
+        return region
+
+    ask.__annotations__ = {"region": region}
+    with pytest.raises(Missing, match="there is no setting 'region' here"):
+        app._the_runner().run(app.container.call(ask))
+    app.config.register(region)
+    assert app._the_runner().run(app.container.call(ask)) == "north"
 
 
 # --- What needs logic of its own -----------------------------------------------------------
@@ -385,7 +393,7 @@ def asks(rabbitmq: Setting[dict], date: Setting[str]): return f"{rabbitmq} {date
     assert app.run("asks") == 0
     assert app.config.rabbitmq == {"port": 80}
     assert app.config["rabbitmq.port"] == 80
-    assert app.config.date == app._the_config().get_now("date") == "today"
+    assert app.config.date == app._the_config().get("date") == "today"
 
     late = again(app)
     with pytest.raises(Miswired, match=r"given whole by acme\.main\.mine"):
@@ -413,10 +421,7 @@ def whole(config: ConfigService): ...
         app = App(
             "acme", file="acme.main", autoload=False, args=["--flag", "x", "--no"]
         )
-        app.run("idle")
-        app.run("show")
-        _ = app.config
-        assert module.SEEN == []
+        assert module.SEEN == []  # and it is made when a flag or a setting is for it
         for _ in range(2):
             use(app)
             _ = app.config.server

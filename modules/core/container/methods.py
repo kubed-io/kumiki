@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..errors import KubedError
 from ..registry import registry
+from ..registry.givers import Giver
 from ..registry.marks import Mark, marked
 from ..registry.registry import Classifier, load_of, read_of
 from ..registry.running import Command
@@ -24,9 +25,9 @@ if TYPE_CHECKING:
     from .meanings import Meanings
 
 
-class Methods:
+class Methods(Giver):
     def __init__(self, meanings: Meanings) -> None:
-        self.meanings = meanings
+        super().__init__(meanings)
         self._state: Any = None
         self._there: list[tuple[type, Classifier]] = []
         # Each is made once, since what is built is told by what it was built from.
@@ -35,7 +36,7 @@ class Methods:
     def changed(self) -> None:
         self._state = None
 
-    def of(self, bare: Any) -> list[Classifier]:
+    def of(self, bare: Any, found: list[Classifier]) -> list[Classifier]:
         """What the methods give that is of the type ``bare``."""
         if bare not in registry.KINDS:
             return []  # as for every need of an app that has none

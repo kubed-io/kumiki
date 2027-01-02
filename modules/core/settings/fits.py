@@ -5,7 +5,7 @@ from __future__ import annotations
 import typing
 from typing import Any, TypeVar
 
-from ..registry.symbols import is_union, type_of
+from ..registry.symbols import bare_of, is_union
 from .secret import SecretStr
 
 
@@ -40,17 +40,7 @@ def fits(has: Any, wanted: Any) -> bool:
 
 def _bare(kind: Any) -> Any:
     """The type under any ``Annotated``, ``NewType`` and alias around it."""
-    while True:
-        if hasattr(kind, "__metadata__"):
-            kind = type_of(kind)
-        elif hasattr(kind, "__supertype__"):
-            kind = kind.__supertype__
-        elif hasattr(kind, "__value__") and not isinstance(kind, type):
-            kind = kind.__value__
-        else:
-            break
-    if kind is None:
-        return type(None)
+    kind = bare_of(kind)
     # Pydantic's own, and the one that stands for it, are the same.
     theirs = (getattr(kind, "__module__", ""), getattr(kind, "__name__", ""))
     return SecretStr if theirs == ("pydantic.types", "SecretStr") else kind
