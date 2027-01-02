@@ -270,6 +270,7 @@ def test_what_fits(has, wanted, good):
         ("setting('path', str)", "its default name would be PATH"),
         ("setting('version', str)", "--version is the app's own"),
         ("setting('help', str)", "--help is the app's own"),
+        ("setting('host', str, arg='-h --host')", "-h --host is the app's own"),
         ("setting(3)", "takes a name, a class or a function"),
         ("def f(): setting('a', str)\nf()", "and is in f. There it is config.register"),
         (

@@ -124,7 +124,7 @@ def test_a_line_runs_whatever_the_command_is_made_of(said, line, printed):
 @pytest.mark.parametrize(
     ("line", "why"),
     [
-        ("", "there is no command ''"),
+        ("", "no command was given: it has "),
         (
             "nope",
             "there is no command 'nope': it has schema, validate, service, status",

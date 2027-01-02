@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import enum
 import inspect
+import json
 import typing
 from collections.abc import Iterable, Iterator, Sequence
 from typing import Annotated, Any
@@ -158,8 +159,17 @@ def _row(each: Input) -> tuple[str, str]:
     if each.default is inspect.Parameter.empty:
         notes.append("required")
     elif not (isinstance(each.default, bool) or each.default in _NOTHING):
-        notes.append(f"default {getattr(each.default, 'value', each.default)}")
+        notes.append(f"default {_typed(each.default)}")
     return name, " ".join([each.doc, f"[{', '.join(notes)}]" if notes else ""]).strip()
+
+
+def _typed(value: Any) -> str:
+    """A default, as an env var would have it: of several values, JSON."""
+    if isinstance(value, set | frozenset):
+        value = sorted(value, key=str)
+    if isinstance(value, list | tuple | dict):
+        return json.dumps(value, default=str)
+    return str(getattr(value, "value", value))
 
 
 _NOTHING = (None, "", [], (), {}, set(), frozenset())
@@ -171,7 +181,7 @@ def _kind(shape: Any) -> str:
         return "|".join(map(str, typing.get_args(shape)))
     if inspect.isclass(shape) and issubclass(shape, enum.Enum):
         return "|".join(str(each.value) for each in shape)
-    if typing.get_origin(shape) in (list, tuple, set):
+    if (typing.get_origin(shape) or shape) in (list, tuple, set, frozenset):
         return f"{_kind(next(iter(typing.get_args(shape)), str))}..."
     if hasattr(shape, "get_secret_value"):
         return "SECRET"

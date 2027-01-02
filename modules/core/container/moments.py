@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from typing import Any
 
 from ..leaving import uncancelled
+from ..run import Run
 from .container import Container
 
 log = logging.getLogger("kubed.core")
@@ -21,21 +23,26 @@ async def between(
 ) -> Any:
     """What ``doing`` gives, between the two moments. Its error is the one that is
     raised, whatever a hook adds to it. What was cancelled has ended too, and that is
-    its error. The hooks after it run as if it hadn't been."""
+    its error. The hooks after it run as if it hadn't been, and when the app is told to
+    stop while they run, that cuts none of them off."""
+    run = container.values.get(Run)
     try:
-        await container.tell(starting)
-        result = await doing()
+        with run.ends(False) if run else nullcontext():
+            await container.tell(starting)
+            result = await doing()
     except (Exception, SystemExit, asyncio.CancelledError) as error:
         uncancelled()
         left_well = isinstance(error, SystemExit) and not error.code
         try:
-            await container.tell(ended() if left_well else ended(error))
+            with run.ends(True) if run else nullcontext():
+                await container.tell(ended() if left_well else ended(error))
         except asyncio.CancelledError:
             pass  # a hook was cut off, and each was called
         except BaseException as other:  # noqa: BLE001 - the first is raised
             also(other)
         raise
-    await container.tell(ended())
+    with run.ends(True) if run else nullcontext():
+        await container.tell(ended())
     return result
 
 

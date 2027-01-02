@@ -182,7 +182,7 @@ def test_a_signal_in_a_hook_before_lets_the_command_not_begin(told):
     assert said == ["first", "CancelledError", "143"]
 
 
-def test_a_signal_in_a_hook_after_ends_that_one_and_the_rest_are_called(told):
+def test_a_signal_in_a_hook_after_cuts_nothing_off(told):
     source = """
     @command
     def go(): ...
@@ -191,19 +191,69 @@ def test_a_signal_in_a_hook_after_ends_that_one_and_the_rest_are_called(told):
     @after()
     async def one():
         say("one")
-        try: await asyncio.sleep(60)
-        finally: say("cut")
+        await asyncio.sleep(0.3)
+        say("whole")
     @after()
     async def two(at: CommandEnded): await asyncio.sleep(0.05); say(how(at))
     """
     said, _ = told(source, "go", one=signal.SIGTERM)
-    assert said == ["one", "cut", "NoneType", "143"]
+    assert said == ["one", "whole", "NoneType", "0"]
     main = """
     try: App("acme", version="1").run("bad")
     except Unavailable as error: say(error)
     """
     said, _ = told(source, main=main, one=signal.SIGTERM)
-    assert said == ["one", "cut", "Unavailable", "no"]
+    assert said == ["one", "whole", "Unavailable", "no"]
+
+
+def test_what_a_hook_after_it_begins_can_be_told(told):
+    source = """
+    @command
+    def go(): ...
+    @command
+    async def hold(): say("up"); await asyncio.sleep(60)
+    @after(go)
+    async def one(hold: Command):
+        try: await hold()
+        except asyncio.CancelledError: say("told")
+    @after("waits")
+    async def two(run: Run):
+        await run.hold(up)
+        say("held")
+    async def up(): say("up"); await asyncio.sleep(60)
+    @command
+    def waits(): ...
+    """
+    assert told(source, "go", up=signal.SIGTERM)[0] == ["up", "told", "0"]
+    assert told(source, "waits", up=signal.SIGTERM)[0][:2] == ["up", "held"]
+    source += """
+    @after("short")
+    async def three(): say("three"); await asyncio.sleep(0.3); say("whole")
+    @command
+    def short(): ...
+    @command
+    async def long(short: Command):
+        await short()
+        await asyncio.sleep(60)
+    """
+    said, _ = told(source, "long", three=signal.SIGTERM)
+    assert said == ["three", "whole", "143"]
+
+
+def test_a_stop_waits_for_no_hook_of_another_task(told):
+    source = """
+    @command
+    def asked(): ...
+    @after(asked)
+    async def slow():
+        say("slow")
+        try: await asyncio.sleep(60)
+        finally: say("cut")
+    @command
+    async def serves(asked: Command):
+        async with asyncio.TaskGroup() as group: group.create_task(asked())
+    """
+    assert told(source, "serves", slow=signal.SIGTERM)[0] == ["slow", "cut", "143"]
 
 
 @pytest.mark.parametrize(
@@ -243,7 +293,6 @@ def test_two_signals_at_the_same_moment_are_two(told, runs):
         say("sent")
         signal.pthread_sigmask(signal.SIG_UNBLOCK, both)
         {runs}
-        say("never")
     """
     said, code = told(source, "go")
     assert said == ["sent"]

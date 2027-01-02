@@ -160,6 +160,30 @@ def test_each_kind_of_input(helped):
     assert "code" not in said  # nobody can type that one
 
 
+def test_one_letter_is_enough(helped):
+    assert helped("-h") == helped("--help")
+    assert helped("ecs service update-image -h") == helped(
+        "ecs service update-image --help"
+    )
+
+
+def test_one_letter_is_no_commands_own(helped):
+    source = "@command\ndef other(host: Annotated[str, Field(arg='-h --host')]): ..."
+    with pytest.raises(KubedError, match="host has arg='-h --host', and -h is the app"):
+        helped("other", source)
+
+
+def test_a_default_of_several_is_written_as_json(helped):
+    source = """
+from kubed.core import setting
+setting("days", default=frozenset({"tue", "mon"}))
+setting("ports", default=[80, 443])
+"""
+    _, said = helped("--help", source)
+    assert '--days TEXT...      [env DAYS, default ["mon", "tue"]]' in said
+    assert "--ports TEXT...     [env PORTS, default [80, 443]]" in said
+
+
 def test_after_two_dashes_it_is_a_value(helped, written):
     module = written.load(
         "shop.main",

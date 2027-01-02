@@ -65,6 +65,10 @@ def input_of(parameter: inspect.Parameter) -> Input | None:
                 f"{parameter.name} has arg={arg!r}, which is for a setting. A "
                 'command\'s words go by its parameters, each with arg="name"'
             )
+        if taken := [each for each in arg.split() if each in HELP]:
+            raise Miswired(
+                f"{parameter.name} has arg={arg!r}, and {taken[0]} is the app's own"
+            )
         default = parameter.default
         if default is _EMPTY and not getattr(extra, "is_required", lambda: True)():
             default = extra.get_default(call_default_factory=True)
@@ -242,6 +246,9 @@ def without_values(words: Iterable[str]) -> str:
         elif not after:
             said.append(word)
     return " ".join(said)
+
+
+HELP = ("--help", "-h")  # asks what there is, wherever it is on the line
 
 
 def is_flag(word: str) -> bool:

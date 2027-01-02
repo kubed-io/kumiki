@@ -290,7 +290,7 @@ def check_how(whose: str, how: Mapping[str, Any]) -> None:
                 f"{whose}: arg={arg!r} is neither a flag, such as '--host' or "
                 "'-H --host', nor the number of a word, where the first is 1"
             )
-        if not number and flags_of(str(arg))[1] in ("--help", "--version"):
+        if not number and {*flags_of(str(arg))} & {"-h", "--help", "--version"}:
             raise ValueError(
                 f"{whose}: the flag {arg} is the app's own: state another with arg="
             )

@@ -55,7 +55,7 @@ from .logs import section  # noqa: F401 - the core's own setting
 from .modules import Modules
 from .registry import registry
 from .registry.given import AppArguments
-from .registry.inputs import Arguments, without_values
+from .registry.inputs import HELP, Arguments, without_values
 from .registry.module import KubedModule
 from .registry.running import (
     Command,
@@ -173,18 +173,18 @@ class App:
         is ``given`` goes before the command line, an env var and a default. A flag of a
         setting counts from the app's own ``args`` too, after those in ``words``.
 
-        With ``--help`` anywhere in it, nothing is run, and what the words lead to is
-        explained. When the app was started with it, and it isn't in ``words``, what the
-        app can be started with is. ``--version`` in place of a command prints the app's
-        version alone.
+        With ``--help`` or ``-h`` anywhere in it, nothing is run, and what the words
+        lead to is explained. When the app was started with it, and it isn't in
+        ``words``, what the app can be started with is. ``--version`` in place of a
+        command prints the app's version alone.
         """
         if words[:1] == ("--version",):
             print(self.name, self.version)
             return Exit.OK
         flags = words[: words.index("--")] if "--" in words else words
-        if "--help" in flags:
+        if any(each in HELP for each in flags):
             self._load_modules()
-            left = [each for each in flags if each != "--help"]
+            left = [each for each in flags if each not in HELP]
             return self._until_stopped(lambda: self._helping(left))
         if self._args.help and self._explains(words):
             return Exit.OK
@@ -383,8 +383,11 @@ class App:
         APP.set(self)
         told = asyncio.create_task(run.told_to_stop())
         running = asyncio.create_task(held(what()))
+        run.runs_in(running)
         try:
             await asyncio.wait({told, running}, return_when=asyncio.FIRST_COMPLETED)
+            if not run.cancelled:
+                await run.until_it_can_be_cut(running)
         except asyncio.CancelledError as cancelled:  # the loop itself is ending
             run.stop(cancelled)
         told.cancel()
@@ -432,7 +435,8 @@ class App:
                 said = without_values([name])
                 from .container.forgotten import forgotten
 
-                said = f"there is no command {said!r}: it has {has}"
+                no = f"there is no command {said!r}" if name else "no command was given"
+                said = f"{no}: it has {has}"
                 raise Missing(". ".join(filter(None, (said, forgotten(box.meanings)))))
         box.values[Arguments] = line
         try:

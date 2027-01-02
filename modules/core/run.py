@@ -67,6 +67,9 @@ class Run:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._event = asyncio.Event()
         self._breaks = False
+        self._task: asyncio.Task[Any] | None = None  # that the command runs in
+        self._ends = False  # what runs in it is the end of something
+        self._goes_on: asyncio.Future[None] | None = None  # that it isn't any more
         self._wakes: tuple[socket.socket, socket.socket] | None = None
 
     @contextmanager
@@ -86,6 +89,37 @@ class Run:
         self._let_signals_wake(self._loop)
         if not self.told:
             await self._event.wait()
+
+    async def until_it_can_be_cut(self, task: asyncio.Task[Any]) -> None:
+        """Until what runs in ``task`` is no ending, or is over. An ending has nothing
+        to be told: it does already what it would be told to."""
+        while self._ends and not task.done():
+            self._goes_on = asyncio.get_running_loop().create_future()
+            waits = {task, self._goes_on}
+            await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+
+    def runs_in(self, task: asyncio.Task[Any]) -> None:
+        self._task = task
+
+    @contextmanager
+    def ends(self, ends: bool) -> Iterator[None]:
+        """Whether what runs in this is the end of something, as a hook after a command
+        is, and a command that such a hook calls isn't. What runs in another task than
+        the command, such as a request, is never cut by a stop of the app."""
+        if self._task is None or asyncio.current_task() is not self._task:
+            yield
+            return
+        before = self._ends
+        self._set_ends(ends)
+        try:
+            yield
+        finally:
+            self._set_ends(before)
+
+    def _set_ends(self, ends: bool) -> None:
+        self._ends = ends
+        if not ends and self._goes_on is not None and not self._goes_on.done():
+            self._goes_on.set_result(None)
 
     def _let_signals_wake(self, loop: asyncio.AbstractEventLoop) -> None:
         """A signal that comes just before the loop waits, or to another thread, doesn't
@@ -127,17 +161,18 @@ class Run:
         of this, and out of the run."""
         failed: Exception | None = None
         try:
-            await self.catch_up()
-            if self.cancelled:  # before it came to this
-                return
-            try:
-                await what()
-            except Exception as error:  # noqa: BLE001 - it comes out below
-                failed = error
-                self.stop(error, "an error ended it")
-            else:
-                self.stop(reason="what it served has ended")
-            await self.catch_up()
+            with self.ends(False):
+                await self.catch_up()
+                if self.cancelled:  # before it came to this
+                    return
+                try:
+                    await what()
+                except Exception as error:  # noqa: BLE001 - it comes out below
+                    failed = error
+                    self.stop(error, "an error ended it")
+                else:
+                    self.stop(reason="what it served has ended")
+                await self.catch_up()
         except asyncio.CancelledError:
             if not self.heard():  # somebody else's, such as a timeout around it
                 raise

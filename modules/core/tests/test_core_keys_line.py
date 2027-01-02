@@ -100,7 +100,7 @@ def test_a_keys_flag_may_stand_anywhere(said, line, printed):
         ("send bob --description", "--description: expected one argument"),
         ("--descripton x send bob", "no command '--descripton'"),
         ("send bob --debug=s3", "--debug"),
-        ("--debug", "no command ''"),
+        ("--debug", "no command was given"),
     ],
 )
 def test_a_mistyped_line_builds_nothing(make, line, why):

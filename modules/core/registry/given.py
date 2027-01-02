@@ -11,7 +11,7 @@ import weakref
 from collections.abc import Sequence
 
 from ..errors import Invalid, Miswired
-from .inputs import Arguments, is_flag, without_values
+from .inputs import HELP, Arguments, is_flag, without_values
 
 
 class AppArguments(Arguments):
@@ -19,8 +19,9 @@ class AppArguments(Arguments):
 
     def __init__(self, words: Sequence[str] = ()) -> None:
         super().__init__(words)
-        self.help = "--help" in self.left  # which no setting and no word is
-        self.left = [each for each in self.left if each != "--help"]
+        # No setting and no word is one of these.
+        self.help = any(each in HELP for each in self.left)
+        self.left = [each for each in self.left if each not in HELP]
         self.told = False  # of what nothing takes
         self.at_the_end: weakref.finalize[..., AppArguments] | None = None  # the same
         # The words that a run was given too. They are the run's then, and no setting's.
