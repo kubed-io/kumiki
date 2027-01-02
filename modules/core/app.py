@@ -36,7 +36,6 @@ from importlib import import_module, metadata
 from typing import Any, TypeVar
 
 from . import principal, serving  # noqa: F401 - what the core brings is there
-from .configured import has_own, take_out
 from .container.container import Container
 from .container.moments import also
 from .container.plain import package_of
@@ -51,11 +50,11 @@ from .errors import (
 )
 from .interfaces import ConfigService, Worker
 from .leaving import held
-from .logs import section  # noqa: F401 - the core's own setting
+from .logs import section
 from .modules import Modules
 from .registry import registry
 from .registry.given import AppArguments
-from .registry.inputs import HELP, Arguments, without_values
+from .registry.inputs import HELP, Arguments, is_flag, without_values
 from .registry.module import KubedModule
 from .registry.running import (
     Command,
@@ -193,9 +192,8 @@ class App:
         from .usage import usage_of_the_app
 
         self._load_modules()
-        if has_own(self.container, "parse_known"):
-            self._the_config().parse_known()
-        if self._args.spare:
+        self._the_config().parse_known()
+        if not is_flag((self._args.unused() or ["-x"])[0]):
             return False
         if not self._explained:
             self._explained = True
@@ -236,12 +234,13 @@ class App:
         return self._the_runner().run(found, context=copy_context())
 
     def _get_ready(self, flags: tuple[str, ...]) -> None:
-        from .logs.setup import set_up, set_up_again  # which ``--help`` doesn't need
+        # Which ``--help`` doesn't need.
+        from .logs.setup import set_up
 
-        line = Arguments(flags)
-        set_up(self.container, line)
+        if not self._is_ready:  # the modules can log too
+            set_up(self.container, section.before(self.container))
         self._load_modules()
-        set_up_again(self.container, line)
+        set_up(self.container, section.after(self.container, Arguments(flags)))
         self._is_ready = True
 
     def _load_modules(self) -> None:
@@ -414,7 +413,8 @@ class App:
     async def _running(self, words: tuple[str, ...], given: dict[str, Any]) -> int:
         box, failed = self.container, None
         line = Arguments(words)
-        await take_out(box, line)  # before the command's name, where a flag may stand
+        # A flag of a setting may stand before the command's name.
+        (await box.resolve(ConfigService)).take(line)
         self._args.hand_over(line.words)
         names = list(dict.fromkeys(n.partition(" ")[0] for n in box.names(Command)))
         name = line.left.pop(0) if line.left else line.word()

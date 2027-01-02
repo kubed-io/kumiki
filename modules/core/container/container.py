@@ -182,6 +182,7 @@ class _Kept:
     def _keep(self, value: Any) -> None:
         del self.keeper.building[self.key]
         self.keeper.meanings.built[self.key] = self.meaning
+        _bind(value, self.keeper)
         # A thread in build_now may have been first: everyone gets that one (RULE-5).
         self.ready.set_result(self.keeper.built.setdefault(self.key, value))
 
@@ -278,6 +279,12 @@ class _Giving:
         return self.value
 
 
+def _bind(thing: Any, keeper: _Keeper) -> None:
+    """Says to ``thing`` which container has it, if it asks for that."""
+    if isinstance(keeper, Container) and hasattr(type(thing), "__kubed_bind__"):
+        thing.__kubed_bind__(keeper)
+
+
 async def _made(factory: Any, kwargs: dict[str, Any]) -> Any:
     made = make(factory, kwargs)
     return await made if inspect.isawaitable(made) else made
@@ -334,6 +341,7 @@ class Container(_Keeper):
             value = owner.kept(symbol, value)
         self.recipes.pop(symbol, None)
         self.values[symbol] = value
+        _bind(value, self)
         self.meanings.changed()
 
     def _replaceable(self, key: Any) -> Any:
@@ -818,7 +826,9 @@ class Container(_Keeper):
             except Exception as error:
                 _mark(error, name_of(key), shared=True)
                 raise
-            return self.built.setdefault(key, self._made_now(key, made))
+            made = self.built.setdefault(key, self._made_now(key, made))
+            _bind(made, self)
+            return made
 
     def _made_now(self, key: Any, made: Any) -> Any:
         """``made``, refused when it has to be awaited."""

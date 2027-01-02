@@ -69,23 +69,14 @@ class AppArguments(Arguments):
         """The word with this ``number`` is a setting's, or all from there on."""
         self._places[number] = many
 
-    def _of_a_setting(self, number: int) -> bool:
-        return any(
-            number == at or (many and number > at) for at, many in self._places.items()
-        )
-
-    @property
-    def spare(self) -> list[str]:
-        """The words that are no setting's."""
-        words = enumerate(self._words()[0], 1)
-        return [each for number, each in words if not self._of_a_setting(number)]
-
     def unused(self) -> list[str]:
         """What is left: no setting has taken it, and no run was given it."""
         sure, theirs = len(self._words()[0]), [*self.runs]
         found = []
         for number, each in enumerate([*self.left, *self._literal], 1):
-            if number <= sure and self._of_a_setting(number):
+            places = self._places.items()
+            its = (at == number or (many and at < number) for at, many in places)
+            if number <= sure and any(its):
                 continue
             if each in theirs:
                 theirs.remove(each)

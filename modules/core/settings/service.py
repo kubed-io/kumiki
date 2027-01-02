@@ -6,23 +6,22 @@ from __future__ import annotations
 import os
 import re
 import threading
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from ..errors import Invalid, Misconfigured, SetupError, TooLate
 from ..interfaces.config import ConfigService
 from ..interfaces.setting import Setting
 from ..registry.given import AppArguments
-from ..registry.inputs import Arguments, Input
+from ..registry.inputs import Arguments, Input, flag_of, is_flag
 from ..registry.registry import provide
 from ..registry.running import command
 from ..run import Run
-from .bound import in_a_line
 from .by_code import ByCode
 from .declared import Bound, declared_of, of, symbol
 from .places import CONFIG_FILE, CONFIG_FLAG, FILE, Places
-from .reading import Given, read
+from .reading import in_a_line, read
 from .there import get_later
-from .unknown import Unknown
 
 if TYPE_CHECKING:
     from kubed.config import ConfigFile
@@ -30,6 +29,34 @@ if TYPE_CHECKING:
     from ..container import Container as THE_CONTAINER
 else:
     from ..registry.registry import THE_CONTAINER
+
+
+@dataclass(frozen=True, repr=False)
+class Unknown:
+    """What no setting has taken so far. It is false when there is nothing. As a text it
+    has no value of the line, since that can be a secret."""
+
+    args: tuple[str, ...] = ()
+    """The words that the app was started with, but for those of a setting and those
+    that a command was given."""
+    file: tuple[str, ...] = ()
+    """The names at the top of the config file that no setting of it has."""
+    code: tuple[str, ...] = ()
+    """Where code says something again of a setting that isn't there."""
+
+    def __bool__(self) -> bool:
+        return bool(self.args or self.file or self.code)
+
+    def __str__(self) -> str:
+        flags = dict.fromkeys(flag_of(each) for each in self.args if is_flag(each))
+        said = [", ".join(flags)] if flags else []
+        if self.args and not flags:
+            said = [f"{len(self.args)} of the words that the app was started with"]
+        if self.file:
+            said.append(f"{', '.join(map(repr, self.file))} in the config file")
+        return "; ".join([*said, *self.code])
+
+    __repr__ = __str__
 
 
 @provide(symbol=ConfigService)
@@ -42,10 +69,9 @@ class KubedConfig(ConfigService):
     """
 
     def __init__(self, container: THE_CONTAINER) -> None:
-        super().__init__(container)  # type: ignore[call-arg]
         self._container = container
         self._settings = of(container)
-        self._places = Places(self._settings)
+        self._its_places: tuple[Any, Any] = (None, None)
         self._by_code = ByCode(self._settings)
         self._given = container.values.get(AppArguments) or AppArguments()
         self._with: dict[str, Any] = {}  # the text of each flag, when it was read
@@ -55,13 +81,11 @@ class KubedConfig(ConfigService):
         self._parsed = False
         self._lock = threading.RLock()
 
-    def __copy__(self) -> KubedConfig:
-        """One that knows what this one does, and takes nothing away from it."""
-        found = type(self).__new__(type(self))
-        vars(found).update(vars(self))
-        found._given, found._in_file = self._given.less({}), {*self._in_file}
-        found._with = {**self._with}
-        return found
+    @property
+    def _places(self) -> Places:
+        if self._its_places[0] is not (now := self._settings.there()):
+            self._its_places = now, Places(self._settings)
+        return self._its_places[1]
 
     # -- the values --------------------------------------------------------------------
 
@@ -145,11 +169,11 @@ class KubedConfig(ConfigService):
         there are by now. Once a module was loaded, it can be called again.
 
         No value is checked, and no secret is got."""
-        there = self._places.there()
+        places = self._places
         with self._lock:
             self._the_file()
-            self._given.lift(there.owned)
-            for number, names in there.words.items():
+            self._given.lift(places.owned)
+            for number, names in places.words.items():
                 self._given.place(number, any(each.many for each in names.values()))
             closed = self._by_code.is_closed
             self._in_file.update(each for each in self.names() if not closed(each))
@@ -166,7 +190,8 @@ class KubedConfig(ConfigService):
             if config.unknown:
                 log.warning("unknown: %s", config.unknown)
         """
-        args, file = tuple(self._given.unused()), self._the_file()
+        file = self._the_file()  # whose flag is known then
+        args = tuple(self._given.unused())
         nobodys = tuple(self._settings.said_of_nothing())
         if file is None:
             return Unknown(args, (), nobodys)
@@ -183,8 +208,7 @@ class KubedConfig(ConfigService):
         return None if self._file is None else self._file.path
 
     def _the_file(self) -> ConfigFile | None:
-        """The config file, which is read once, or None. It is looked for without taking
-        its flag, which is as unknown as before until a setting is read."""
+        """The config file, which is read once, or None. Its flag is this one's own."""
         with self._lock:
             if not self._named:
                 path, self._named = self._path()
@@ -204,12 +228,10 @@ class KubedConfig(ConfigService):
     def _path(self) -> tuple[str, str]:
         """Where the file is, and what says so: the flag, or the env var that has the
         app's name in it, or else the one that all apps have."""
-        its, run = {CONFIG_FLAG: FILE}, self._container.values.get(Arguments)
-        if run is not None:
-            run.lift(its)
-        lines = filter(None, (run, self._given.less(its)))
-        for path in (each.settings.get(CONFIG_FLAG) for each in lines):
-            if path and path.strip():
+        run = self._container.values.get(Arguments)
+        for line in filter(None, (run, self._given)):
+            line.lift({CONFIG_FLAG: FILE})
+            if (path := line.settings.get(CONFIG_FLAG) or "").strip():
                 return path, CONFIG_FLAG
         app = self._container.values.get(Run)
         for name in [f"{_as_env(app.name)}_{CONFIG_FILE}"] if app else []:
@@ -233,7 +255,7 @@ class KubedConfig(ConfigService):
             elif one.word is not None:
                 many = one.kind == "repeated"
                 # Which word it is can only be told without the flags of all others.
-                line = given.less(self._places.there().owned)
+                line = given.less(self._places.owned)
                 found[one.word] = line.at(one.word, many, one.path)
                 given.place(one.word, many)
         return {name: text for name, text in found.items() if text is not None}
@@ -251,23 +273,21 @@ class KubedConfig(ConfigService):
         for each in filter(None, (each.arg for each in it.inputs)):
             self._with[each] = texts.get(each)
         code = self._by_code.given(it.declared)
-        given = Given(file, self._named, texts, code)
-        return read(self._container, it, given, needs, it.declared.made)
+        return read(self._container, it, needs, texts, code, file, self._named)
 
     def take(self, line: Arguments) -> None:
         """Takes the flags of every setting from ``line``, wherever they stand, for who
         is to read them. Another value for one that was read already is an error."""
         settings, places = self._settings, self._places
         self._by_code.keep_secrets()  # as the log forgets them between two runs
-        there = places.there()
         line.behind = self._on_the_apps_line
-        if line.owned is there.owned:  # and so there are no more since the last time
+        if line.owned is places.owned:  # and so there are no more since the last time
             return
-        line.owned = there.owned
-        for flag in line.lift(there.owned):
-            names = there.flags.get(flag, {})
-            for each in there.owned[flag].written:
-                places.one_owner(f"flag {each}", there.flags.get(each, {}))
+        line.owned = places.owned
+        for flag in line.lift(places.owned):
+            names = places.flags.get(flag, {})
+            for each in places.owned[flag].written:
+                places.one_owner(f"flag {each}", places.flags.get(each, {}))
             for name in names:
                 its = symbol(name)
                 if len(settings.there().settings[name]) > 1:
@@ -284,14 +304,14 @@ class KubedConfig(ConfigService):
     def _on_the_apps_line(self, flag: str) -> Any:
         """The text of a setting's flag that a command has too, which takes it."""
         with self._lock:
-            self._given.lift({flag: self._places.there().owned[flag]})
+            self._given.lift({flag: self._places.owned[flag]})
         return self._given.settings.get(flag)
 
     def inputs(self) -> list[Input]:
         """What the settings take. Reads none of them."""
-        there = self._places.there()
-        words = [each for n in sorted(there.words) for each in there.words[n].values()]
-        return [*words, *(each.input for each in there.owned.values())]
+        words = self._places.words
+        its = [each for n in sorted(words) for each in words[n].values()]
+        return [*its, *(each.input for each in self._places.owned.values())]
 
     def __setattr__(self, name: str, value: Any) -> None:
         if not name.startswith("_"):

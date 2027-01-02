@@ -15,10 +15,9 @@ from collections.abc import Iterable, Iterator, Sequence
 from contextlib import suppress
 from typing import Annotated, Any
 
-from .configured import has_own
 from .errors import SetupError
 from .interfaces.config import ConfigService
-from .registry.inputs import HELP, Arguments, Input
+from .registry.inputs import Arguments, Input
 from .registry.running import Command, made_by
 from .registry.symbols import Label
 
@@ -32,13 +31,10 @@ async def usage(
     for that command, and isn't looked at.
     """
     line, path, name = Arguments(list(words)), [], ""
-    names, config = container.names(Command), None
-    if has_own(container, "inputs", HELP):
-        config = await container.resolve(ConfigService)
+    names, config = container.names(Command), await container.resolve(ConfigService)
     while True:
-        if config is not None:  # wherever they stand. A command may have brought more
-            with suppress(SetupError):  # that is for who runs something
-                config.take(line)
+        with suppress(SetupError):  # that is for who runs something
+            config.take(line)  # wherever they stand. A command may have brought more
         if path:
             for _, inputs in path[-1].takes():
                 line.read(name, [each for each in inputs if each.flags])
@@ -57,7 +53,7 @@ async def usage(
         (", ".join(words), await _summary(container, full[words[0]]))
         for words in _once(container, full)
     ]
-    places, flags = _by_place(config.inputs() if config is not None else ())
+    places, flags = _by_place(config.inputs())
     return "\n".join(
         _said(program, name, path, commands, flags, [] if path else places)
     ), lost
@@ -67,11 +63,8 @@ def usage_of_the_app(container: Any, program: str, runs: Sequence[str]) -> str:
     """What an app can be started with whose main function says what is run: the words
     and flags of its settings, and no flag of a command. It is called with what ``runs``
     first, which says what the app does when no word of the line does."""
-    its: Iterable[Input] = ()
-    if has_own(container, "inputs", HELP):
-        its = container._now(ConfigService, (), None).inputs()
-    (places, flags), names = _by_place(its), container.names(Command)
-    path, commands = [], []
+    places, flags = _by_place(container._now(ConfigService, (), None).inputs())
+    names, path, commands = container.names(Command), [], []
     if places:  # one of them may be the name of a command
         every = {n: n for n in _next_words(names, "")}
         commands = [

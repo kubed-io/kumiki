@@ -136,11 +136,12 @@ class Command:
     ) -> None:
         """Reads all that it takes from the line, which keeps it for whoever is built,
         and an error when some of it is wrong or something is left."""
-        from ..configured import take_out
+        from ..interfaces.config import ConfigService
 
         box = self._container
         line = box.values.get(Arguments) or Arguments()
-        await take_out(box, line)  # a module that came since can have more
+        # A module that came since can have more.
+        (await box.resolve(ConfigService)).take(line)
         left = [each for each in parameters if each.name not in given]
         needs = [need_of(each.annotation)[0] for each in left]
         for who, inputs in box.meanings.takers(self._builds, needs):

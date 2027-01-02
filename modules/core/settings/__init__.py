@@ -6,8 +6,8 @@ what the container calls for one, and ``there.py`` which there are. That needs n
 pydantic, and nobody who reads them.
 
 Kumiki's own service is the rest, and nothing of the former knows of it: ``service.py``
-with ``places.py``, ``by_code.py``, ``reading.py``, ``bound.py``, ``model.py``,
-``again.py``, ``files.py`` and ``unknown.py``.
+with ``places.py``, ``by_code.py``, ``reading.py``, ``model.py``, ``again.py`` and
+``files.py``.
 """
 
 from __future__ import annotations

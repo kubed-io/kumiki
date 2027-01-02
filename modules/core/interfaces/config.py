@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar, overload
 
 from ..errors import Invalid, Missing, Miswired
 from .setting import Setting
-
-if not TYPE_CHECKING:
-    from ..registry.symbols import THE_CONTAINER
 
 T = TypeVar("T")
 
@@ -45,10 +41,9 @@ class ConfigService(Protocol):
 
     if not TYPE_CHECKING:  # or a class that doesn't extend this had to have it too
 
-        def __init__(self, container: THE_CONTAINER = None) -> None:
-            """The container has the settings. A service with an ``__init__`` of its own
-            hands it on for what it leaves to this: ``super().__init__(container)``."""
-            vars(self)["_box"] = container
+        def __kubed_bind__(self, container: Any) -> None:
+            """The container says that it has this one. The settings are there."""
+            vars(self)["_container"] = container
 
     @overload
     def get(self, path: type[T]) -> T: ...
@@ -59,7 +54,7 @@ class ConfigService(Protocol):
         wrong elsewhere in the config is no matter for it."""
         from ..settings.there import get_now
 
-        return get_now(_box(self, "get"), path)
+        return get_now(self._container, path)
 
     async def resolve(self, path: Any) -> Any:
         """The same for what may have to be waited for, such as a secret that is kept
@@ -68,7 +63,7 @@ class ConfigService(Protocol):
             return self.get(path)
         from ..settings.there import get_later
 
-        return await get_later(_box(self, "resolve"), path)
+        return await get_later(self._container, path)
 
     def parse_known(self) -> None:
         """Sorts out what is known by now of all that the app was given, so that less is
@@ -97,18 +92,18 @@ class ConfigService(Protocol):
 
     def set(self, path: str, value: Any) -> None:
         """Has code say what is at ``path``, before anybody has got it."""
-        raise Miswired(f"{_called(self)} takes no value from code: it has no set")
+        raise Miswired(f"{type(self).__qualname__} takes no value from code")
 
     def register(self, thing: Any) -> None:
         """One more setting, for this app alone: what ``setting(...)`` gives, or a class
         with ``@setting``."""
         from ..settings.declared import declared_of, of
 
-        of(box := _box(self, "register")).register(box, declared_of(thing))
+        of(self._container).register(self._container, declared_of(thing))
 
     def names(self) -> list[str]:
         """The settings that there are, each by the first name of its path."""
-        box = vars(self).get("_box")
+        box = vars(self).get("_container")
         return [] if box is None else box.names(Setting)
 
     def schema(self) -> dict[str, Any]:
@@ -131,26 +126,19 @@ class ConfigService(Protocol):
         """Only the framework calls this, once for each setting that somebody needs. It
         is the setting as the code describes it, and ``needs`` is what the constructors
         of its classes have injected. What this gives is the ``Setting``, or what gives
-        it once it is awaited. With None, ``resolve`` is asked for the value."""
+        it once it is awaited. With None, ``resolve`` is asked for
+        the value, and the code for what that doesn't have."""
         return None
 
     # -- the short ways to write ``get`` and ``set`` -----------------------------------
 
     def __getattr__(self, name: str) -> Any:
-        # As Python asks of any object, or as a method of it that has a name wrong:
-        # to get that would be to call the same method again, for ever.
-        if name.startswith("_") or sys._getframe(1).f_locals.get("self") is self:
-            raise AttributeError(f"{_called(self)} has no attribute {name!r}")
-        names = self.names()
-        if names and name not in names:
-            has = ", ".join(sorted(names))
+        if name.startswith("_"):  # as Python asks of any object
+            raise AttributeError(name)
+        if name not in (names := self.names()):
+            has = ", ".join(sorted(names)) or "none"
             raise NoSuchKey(f"there is no setting {name!r}: it has {has}")
-        try:
-            return self.get(name)
-        except LookupError as error:
-            if names:
-                raise
-            raise NoSuchKey(f"there is no setting {name!r}") from error
+        return self.get(name)
 
     @overload
     def __getitem__(self, path: type[T]) -> T: ...
@@ -164,17 +152,3 @@ class ConfigService(Protocol):
 
     def __dir__(self) -> Iterable[str]:
         return sorted({*super().__dir__(), *self.names()})
-
-
-def _box(service: Any, name: str) -> Any:
-    if (box := vars(service).get("_box")) is None:
-        called = _called(service)
-        raise Miswired(
-            f"{called} leaves {name} to ConfigService, which needs the container for "
-            f"it: super().__init__(container) in the __init__ of {called}"
-        )
-    return box
-
-
-def _called(service: Any) -> str:
-    return type(service).__qualname__

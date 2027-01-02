@@ -6,60 +6,105 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any
 
+from ..errors import Misconfigured, Miswired
+from ..interfaces.setting import Setting
 from ..registry.references import OWN, Reference, References
-from .bound import Known, in_a_line, key_of
-from .declared import Bound, done
+from .declared import Bound, Described, done
 from .definition import UNSAID
-from .make import Refused, default_of
+from .make import Refused, coded, taken_apart
 
 if TYPE_CHECKING:
-    from kubed.config import Found
+    from kubed.config import Found, Key, Merged
     from kubed.config.plain.parts import Part
 
     from ..container import Container
 
 
-class Given(NamedTuple):
-    """What its places have for one setting."""
+def key_of(it: Bound) -> Key:
+    """What reads the setting. It is made once, with the models of its classes."""
+    if it.key is None:
+        from .model import key_of
 
-    file: Any  # the config file, or None
-    named: str  # what that is named by
-    texts: Mapping[str | int, Any]  # of its flags and its words
-    code: Mapping[tuple[str, ...], Any]
-
-
-def read(box: Container, it: Bound, given: Given, needs: Any, asker: Any = None) -> Any:
-    """The ``Setting`` of ``it``, or what gives it once it is awaited: when something in
-    it is a reference that somebody in the container answers. ``needs`` is what the
-    constructors of its classes have injected, and ``asker`` is who needs that."""
-    about, anything = Known(box, it), given.texts or given.code or given.file
-    if not (anything or any(map(_in_the_environment, it.inputs))):
         try:
-            value = default_of(it.said, it.changes, needs, (it.name,))
+            it.key = key_of(it.name, it.said, it.changes)
+        except Miswired:
+            raise
+        except (TypeError, ValueError) as error:
+            raise Miswired(f"{error}. It is from {it.declared.place}") from None
+    return it.key
+
+
+class Known(Described):
+    """What is known of a setting that was read."""
+
+    def __init__(self, box: Container, it: Bound) -> None:
+        super().__init__(it)
+        self._box, self._it = box, it
+        self.merged: Merged | None = None  # when something in it was a reference
+
+    @property
+    def parts(self) -> list[Part]:
+        return self._it.parts
+
+    def schema(self) -> dict[str, Any]:
+        with in_a_line():
+            return key_of(self._it).schema()
+
+    async def check(self, setting: Setting[Any]) -> None:
+        with in_a_line():
+            key_of(self._it).set_by_code((), taken_apart(setting.value))
+
+    async def again(self, setting: Setting[Any]) -> None:
+        if self.merged is None:
+            return
+        from .again import ask_again
+
+        references = await self._box.resolve(References, (), type(setting))
+        await ask_again(setting, self, references)
+
+
+def read(
+    box: Container,
+    it: Bound,
+    needs: Any,
+    texts: Mapping[str | int, Any],
+    code: Mapping[tuple[str, ...], Any],
+    file: Any,
+    named: str,
+) -> Any:
+    """The ``Setting`` of ``it``, or what gives it once it is awaited: when something in
+    it is a reference that somebody in the container answers.
+
+    ``needs`` is what the constructors of its classes have injected, ``texts`` are those
+    of its flags and words, and ``named`` is what names the ``file``."""
+    about = Known(box, it)
+
+    def finish(make: Callable[[], Any], sources: Mapping[str, Any]) -> Any:
+        by = {p: s for p, s in sources.items() if s.kind != "default"}
+        try:
+            value = make()
         except Refused as error:
-            raise it.refused(error, {}) from None
-        if value is not UNSAID:  # and then nothing of it needed pydantic
-            return done(it, value, _said({}, given), about)
+            raise it.refused(error, by) from None
+        return value if value is UNSAID else done(it, value, _said(by, named), about)
+
+    if not (texts or code or file or any(map(_in_the_environment, it.inputs))):
+        made = finish(
+            lambda: coded(it.said, it.changes, needs, (it.name,), checked=True), {}
+        )
+        if made is not UNSAID:  # and then nothing of it needed pydantic
+            return made
     from .model import as_its_own
 
     with in_a_line():
         schemes = box.names(Reference)
-        merged = key_of(it).merged(
-            given.file, flags=given.texts, schemes=schemes, code=given.code
-        )
+        merged = key_of(it).merged(file, flags=texts, schemes=schemes, code=code)
     theirs = [each for each in merged.references if each.scheme not in OWN]
     about.merged = merged if merged.references else None
-
-    def finish(found: Found) -> Any:
-        by = {p: s for p, s in found.sources.items() if s.kind != "default"}
-        try:
-            return as_its_own(found.value, needs, (it.name,))
-        except Refused as error:
-            raise it.refused(error, by) from None
 
     def value_by(answer: Callable[[str], str]) -> Any:
         from kubed.config import Resolver
@@ -67,11 +112,11 @@ def read(box: Container, it: Bound, given: Given, needs: Any, asker: Any = None)
         # A scheme that was moved is still answered, and isn't listed.
         known = dict.fromkeys([*schemes, *(each.scheme for each in theirs)], answer)
         with in_a_line():
-            found = merged.resolved(Resolver(os.environ, Path.cwd(), known))
-        return done(it, finish(found), _said(found.sources, given), about)
+            found: Found = merged.resolved(Resolver(os.environ, Path.cwd(), known))
+        return finish(lambda: as_its_own(found.value, needs, (it.name,)), found.sources)
 
     async def waited() -> Any:
-        references = await box.resolve(References, (), asker)
+        references = await box.resolve(References, (), it.declared.made)
         await references.find(theirs)
         return value_by(references.last)
 
@@ -82,9 +127,9 @@ def _in_the_environment(part: Part) -> bool:
     return bool(part.env and os.environ.get(part.env, "").strip())
 
 
-def _said(sources: Mapping[str, Any], given: Given) -> str:
+def _said(sources: Mapping[str, Any], named: str) -> str:
     """What set a setting, for a person."""
-    said = {"file": f"the config file ({given.named})", "code": "code"}
+    said = {"file": f"the config file ({named})", "code": "code"}
     found = dict.fromkeys(
         each.name
         if each.kind in ("env", "arg")
@@ -92,6 +137,18 @@ def _said(sources: Mapping[str, Any], given: Given) -> str:
         if each.kind == "word"
         else said.get(each.kind, str(each))
         for each in sources.values()
-        if each.kind != "default"
     )
     return ", ".join(map(str, found)) or "its default"
+
+
+@contextmanager
+def in_a_line() -> Iterator[None]:
+    """What is wrong with a value, as an error for who runs the app."""
+    from kubed.config import ConfigError
+
+    try:
+        yield
+    except ConfigError as error:
+        first, *wrong = str(error).splitlines()
+        said = "; ".join(map(str.strip, wrong)) or first
+        raise Misconfigured(said) from None

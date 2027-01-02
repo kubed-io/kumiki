@@ -7,7 +7,6 @@ Nothing here reads a value, or anything that the app was given: that is for the 
 
 from __future__ import annotations
 
-import logging
 import typing
 from collections.abc import Callable
 from functools import partial
@@ -40,14 +39,12 @@ from .definition import Definition
 from .fields import has_settings, is_setting_class
 from .fits import fits
 from .giving import Gives
-from .standing import Stands, named_ones
+from .standing import Stands
 from .walk import at_path, told
 
 if TYPE_CHECKING:
     from ..container.container import Container
     from ..container.meanings import Meaning, Meanings
-
-log = logging.getLogger("kubed.core")
 
 
 class There(NamedTuple):
@@ -72,9 +69,8 @@ class Settings(Giver):
         super().__init__(meanings)
         self._there: tuple[Any, There] = (None, _none())
         self._bound: dict[Declared, Bound | Miswired] = {}
-        # Those that are read for each run, beside the container, which has none then.
-        self.beside: set[Declared] = set()
         self._got: set[Any] = set()
+        self.of_a_run: set[Any] = set()  # read for each, and not kept
 
     def changed(self) -> None:
         self._there = (None, self._there[1])
@@ -106,9 +102,9 @@ class Settings(Giver):
             top = max(map(meanings._rank, traces))
             there.lower[name] = [t for t in traces if meanings._rank(t) != top]
             for traced in traces:
-                for kind in named_ones(traced.made):
-                    made = Stands(kind, name, traced.made)
-                    there.stand.setdefault(kind, []).append(made)
+                kind = traced.made.definition
+                made = Stands(kind, name, traced.made)
+                there.stand.setdefault(kind, []).append(made)
             traces[:] = [each for each in traces if meanings._rank(each) == top]
         return there
 
@@ -270,7 +266,7 @@ class Settings(Giver):
         """Whether somebody has it already, who would go on with that."""
         if meaning.symbol in self._got:
             return True
-        if declared_by(meaning.steps[0]) in self.beside and container.values[Run].going:
+        if meaning.symbol in self.of_a_run and container.values[Run].going:
             return True
         below: Meaning | None = meaning
         while below is not None:  # what wraps it may have read it
@@ -280,14 +276,17 @@ class Settings(Giver):
         return False
 
     def register(
-        self, container: Container, given: Declared | Again
-    ) -> Callable[[], None]:
+        self,
+        container: Container,
+        given: Declared | Again,
+        check: Callable[[], None] = lambda: None,
+    ) -> None:
         """Has ``given`` for this container alone, as if it was at the top of a file: of
-        the module whose code says so, or else of the app's. It gives what undoes it."""
+        the module whose code says so, or else of the app's."""
         meanings = self.meanings
         for each in meanings._classifiers():
             if type(each) is type(given) and each.definition is given.definition:
-                return lambda: None  # as it is there already
+                return  # as it is there already
         its, made = symbol(given.name.partition(".")[0]), given.anew()
         there, made.module = self.now(its), BRINGING.get()
         if is_apps := not (made.module or modules_of(made.file, meanings.app)):
@@ -298,21 +297,18 @@ class Settings(Giver):
             if isinstance(made, Declared):
                 what = "another one can't be registered in its place"
             raise TooLate(f"{name_of(its)} was read already, so {what}")
-
-        def undo() -> None:
-            meanings._brought.remove(made)
-            meanings.changed()
-
         meanings._brought.append(made)
         meanings.changed()
         try:
             found = self.now(its)  # which says so when there is another one
             if found and (declared := declared_by(found.steps[0])):
                 self.bound(declared)
+            check()
         except BaseException:
-            undo()
+            meanings._brought.remove(made)
             raise
-        return undo
+        finally:
+            meanings.changed()
 
     def now(self, its: Any) -> Meaning | None:
         return self.meanings.of(its) if self.meanings.has(its) else None

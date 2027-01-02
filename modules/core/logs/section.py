@@ -2,21 +2,17 @@
 
 from __future__ import annotations
 
-import inspect
 import json
 import logging
 from typing import TYPE_CHECKING, Any, Literal
 
-from ..configured import beside
-from ..errors import Misconfigured
-from ..interfaces.setting import Setting, value_of
-from ..registry.symbols import Recipe
+from ..errors import Misconfigured, Missing
+from ..registry.inputs import Arguments
 from ..settings.declared import coded, declared_by, of, symbol
 from ..settings.definition import setting
 
 if TYPE_CHECKING:
     from ..container import Container
-    from ..registry.inputs import Arguments
 
 Level = Literal["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"]
 
@@ -102,42 +98,39 @@ NAME = "logging"
 SYMBOL: Any = symbol(NAME)
 
 
-def source_of(container: Container) -> Any:
-    """What the setting comes from by now: a value or a recipe, or None when the app or
-    a module took it away."""
-    if not container.meanings.has(SYMBOL):
+def before(container: Container) -> Any:
+    """What the setting is until the modules are loaded, as one can bring another: what
+    the code says. None when it was taken away."""
+    meaning: Any = container.meanings.has(SYMBOL) and container.meanings.of(SYMBOL)
+    if not meaning:
         return None
-    for given in (container.overrides, container.values):
-        if SYMBOL in given:
-            return given[SYMBOL]
-    meaning = container.meanings.of(SYMBOL)
-    return meaning and meaning.recipe
+    declared = declared_by(meaning.steps[0])
+    if declared is None or declared.made.needs_something:
+        return Logging()
+    return coded(of(container).bound(declared), {}).value
 
 
-def value_from(container: Container, source: Any, line: Arguments) -> Any:
-    """What ``source`` gives for a run with ``line``.
-
-    It is read beside the container, which would keep it: a module that is loaded later
-    can still bring another.
-    """
-    if not isinstance(source, Recipe):
-        return value_of(source)
-    declared = declared_by(source)
-    if declared is None or source.factory.needs_something:
-        return container.build_now(_giving)
-    settings = of(container)
-    settings.beside.add(declared)
-    it = settings.bound(declared)
-    with beside(container, line) as service:
-        found = None if service is None else service.read(it, {})
-    if inspect.iscoroutine(found):
-        found.close()
+def after(container: Container, line: Arguments) -> Any:
+    """What it is from then on, by the app's service, for a run with ``line``. The
+    container doesn't keep it for that, so the next run can have another."""
+    meanings, kept = container.meanings, SYMBOL in container.built
+    if not meanings.has(SYMBOL):
+        return None
+    was, container.values[Arguments] = container.values.get(Arguments), line
+    try:
+        found = container._now(SYMBOL, (), None)
+    except Missing as error:
+        if not error.waits:
+            raise
         raise Misconfigured(
             f"{NAME} has a reference that something in the container answers, and what "
             "is logged is known before that is built"
-        )
-    return value_of(coded(it, {}) if found is None else found)
-
-
-def _giving(logging: Setting[Any]) -> Any:
-    return logging.value
+        ) from None
+    finally:
+        del container.values[Arguments]
+        if was is not None:
+            container.values[Arguments] = was
+    of(container).of_a_run.add(SYMBOL)
+    if not kept and container.forget(found):
+        del meanings.built[SYMBOL]
+    return found.value

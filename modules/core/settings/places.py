@@ -5,13 +5,13 @@ from __future__ import annotations
 
 import typing
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any
 
 from ..errors import Miswired
 from ..registry.inputs import Input, Owned
 from ..registry.symbols import name_of
-from .bound import key_of
 from .declared import Bound, symbol
+from .reading import key_of
 
 if TYPE_CHECKING:
     from kubed.config.plain.parts import Part
@@ -22,50 +22,35 @@ CONFIG_FILE = "CONFIG_FILE"  # names the config file, and so does this flag
 CONFIG_FLAG = "--config-file"
 
 
-class There(NamedTuple):
-    envs: dict[str, dict[str, None]]  # the names of the settings that read each
-    flags: dict[str, dict[str, None]]
-    owned: dict[str, Owned]
-    words: dict[int, dict[str, Input]]  # by their number on the app's own line
-
-
-def _none() -> There:
-    return There({}, {}, {}, {})
-
-
 class Places:
+    """Those of the settings that there are by now, whose types are read for it."""
+
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self._there: tuple[Any, There] = (None, _none())
-
-    def there(self) -> There:
-        """Those of the settings that count by now, whose types are read for it."""
-        if self._there[0] is not (now := self.settings.there()):
-            self._there = now, self._found()
-        return self._there[1]
-
-    def _found(self) -> There:
-        found = _none()
-        for name, traces in self.settings.there().settings.items():
+        self.envs: dict[str, dict[str, None]] = {}  # who reads each, by name
+        self.flags: dict[str, dict[str, None]] = {}
+        self.owned: dict[str, Owned] = {}
+        self.words: dict[int, dict[str, Input]] = {}  # by their number on the line
+        for name, traces in settings.there().settings.items():
             for each in traces:
                 try:
-                    parts = self.settings.bound(typing.cast(Any, each.made)).inputs
+                    parts = settings.bound(typing.cast(Any, each.made)).inputs
                 except Miswired:  # for whoever asks for it
                     continue
                 for one in parts:
-                    if one.env is not None:
-                        found.envs.setdefault(one.env, {})[name] = None
-                    if one.word is not None:
-                        found.words.setdefault(one.word, {})[name] = _input(one)
-                    if one.arg is None:
-                        continue
-                    owned = Owned(_input(one), one.kind, name_of(each.symbol))
-                    found.owned.setdefault(one.arg, owned)
-                    for flag in owned.written:
-                        found.flags.setdefault(flag, {})[name] = None
-        if self.settings.there().settings:
-            found.owned.setdefault(CONFIG_FLAG, FILE)
-        return found
+                    self._add(name, one, name_of(each.symbol))
+        if settings.there().settings:
+            self.owned[CONFIG_FLAG] = FILE
+
+    def _add(self, name: str, one: Part, whose: str) -> None:
+        if one.env is not None:
+            self.envs.setdefault(one.env, {})[name] = None
+        if one.word is not None:
+            self.words.setdefault(one.word, {})[name] = _input(one)
+        if one.arg is not None:
+            owned = self.owned.setdefault(one.arg, Owned(_input(one), one.kind, whose))
+            for flag in owned.written:
+                self.flags.setdefault(flag, {})[name] = None
 
     def owned_by(self, it: Bound) -> dict[str, Owned]:
         """The flags of one setting, and that of the config file."""
@@ -75,19 +60,18 @@ class Places:
 
     def check_names(self, one: Bound) -> None:
         """An error when another setting has an env var or a flag of ``one`` too."""
-        there = self.there()
         for each in one.inputs:
-            self.one_owner(f"env var {each.env}", there.envs.get(each.env or "", {}))
+            self.one_owner(f"env var {each.env}", self.envs.get(each.env or "", {}))
             for flag in written_of(each):
-                self.one_owner(f"flag {flag}", there.flags.get(flag, {}))
+                self.one_owner(f"flag {flag}", self.flags.get(flag, {}))
             if each.word is not None:
-                self.one_owner(f"word {each.word}", there.words.get(each.word, {}))
+                self.one_owner(f"word {each.word}", self.words.get(each.word, {}))
                 self._check_the_rest(each.word)
 
     def _check_the_rest(self, number: int) -> None:
         """An error when a list takes every word from its own place on, the word
         ``number`` too, and isn't the last."""
-        words = self.there().words
+        words = self.words
         for at, those in words.items():
             for name, each in those.items():
                 after = [n for m in words if m > at for n in words[m]]

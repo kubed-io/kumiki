@@ -71,67 +71,132 @@ def test_the_apps_own_answers_for_everybody(make, here, monkeypatch):
     (here / "app.json").write_text(json.dumps(ALL))
     monkeypatch.setenv("REGION", "env")  # which this one doesn't look at
     app, module = make(NEEDS + ONE_FILE)
-    assert (
-        type(app.config) is module.OneFile is type(app.container.built[ConfigService])
-    )
-    assert (
-        app.config.get("region") == app.config.region == app.config["region"] == "south"
-    )
-    assert app.config["server.port"] == 9
+    assert type(app.config) is module.OneFile
+    assert app.config is app.container.built[ConfigService]
+    assert app.config.get("region") == app.config.region == "south"
+    assert app.config["region"] == "south" and app.config["server.port"] == 9
     for each in ("values", "held"):
         assert app.run(each) == 0
     (region, server), its = module.SEEN
-    assert (region, server) == ("south", {"port": 9})
+    assert (region, type(server)) == ("south", module.Server)
     assert (its.value, its.source, its.default, its.doc) == (
         ("south", "OneFile", "north", "Where.")
     )
 
 
-def test_nothing_makes_it_before_it_is_needed(make, here, capsys):
-    function = ONE_FILE.replace("@provide(symbol=ConfigService)\n", "") + (
-        "@provide\ndef own() -> ConfigService: return OneFile()"
-    )
-    for name, source in (("one", ONE_FILE), ("two", function)):
-        app, module = make(NEEDS + source, name)
-        assert app.run("idle") == app.run("idle", "--help") == 0 if name == "one" else 1
-        assert app.run("idle") == 0
-        assert ConfigService not in app.container.built
-        with pytest.raises(FileNotFoundError, match=r"app\.json"):
+def test_a_mapping_that_it_gives_becomes_the_class(make, here):
+    """With the defaults in the code for what it lacks, and its constructor."""
+    source = """
+@setting
+class Tls:
+    cert: str = setting(default="none")
+    strict: bool = setting(default=True)
+@setting("site")
+class Site:
+    name: str = setting()
+    tls: Tls = setting()
+    def __init__(self): self.shown = f"{self.name} {self.tls.cert}"
+setting("site.tls.strict", default=False)
+setting("sites", dict[str, Site], default={})
+setting("many", list[Site], default=[])
+setting("stock", Site, default={"name": "stock", "tls": {"cert": "a"}})
+@command
+def asks(site: Site, its: Annotated[Setting[Site], Label("site")], many: Setting[list[Site]],
+         sites: Setting[dict[str, Site]], stock: Setting[Site], server: Server | None):
+    SEEN.append((site, its, many, sites, stock.value, server))
+"""
+    given = {
+        "site": {"name": "one", "tls": {"cert": "x"}},
+        "sites": {"a": {"name": "two"}},
+        "many": [{"name": "three"}],
+        "stock": {"name": "four"},
+        "server": {"port": 1},
+    }
+    (here / "app.json").write_text(json.dumps(given))
+    head = "from kubed.core import Label\n"
+    app, module = make(head + NEEDS + source + ONE_FILE)
+    assert app.run("asks") == 0
+    site, its, many, sites, stock, server = module.SEEN[0]
+    assert its.value is site and site.shown == "one x" and site.tls.strict is False
+    assert [many[0].shown, sites["a"].shown] == ["three none", "two none"]
+    assert type(sites["a"].tls) is module.Tls and stock.shown == "four a"
+    assert (server.url, server.every) == ("http://127.0.0.1:1", 5)
+    whole = module.Server.__new__(module.Server)
+    for server, why in [
+        ({"prot": 1}, "there is no 'prot' in server: it has host, port"),
+        (whole, None),
+    ]:
+        app, module = make(NEEDS + ONE_FILE, f"acme{id(server)}")
+        app.config.all["server"] = server
+        if why is None:
+            assert app.run("values") == 0 and module.SEEN[0][1] is whole
+            continue
+        with pytest.raises(Misconfigured, match=why):
             app.run("values")
-    app, module = make(NEEDS + ONE_FILE, "three")
-    assert app.run("flagged", "--loud") == 0 and module.SEEN == [True]
+    app, module = make(head + NEEDS + source + ONE_FILE, "late")
+    app.config.all["site"] = {}
+    with pytest.raises(
+        Misconfigured, match=r"^site\.name isn't set, and has no default"
+    ):
+        app.run("asks")
+
+
+def test_what_it_does_not_have(make, here, capsys):
+    (here / "app.json").write_text("{}")
+    app, module = make(NEEDS + ONE_FILE)
+    assert app.run("held") == 0  # which the code says then
+    assert (module.SEEN[0].value, module.SEEN[0].source) == ("north", "its default")
+    with pytest.raises(Misconfigured, match="token isn't set, and has no default"):
+        app.run("secret")
+    with pytest.raises(KeyError, match="region"):
+        _ = app.config.region
+    app.config.parse()
+    assert not app.config.unknown and app.config.schema() == {}
+    assert app.config.file is None
+    with pytest.raises(Miswired, match="OneFile takes no value from code"):
+        app.config["region"] = "x"
     with pytest.raises(Invalid, match="doesn't take --region"):
         app.run("idle", "--region", "x")
     capsys.readouterr()
-    app.run("values", "--help")
+    assert app.run("values", "--help") == 0
     assert "--region" not in capsys.readouterr().out
 
 
-def test_what_it_does_not_have(make, here):
+@pytest.mark.parametrize("how", ["class", "function", "async", "value"])
+def test_it_has_the_settings_wherever_it_is_made(make, here, how):
+    """Though it says nothing of the container, and calls nobody for that."""
+    given = {
+        "class": "@provide(symbol=ConfigService)\nclass Own(OneFile): ...",
+        "function": "@provide\ndef own() -> ConfigService: return OneFile()",
+        "async": "@provide\nasync def own() -> ConfigService: return OneFile()",
+        "value": "",
+    }[how]
     (here / "app.json").write_text("{}")
-    app, _ = make(NEEDS + ONE_FILE)
-    with pytest.raises(
-        Missing, match=r"OneFile has no 'region', which is a setting by"
-    ):
-        app.run("values")
-    assert not hasattr(app.config, "region") and getattr(app.config, "x", 3) == 3
-    with pytest.raises(AttributeError, match="no setting 'region'"):
-        _ = app.config.region
-    app.config.parse()
-    assert not app.config.unknown and app.config.schema() == {} == {}
-    assert app.config.names() == [] and app.config.file is None
-    with pytest.raises(Miswired, match="OneFile takes no value from code"):
-        app.config["region"] = "x"
-    with pytest.raises(Miswired, match=r"super\(\).__init__\(container\)"):
-        app.config.register(setting("more", default=1))
+    app, module = make(
+        NEEDS + ONE_FILE.replace("@provide(symbol=ConfigService)", "") + given
+    )
+    if how == "value":
+        app.container.provide(ConfigService, module.OneFile())
+    assert {"region", "server", "token"} <= {*app.config.names()} & {*dir(app.config)}
+    app.config.register(setting("more", default=3))
+    assert "more" in app.config.names()
+    assert not hasattr(app.config, "nope") and getattr(app.config, "x", 3) == 3
 
 
-def test_what_it_has_only_wrong(make, here):
-    """A name that is mistyped in its own ``get`` isn't got from there for ever."""
+def test_an_attribute_that_is_no_setting(make, here):
+    """A name that is mistyped in its own ``get`` isn't got from there for ever, and
+    neither is one that it has too early."""
+    (here / "app.json").write_text('{"extra": 1}')
     app, _ = make(NEEDS + ONE_FILE.replace("self.all[", "self.al["))
-    (here / "app.json").write_text("{}")
-    with pytest.raises(AttributeError, match="OneFile has no attribute 'al'"):
+    with pytest.raises(AttributeError, match="there is no setting 'al': it has region"):
         app.config.get("region")
+    app, _ = make(NEEDS + ONE_FILE.replace("self.all =", "self.al; self.all ="), "two")
+    with pytest.raises(AttributeError, match="there is no setting 'al'"):
+        _ = app.config
+    app, _ = make(NEEDS + ONE_FILE, "three")
+    assert app.config["extra"] == app.config.get("extra") == 1  # which nobody declared
+    with pytest.raises(AttributeError, match="there is no setting 'extra'"):
+        _ = app.config.extra
 
 
 def test_one_that_waits(make, here):
@@ -229,9 +294,7 @@ class Reads(ConfigService): "Nothing."
     other = App("acme", file="acme.main", autoload=False, args=[])
     assert other.config.steps == ["a"]  # the default is as it was for everybody else
     assert {"region", "server", "token"} <= {*config.names()}
-    with pytest.raises(
-        Misconfigured, match="token has no default, and this app has no"
-    ):
+    with pytest.raises(Misconfigured, match="token isn't set, and has no default"):
         app.run("secret")
     config.register(setting("more", default=3))
     assert config.more == 3
@@ -293,8 +356,8 @@ def runtime(config: ConfigService):
 
 def test_one_alone_takes_what_is_its_own(started, here):
     (here / "c.yaml").write_text("tags: [a]\nport: 7\nnope: 1\n")
-    line = ["--config-file", "c.yaml", "--port", "9", "--tags", "b", "--oops"]
-    app = started(" ".join(line))
+    line = ["--port", "9", "--tags", "b", "--oops"]
+    app = started(" ".join(["--config-file", "c.yaml", *line]))
 
     async def port(config: ConfigService):
         return await config.resolve("port")
@@ -452,17 +515,7 @@ DESCRIBES = [
     "there",
     "walk",
 ]
-READS = [
-    "again",
-    "bound",
-    "by_code",
-    "files",
-    "model",
-    "places",
-    "reading",
-    "service",
-    "unknown",
-]
+READS = ["again", "by_code", "files", "model", "places", "reading", "service"]
 
 
 def _imports(file: Path) -> set[str]:

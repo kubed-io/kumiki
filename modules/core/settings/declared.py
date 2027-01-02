@@ -9,19 +9,18 @@ reads one.
 from __future__ import annotations
 
 import inspect
-import logging
-from collections.abc import Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Iterable, Mapping
 from functools import cached_property
 from typing import TYPE_CHECKING, Annotated, Any
 
-from ..errors import KubedError, Misconfigured, Missing, Miswired
+from ..errors import KubedError, Misconfigured, Miswired
 from ..interfaces.config import ConfigService
 from ..interfaces.setting import MASK, About, Setting
 from ..registry import registry
 from ..registry.annotations import _parameters, file_of, takes_the_rest
 from ..registry.inputs import input_of
 from ..registry.symbols import SINGLETON, Label, Recipe, name_of, place_of
+from . import make as put
 from .definition import (
     UNSAID,
     Definition,
@@ -42,7 +41,7 @@ from .fields import (
     said_by,
     said_of,
 )
-from .make import Needs, Own, Refused, default_of
+from .make import Needs, Own, Refused
 from .walk import hide
 
 if TYPE_CHECKING:
@@ -52,8 +51,6 @@ if TYPE_CHECKING:
     from .there import Settings
 else:
     from ..registry.registry import THE_CONTAINER
-
-log = logging.getLogger("kubed.core")
 
 
 def symbol(name: str) -> Any:
@@ -317,13 +314,15 @@ def done(it: Bound, value: Any, source: str, about: About | None = None) -> Any:
     return made
 
 
-def coded(it: Bound, needs: Needs) -> Setting[Any]:
-    """The setting as the code has it, which is all that there is when nobody reads."""
+def coded(
+    it: Bound, needs: Needs, given: Any = UNSAID, source: str = "its default"
+) -> Setting[Any]:
+    """The setting as the code has it, with what a service has ``given`` of it."""
     try:
-        value = default_of(it.said, it.changes, needs, (it.name,), checked=False)
+        value = put.coded(it.said, it.changes, needs, (it.name,), given)
     except Refused as error:
         raise it.refused(error, {}) from None
-    return done(it, value, "its default")
+    return done(it, value, source)
 
 
 class Asking:
@@ -405,34 +404,34 @@ class Asking:
         if (found := _config.read(it, needs)) is not None:
             return found
         kind: Any = type(_config)
-        waits = kind.resolve is not ConfigService.resolve
-        if not waits and kind.get is ConfigService.get:
+        if kind.resolve is not ConfigService.resolve:
+            return self._wait(_config, it, needs)
+        if kind.get is ConfigService.get:
             return coded(it, needs)
+        try:
+            value = _config.get(it.name)
+        except LookupError as error:
+            value = _lacks(error)
+        return _given(it, needs, value, _config)
 
-        @contextmanager
-        def asking() -> Iterator[None]:
-            try:
-                yield
-            except KubedError:
-                raise
-            except LookupError as error:
-                raise Missing(
-                    f"{name_of(kind)} has no {it.name!r}, which is a setting by "
-                    f"{self.declared.place}"
-                ) from error
+    async def _wait(self, config: ConfigService, it: Bound, needs: Needs) -> Any:
+        try:
+            value = await config.resolve(it.name)
+        except LookupError as error:
+            value = _lacks(error)
+        return _given(it, needs, value, config)
 
-        def give(value: Any) -> Any:
-            held = isinstance(value, Setting)
-            return value if held else done(it, value, name_of(kind))
 
-        async def wait() -> Any:
-            with asking():
-                return give(await _config.resolve(it.name))
+def _lacks(error: LookupError) -> Any:
+    """A service that has no such name leaves it to the code."""
+    if isinstance(error, KubedError):
+        raise error
+    return UNSAID
 
-        if waits:
-            return wait()
-        with asking():
-            return give(_config.get(it.name))
+
+def _given(it: Bound, needs: Needs, value: Any, config: ConfigService) -> Any:
+    source = "its default" if value is UNSAID else name_of(type(config))
+    return value if isinstance(value, Setting) else coded(it, needs, value, source)
 
 
 def of(container: THE_CONTAINER) -> Settings:

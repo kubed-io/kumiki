@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 import sys
-from collections.abc import Callable
 from difflib import get_close_matches
 from typing import TYPE_CHECKING, Any
 
@@ -25,10 +24,10 @@ from ..registry.symbols import (
     name_of,
     place_of,
 )
-from .bound import in_a_line, key_of
 from .declared import Again, Bound, Declared, declared_by, symbol
 from .fields import class_in, is_setting_class
 from .make import taken_apart
+from .reading import in_a_line, key_of
 
 if TYPE_CHECKING:
     from ..container.container import Container
@@ -96,18 +95,18 @@ class ByCode:
         """One more setting. What was set by its name is checked by it then."""
         recipes, its = self.meanings.recipes, symbol(given.name.partition(".")[0])
         was = recipes.get(its)
-        was_set = was.factory if was else None
-        if was is None or not isinstance(was_set, _Set):
+        if was is None or not isinstance(was_set := was.factory, _Set):
             self.settings.register(container, given)
             return
         del recipes[its]
-        undo: Callable[[], None] = self.meanings.changed
         try:
-            undo = self.settings.register(container, given)
-            self.set(container, was_set.name, was_set.value)
+            self.settings.register(
+                container,
+                given,
+                lambda: self.set(container, was_set.name, was_set.value),
+            )
         except BaseException:
             recipes[its] = was
-            undo()
             raise
 
     def is_closed(self, name: str) -> bool:

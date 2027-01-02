@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import typing
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
@@ -122,44 +123,68 @@ def rebuilt(value: Any, each: Callable[[Any], Any]) -> Any:
 # -- without pydantic ------------------------------------------------------------------
 
 
-def default_of(
-    said: Said, changes: Changes, needs: Needs, path: Path, *, checked: bool = True
+def coded(
+    said: Said,
+    changes: Changes,
+    needs: Needs,
+    path: Path,
+    given: Any = UNSAID,
+    *,
+    checked: bool = False,
 ) -> Any:
-    """What the setting is when nothing sets it, or ``UNSAID`` when that can't be told
-    without pydantic: when it has no default, or one that has to be checked. Not
-    ``checked``, it is what the code says, and an error when it says nothing."""
+    """What the setting is by the code alone, or with what is ``given`` of it: a class
+    of settings has what a mapping says of it, and its defaults for the rest.
+
+    ``checked`` is for who has pydantic for what has to be checked, or has no default.
+    It is ``UNSAID`` then."""
     kind, how = said
-    given: Any = {}
-    if not checked and how.keys() & {"default", "make"}:
-        given = copied(how["default"]) if "default" in how else how["make"]()
-        if class_in(kind) is None or not isinstance(given, Mapping) or "read" in how:
-            return given
-    elif not checked and (class_in(kind) is None or "read" in how):
-        raise Misconfigured(
-            f"{'.'.join(path)} has no default, and this app has nothing that reads one"
-        )
-    if checked and "default" in how:
-        value = how["default"]
-        # No default is a reference, which pydantic's side says.
-        may_be_one = is_secret(said) or how.get("references")
-        is_one = may_be_one and isinstance(value, str) and "://" in value
-        if set(how) - _FREE or is_one or not _is_of(value, kind):
+    cls = None if "read" in how else class_in(kind)
+    if given is UNSAID or (cls is not None and isinstance(given, Mapping)):
+        if checked and "make" in how and (kind not in _PLAIN or is_secret(said)):
             return UNSAID
-        return float(value) if kind is float else copied(value)
-    if checked and "make" in how and kind in _PLAIN and not set(how) - _FREE:
-        value = how["make"]()
-        return value if type(value) is kind and not is_secret(said) else UNSAID
-    cls = class_in(kind)
-    if cls is None or (checked and how.keys() & {"make", "read"}):
-        return UNSAID
-    values = {**given}
+        its = how.get("default", UNSAID)
+        its = how["make"]() if "make" in how else its if its is UNSAID else copied(its)
+        if checked and its is not UNSAID and not _is_free(its, said):
+            return UNSAID
+        both = given is not UNSAID and isinstance(its := taken_apart(its), Mapping)
+        given = {**its, **given} if both else its if given is UNSAID else given
+    if cls is None:
+        if given is UNSAID and not checked:
+            raise Misconfigured(f"{'.'.join(path)} isn't set, and has no default")
+        if type(given) is int and kind is float:
+            return float(given)
+        return _each(given, kind, needs, path)
+    if not (given is UNSAID or isinstance(given, Mapping)):
+        return given
+    given = {} if given is UNSAID else given
+    if wrong := next((each for each in given if each not in names_in(cls)), None):
+        has = ", ".join(names_in(cls))
+        raise Misconfigured(f"there is no {wrong!r} in {'.'.join(path)}: it has {has}")
+    values = {}
     for name, its, more in fields_of(cls, changes):
-        if name in given:
-            continue
-        values[name] = default_of(its, more, needs, (*path, name), checked=checked)
+        one = given.get(name, UNSAID)
+        values[name] = coded(its, more, needs, (*path, name), one, checked=checked)
         if values[name] is UNSAID:
             return UNSAID
     return put_together(cls, values, needs, path)
+
+
+def _each(given: Any, kind: Any, needs: Needs, path: Path) -> Any:
+    """``given`` with what is in it as its class has it, when it is many of one."""
+    *_, its = typing.get_args(kind) or (None,)
+    if not isinstance(given, (dict, list)) or class_in(its) is None:
+        return given
+    there = given.items() if isinstance(given, dict) else enumerate(given)
+    found = {k: coded(Said(its, {}), {}, needs, (*path, str(k)), v) for k, v in there}
+    return found if isinstance(given, dict) else [*found.values()]
+
+
+def _is_free(value: Any, said: Said) -> bool:
+    """Whether nothing of a default has to be checked. None is a reference, which
+    pydantic's side says."""
+    may_be_one = is_secret(said) or said.how.get("references")
+    is_one = may_be_one and isinstance(value, str) and "://" in value
+    return not (set(said.how) - _FREE or is_one) and _is_of(value, said.type)
 
 
 _FREE = frozenset(
@@ -171,8 +196,6 @@ _PLAIN = (str, int, float, bool, bytes, type(None))
 def _is_of(value: Any, kind: Any) -> bool:
     """Whether ``value`` is plainly of the type ``kind``. What isn't plain is for
     pydantic to say."""
-    import typing
-
     from kubed.config.plain.annotations import _members, _strip
 
     kind = _strip(kind)

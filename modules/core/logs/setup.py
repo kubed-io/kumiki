@@ -12,11 +12,9 @@ from ..settings.walk import hide
 from .formats import PATTERN, Json, Text
 from .loggers import LEVELS
 from .masks import mask_all, mask_none
-from .section import source_of, value_from
 
 if TYPE_CHECKING:
     from ..container import Container
-    from ..registry.inputs import Arguments
 
 
 class _ToStderr(logging.StreamHandler[TextIO]):
@@ -36,7 +34,6 @@ class Logs:
     def __init__(self) -> None:
         self.handler = _ToStderr()
         self.up = False
-        self.source: Any = None  # what the section came from
         self._taken: list[tuple[logging.Logger, logging.Handler, bool]] = []
 
     def set_up(self, section: Any) -> None:
@@ -94,7 +91,7 @@ class Logs:
             logger.propagate = propagate
         self._taken.clear()
         mask_none()
-        self.up, self.source = False, None
+        self.up = False
 
 
 class _From(logging.Filter):
@@ -136,22 +133,12 @@ def _to_a_terminal(handler: logging.Handler) -> bool:
 LOGS = Logs()
 
 
-def set_up(container: Container, line: Arguments) -> None:
-    """For a run with ``line``, before the modules are loaded: they can log too."""
-    source = source_of(container)
-    if source is None:
+def set_up(container: Container, section: Any) -> None:
+    """For a run, by what the setting ``logging`` is. With None, nothing is set up."""
+    if section is None:
         LOGS.undo()
-        return
-    LOGS.set_up(value_from(container, source, line))
-    LOGS.source = source
-
-
-def set_up_again(container: Container, line: Arguments) -> None:
-    """Once they are loaded: one may have brought a section, a mark or a handler."""
-    if source_of(container) is LOGS.source and LOGS.up:
-        LOGS.take_off()
     else:
-        set_up(container, line)
+        LOGS.set_up(section)
     for each in [*container.built.values(), *container.values.values()]:
         if isinstance(each, Setting):  # read before this, or given by code
             hide(each)

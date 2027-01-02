@@ -13,11 +13,6 @@ from .declared import Declared
 from .definition import Definition
 
 
-def named_ones(made: Any) -> list[Any]:
-    """The class or the definition that stands for what ``made`` declares."""
-    return [] if made.definition is None else [made.definition]
-
-
 class Stands(Classifier):
     """Gives the value of the setting ``name`` to whoever asks for it by ``kind``."""
 
