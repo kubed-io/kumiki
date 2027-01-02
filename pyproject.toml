@@ -15,7 +15,7 @@ kubed-telemetry = { workspace = true }
 
 [dependency-groups]
 dev = [
-  "kubed-devtools",
+  "kubed-devtools[mcp]",
   # modules/mcp validates every OpenAPI document it builds.
   "openapi-spec-validator",
   # A second service for the same settings, in a test of modules/core.

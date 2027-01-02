@@ -1,8 +1,4 @@
-"""``Testing``, which the fixture ``testing`` is, and the app that it gives to a test.
-
-This folder is the one place outside the core that goes by ``App``'s own parts: how a
-command lives in a loop, and the loop that an app has for itself.
-"""
+"""What the fixture ``testing`` is, and the app that it gives to a test."""
 
 from __future__ import annotations
 
@@ -10,21 +6,22 @@ import asyncio
 import os
 import signal
 import sys
-from collections.abc import AsyncIterator, Awaitable, Mapping
-from contextlib import asynccontextmanager
-from contextvars import copy_context
+from collections.abc import Awaitable, Callable, Iterator, Mapping
+from contextlib import contextmanager
+from functools import partial
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from kubed.core import App, Arguments, Command, ConfigService
-from kubed.core.run import APP, SIGNALS
-
-from .ending import collected, end, end_now
+from kubed.core import App, Client, Clients, Command, ConfigService, Workers
 
 if TYPE_CHECKING:
     import pytest
     from typing_extensions import TypeForm
 
 T = TypeVar("T")
+
+# Seconds that each thing that a test left has to stop in, before the end of its loop
+# cuts it off.
+PATIENCE = 0.5
 
 # What Python, the system and the tools around a test go by, and no app.
 _KEPT = {
@@ -45,78 +42,72 @@ class Tested:
 
     __test__ = False  # pytest takes a class of such a name for tests
 
-    def __init__(self, app: App, fakes: Mapping[Any, Any]) -> None:
-        self.app, self.fakes = app, fakes
-        self.goes: asyncio.Task[Any] | None = None  # the command that was called last
+    def __init__(self, app: App) -> None:
+        self.app = app
 
     @property
     def config(self) -> ConfigService:
         return self.app.config
 
-    def run(self, *words: str, **given: Any) -> int:
-        """``app.run``: the exit code of a command."""
-        self._check(False, "await app.call(...)")
-        return self.app.run(*words, **given)
-
-    def call(self, *words: str, **given: Any) -> asyncio.Task[Any]:
-        """Runs a command as ``app.run`` does, with its hooks and until it is told to
-        stop, and gives what it returns. Nothing is printed.
-
-        It has begun when this returns. So one that goes on is not awaited at once:
-
-            serving = app.call("serve")
-        """
-        self._check(True, "app.run(...)")
-        if self.goes is not None and not self.goes.done():
-            raise RuntimeError(f"{self.app.name} is running already")
-        self._get_ready(words)
-        self.goes = asyncio.create_task(self._call(words, given))
-        return self.goes
-
-    def get(self, kind: TypeForm[T], label: str | None = None) -> Awaitable[T]:
+    async def get(self, kind: TypeForm[T], label: str | None = None) -> T:
         """What the container has of type ``kind``, with what it needs."""
-        self._check(True, "app.get_now(...)")
-        self._get_ready()
-        return self.app.container.get(kind, label)
+        return await self.app.container.get(kind, label)
+
+    async def call(self, name: str, /, **given: Any) -> Any:
+        """What the command ``name`` returns, which runs with its hooks. One that goes
+        on is for a task, and is stopped by cancelling that. ``Run.stop`` is for a run,
+        and this is none."""
+        async with self.app.container.in_call():
+            return await (await self.get(Command, name))(**given)
 
     def get_now(self, kind: TypeForm[T], label: str | None = None) -> T:
-        """The same for a plain test. What it gives is the one that ``run`` has."""
-        self._check(False, "await app.get(...)")
-        context = copy_context()
-        context.run(self._get_ready)
-        found = self.app.container.get(kind, label)
-        return self.app._the_runner().run(found, context=context)
+        """``get`` for a plain test. What it gives is the one that ``run`` has."""
+        return self.app._the_runner().run(self.app.container.get(kind, label))
 
-    def _check(self, looped: bool, instead: str) -> None:
-        if (there := _in_a_loop()) is not looped:
-            kind = "an async" if there else "a plain"
-            raise RuntimeError(f"in {kind} test that is {instead}")
+    def run(self, *words: str, **given: Any) -> int:
+        """``app.run``: the exit code of a command."""
+        return self.app.run(*words, **given)
 
-    def _get_ready(self, words: tuple[str, ...] = ()) -> None:
-        if words or not self.app._is_ready:
-            self.app._get_ready(words[: words.index("--")] if "--" in words else words)
-        APP.set(self.app)  # so that it has what the test itself starts
+    async def stop(self) -> None:
+        """Stops what the test left running in this loop: servers, workers, and then the
+        clients, which the others may need until then."""
+        errors: list[Exception] = []
+        for stop in await self._stops():
+            patience = asyncio.timeout(PATIENCE)
+            try:
+                async with patience:
+                    await stop()
+            except Exception as error:  # noqa: BLE001 - the next is stopped all the same
+                if not patience.expired():
+                    errors.append(error)
+        if errors:
+            raise ExceptionGroup(f"what {self.app.name} left didn't stop well", errors)
 
-    async def _call(self, words: tuple[str, ...], given: dict[str, Any]) -> Any:
-        app, box = self.app, self.app.container
+    async def _stops(self) -> list[Callable[[], Awaitable[None]]]:
+        box = self.app.container
+        found: list[Callable[[], Awaitable[None]]] = []
+        if (library := sys.modules.get("kubed.server")) is not None:
+            module: Any = self.app.modules.loaded.get(library.ServerModule)
+            for each in [*box.built.values(), *box.values.values()]:
+                if module is not None and isinstance(each, library.Server):
+                    found.append(partial(module.stop, each))
+        found.append((await box.get(Workers)).stop_all)
+        clients, names = await box.get(Clients), {}
+        for name, state in clients.list().items():
+            if state in ("made", "started"):
+                names[id(await box.get(Client, name))] = name
+        # Not those that the test has put in: a fake needs no way to stop.
+        made = [names[id(e)] for e in box.built.values() if id(e) in names]
+        return [*found, *(partial(clients.stop, name) for name in reversed(made))]
 
-        async def what() -> Any:
-            line = Arguments(words)
-            # A flag of a setting may stand before the command's name.
-            (await box.resolve(ConfigService)).take(line)
-            box.values[Arguments] = line
-            async with box.in_call():
-                command = await box.get(Command, line.word())
-                return await command(**given)
-
-        try:
-            with app._run.one():
-                return await app._life(app._run, what)
-        finally:
-            # The app goes on here, where it stands still after ``app.run``. So what was
-            # started answers, and isn't about to stop.
-            app._run.told = False
-            box.values.pop(Arguments, None)
+    def end(self) -> None:
+        """The same in the app's own loop, if it has one, and the end of that."""
+        if self.app._runner is not None:
+            try:
+                self.app._runner.run(self.stop())
+            finally:
+                self.app._drop()
+                self.app._runner = None
 
 
 class Testing:
@@ -125,12 +116,14 @@ class Testing:
     __test__ = False
 
     def __init__(
-        self, theirs: Mapping[str, str], monkeypatch: pytest.MonkeyPatch
+        self,
+        theirs: Mapping[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        at_the_end: Callable[[Callable[[], object]], None],
     ) -> None:
-        self._monkeypatch = monkeypatch
-        self._tested: list[Tested] = []
+        self.tested: list[Tested] = []
+        self._monkeypatch, self._at_the_end = monkeypatch, at_the_end
         self._env: list[str] = []
-        self._signals = {each: signal.getsignal(each) for each in SIGNALS}
         for name, value in theirs.items():
             kept = name.upper() in _KEPT or name.upper().startswith(_KEPT_FROM)
             if not kept and os.environ.get(name) == value:
@@ -159,58 +152,27 @@ class Testing:
         self._env = list(env or ())
         for name, value in (env or {}).items():
             self._monkeypatch.setenv(name, value)
-        self._tested.append(tested := Tested(app, fakes or {}))
+        self.tested.append(tested := Tested(app))
+        self._at_the_end(tested.end)
         if app.autoload:
             app.modules.load_all()
-        for kind, fake in tested.fakes.items():
+        for kind, fake in (fakes or {}).items():
             app.container.provide(kind, fake)
         for name, value in settings.items():
             app.config[name] = value
         return tested
 
-    @asynccontextmanager
-    async def in_its_loop(self) -> AsyncIterator[None]:
-        """Around an async test, in the loop and the task of that."""
-        if not _in_a_loop():
-            raise RuntimeError(
-                "an app runs on asyncio alone, and this test on something else: have "
-                'the fixture anyio_backend give "asyncio"'
-            )
-        errors: list[Exception] = []
-        token = APP.set(APP.get())
-        try:
-            yield
-        finally:
-            for each in reversed(self._tested):
-                with collected(errors):
-                    await end(each.app, each.goes, each.fakes.values())
-            APP.reset(token)
-            _raise(errors)
 
-    def end(self) -> None:
-        errors: list[Exception] = []
-        for each in reversed(self._tested):
-            with collected(errors):
-                end_now(each.app, each.fakes.values())
+@contextmanager
+def put_back() -> Iterator[None]:
+    """The log and the signals, as they are now. An app that got one keeps them."""
+    numbers = signal.SIGTERM, signal.SIGINT
+    before = {each: signal.getsignal(each) for each in numbers}
+    try:
+        yield
+    finally:
         if (setup := sys.modules.get("kubed.core.logs.setup")) is not None:
             setup.LOGS.undo()
-        # An app that got one keeps them.
-        for number, handler in self._signals.items():
+        for number, handler in before.items():
             if signal.getsignal(number) is not handler:
                 signal.signal(number, handler)
-        _raise(errors)
-
-
-def _raise(errors: list[Exception]) -> None:
-    if len(errors) == 1:  # a group already, which names its app
-        raise errors[0]
-    if errors:
-        raise ExceptionGroup("what was left of the apps didn't stop well", errors)
-
-
-def _in_a_loop() -> bool:
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return False
-    return True

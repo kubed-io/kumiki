@@ -49,12 +49,10 @@ def _new(app):
 
 
 @pytest.fixture
-def served(caplog):
+def serving(caplog):
     @contextmanager
     def run(app, *words, code=0, command="serve"):
-        """A client of ``app`` while it serves. In a thread, it has no signals. What it
-        has read stays, so the second time it is as another process would have it."""
-        app = _new(app)
+        """A client of ``app`` while it serves. In a thread, it has no signals."""
         caplog.clear()
         ended = []
 
@@ -81,6 +79,13 @@ def served(caplog):
         assert ended == [code]
 
     return run
+
+
+@pytest.fixture
+def served(serving):
+    """The same for one that may have served before. What it has read stays, so it is as
+    another process would have it."""
+    return lambda app, *words, **given: serving(_new(app), *words, **given)
 
 
 @pytest.fixture

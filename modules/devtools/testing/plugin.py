@@ -38,23 +38,29 @@ def testing(
     sets does count. What the test started and left is stopped after it, and the log is
     put back.
     """
-    from .tested import Testing
+    import asyncio
+    from contextlib import AsyncExitStack
+
+    from .tested import Testing, put_back
 
     monkeypatch.setattr(sys, "argv", sys.argv[:1])
-    found = Testing(_THEIRS, monkeypatch)
-    test = getattr(request.node, "obj", None)
-    if inspect.iscoroutinefunction(test):
+    found = Testing(_THEIRS, monkeypatch, request.addfinalizer)
+    if inspect.iscoroutinefunction(test := getattr(request.node, "obj", None)):
         # Its loop has ended by the time that a fixture does, and which plugin has made
         # that loop is no matter here.
         @functools.wraps(test)
         async def and_its_end(*args: Any, **given: Any) -> None:
-            async with found.in_its_loop():
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                pytest.fail('an app is for asyncio: have anyio_backend give "asyncio"')
+            try:
                 await test(*args, **given)
+            finally:
+                async with AsyncExitStack() as ends:
+                    for each in found.tested:
+                        ends.push_async_callback(each.stop)
 
-        request.node.obj = and_its_end
-    try:
+        monkeypatch.setattr(request.node, "obj", and_its_end)
+    with put_back():
         yield found
-    finally:
-        if inspect.iscoroutinefunction(test):
-            request.node.obj = test
-        found.end()

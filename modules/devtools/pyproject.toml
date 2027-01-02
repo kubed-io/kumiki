@@ -27,8 +27,6 @@ maintainers = [{ name = "kubed-io" }]
 dependencies = [
   # The fixture `testing` takes its App.
   "kubed-core>=0.1.dev0",
-  # The server is built on it, and it brings FastMCP's client for tests.
-  "kubed-mcp>=0.1.dev0",
   "pytest",
   "pytest-asyncio",
   "pytest-xdist",
@@ -37,6 +35,11 @@ dependencies = [
   # A new minor can change the formatting: move this pin and lint.yml's together.
   "ruff>=0.17.8,<0.18",
 ]
+
+[project.optional-dependencies]
+# The server that serves the plugin. Its modules are loaded by any app in the same
+# environment, so the dev tools alone don't bring it.
+mcp = ["kubed-mcp>=0.1.dev0"]
 
 [project.scripts]
 kubed-devtools = "kubed.devtools.app:cli"

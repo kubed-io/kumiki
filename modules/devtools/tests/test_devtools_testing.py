@@ -10,14 +10,13 @@ import subprocess
 import sys
 import textwrap
 import threading
-import time
 
 import httpx2
 import pytest
 
-from kubed.core import App, Invalid, Run, Workers
+from kubed.core import App, Workers
 from kubed.core.errors import Missing
-from kubed.devtools.testing import Testing
+from kubed.devtools.testing import tested
 from kubed.http.module import HttpModule
 
 pytestmark = pytest.mark.unit
@@ -64,6 +63,8 @@ async def wait(run: Run):
     async def waits(): SEEN.append("waits"); await asyncio.Event().wait()
     await run.hold(waits)
     SEEN.append("waited")
+@command
+async def run_the_workers(workers: Workers): await workers.run()
 @api.get("/name")
 async def name(its: Settings) -> str: return its.name
 """
@@ -87,12 +88,6 @@ def shop(main):
     return lambda **given: App("shop", file="shop_app.main", version="1", **given)
 
 
-@pytest.fixture
-def another(monkeypatch):
-    """What a test has as ``testing``, whose end is in the middle of this one."""
-    return lambda **theirs: Testing(theirs, monkeypatch)
-
-
 # --- An app in a test -----------------------------------------------------------------
 
 
@@ -100,22 +95,16 @@ async def test_in_an_async_test(testing, shop, main):
     app = testing(shop(), {main.Router: Fake()}, shop={"name": "north"})
     its = await app.get(main.Shop)
     assert its.its.name == app.config.shop.name == "north"
-    assert await app.call("check", "--loud") == "north is well!"
+    assert await app.call("check", loud=True) == "north is well!"
     assert await app.get(main.Shop) is its
     assert main.SEEN == ["before", "after"]
-
-
-async def test_the_flags_of_settings_count(testing, shop, main):
-    app = testing(shop(), {main.Router: Fake()})
-    said = await app.call("--shop-name", "north", "check", "--loud")
-    assert said == "north is well!"
 
 
 def test_in_a_plain_test(testing, shop, main, capsys):
     app = testing(shop(), {main.Router: Fake()})
     its = app.get_now(main.Shop)
-    assert app.run("check") == 0
-    assert capsys.readouterr().out == "corner is well\n"
+    assert app.run("check", "--loud") == 0
+    assert capsys.readouterr().out == "corner is well!\n"
     assert app.get_now(main.Shop) is its
     assert main.SEEN == ["before", "after"]
 
@@ -124,36 +113,9 @@ async def test_what_is_wrong_comes_out(testing, shop, main):
     app = testing(shop())
     with pytest.raises(RuntimeError, match="the real one"):
         await app.call("check")
-    with pytest.raises(Invalid, match="--nope"):
-        await app.call("check", "--nope")
     with pytest.raises(Missing, match="nope"):
         await app.call("nope")
     assert main.SEEN == ["before", "after"]
-
-
-def test_each_says_what_the_other_kind_of_test_has(testing, shop):
-    app = testing(shop())
-    for ask, instead in ((app.get, "get_now"), (app.call, "run")):
-        with pytest.raises(RuntimeError, match=rf"a plain test that is app\.{instead}"):
-            ask(Run)
-
-    async def in_a_loop():
-        for ask, instead in ((app.get_now, "get"), (app.run, "call")):
-            with pytest.raises(RuntimeError, match=rf"await app\.{instead}\("):
-                ask(Run)
-
-    asyncio.run(in_a_loop())
-
-
-async def test_one_that_goes_on_is_told_to_stop(testing, shop, main):
-    app = testing(shop())
-    waits = app.call("wait")
-    with pytest.raises(RuntimeError, match="is running already"):
-        app.call("check")
-    await asyncio.sleep(0.01)
-    (await app.get(Run)).stop()
-    assert await waits is None
-    assert main.SEEN == ["waits", "waited"]
 
 
 class TestInAClass:
@@ -166,71 +128,49 @@ class TestInAClass:
 # --- What is left of it ---------------------------------------------------------------
 
 
-async def test_what_is_left_running_is_stopped(another, shop, main, caplog):
-    testing = another()
-    async with testing.in_its_loop():
-        app = testing(shop(), {main.Router: Fake()}, server={"port": 0})
-        await app.get(main.Hub)
-        await app.call("start")
-        await app.call("work")
-        await asyncio.sleep(0.01)
-        (up,) = [each for each in caplog.messages if "listening on" in each]
-        async with httpx2.AsyncClient(base_url=up.split()[-1]) as http:
-            assert (await http.get("/name")).json() == "corner"
-            # An app of which no command runs isn't about to stop.
-            assert (await http.get("/ready")).status_code == 200
-        app.call("wait")
-        await asyncio.sleep(0.01)
-    assert main.SEEN == ["polls", "waits", "waited", "polled", "closed"]
+async def test_what_is_left_running_is_stopped(testing, shop, main, caplog):
+    caplog.set_level("INFO")
+    app = testing(shop(), {main.Router: Fake()}, server={"port": 0})
+    await app.get(main.Hub)
+    await app.call("start")
+    await app.call("work")
+    await asyncio.sleep(0.01)
+    (up,) = [each for each in caplog.messages if "listening on" in each]
+    async with httpx2.AsyncClient(base_url=up.split()[-1]) as http:
+        assert (await http.get("/name")).json() == "corner"
+        assert (await http.get("/ready")).status_code == 200
+    await app.stop()
+    assert main.SEEN == ["polls", "polled", "closed"]
     with pytest.raises(httpx2.ConnectError):
         httpx2.get(up.split()[-1])
     assert not [each for each in caplog.records if each.levelno >= logging.WARNING]
 
 
-def test_so_it_is_in_a_plain_one(another, shop, main):
-    testing = another()
+def test_so_it_is_in_a_plain_one(testing, shop, main):
     app = testing(shop(), {main.Router: Fake()})
     assert app.get_now(main.Hub)
     assert app.run("work") == 0
-    testing.end()
+    app.end()
     assert main.SEEN == ["polls", "polled", "closed"]
-    assert app.app._runner is None
+    assert app.run("work") == 0  # as another process
 
 
-async def test_one_that_has_only_just_begun(another, shop, main):
-    testing = another()
-    began = time.monotonic()
-    async with testing.in_its_loop():
-        goes = testing(shop()).call("wait")
-    assert goes.done()
-    assert time.monotonic() - began < 1
-
-
-async def test_a_worker_that_the_test_started_itself(another, shop, main):
-    testing = another()
-    async with testing.in_its_loop():
-        await (await testing(shop()).get(Workers)).start("poll")
-        await asyncio.sleep(0)
-    assert main.SEEN == ["polls", "polled"]
-
-
-def test_one_that_runs_in_a_thread(another, shop, main):
-    testing = another()
-    app, codes = testing(shop()), []
-    thread = threading.Thread(target=lambda: codes.append(app.run("wait")))
-    thread.start()
-    while not main.SEEN:
-        time.sleep(0.01)
-    testing.end()
-    thread.join(5)
-    assert codes == [0]
-    assert main.SEEN == ["waits", "waited"]
+@pytest.mark.parametrize("name", ["serve", "run-the-workers"])
+async def test_one_that_goes_on_ends_with_its_task(testing, shop, main, name):
+    app = testing(shop(), server={"port": 0})
+    goes = asyncio.create_task(app.call(name))
+    await asyncio.sleep(0.2)
+    assert not goes.done()
+    goes.cancel()
+    await asyncio.wait([goes])
+    assert main.SEEN in ([], ["polls", "polled"])
+    assert not (await app.get(Workers)).list()["poll"]
 
 
 async def test_what_doesnt_end_is_cut_off_and_what_fails_comes_out(
-    another, shop, main, monkeypatch
+    testing, shop, main, monkeypatch
 ):
-    monkeypatch.setattr("kubed.devtools.testing.ending.PATIENCE", 0.05)
+    monkeypatch.setattr(tested, "PATIENCE", 0.05)
 
     async def hangs(_hub):
         main.SEEN.append("hangs")
@@ -240,42 +180,38 @@ async def test_what_doesnt_end_is_cut_off_and_what_fails_comes_out(
         raise ValueError("no end")
 
     monkeypatch.setattr(main.Hub, "close", hangs)
-    testing = another()
-    async with testing.in_its_loop():
-        await testing(shop()).get(main.Hub)
+    app = testing(shop())
+    await app.get(main.Hub)
+    await app.stop()
     assert main.SEEN == ["hangs"]
     monkeypatch.setattr(main.Hub, "close", fails)
-    testing = another()
-    with pytest.raises(ExceptionGroup, match="what was left of shop") as failed:
-        async with testing.in_its_loop():
-            await testing(shop()).call("work")
-            await testing(shop()).get(main.Hub)
-            await asyncio.sleep(0)
+    with pytest.raises(ExceptionGroup, match="what shop left") as failed:
+        await app.stop()
     assert failed.group_contains(ValueError, match="no end")
-    assert main.SEEN == ["hangs", "polls", "polled"]  # the other one all the same
+    monkeypatch.setattr(main.Hub, "close", hangs)
 
 
-def test_the_log_and_the_signals_are_put_back(another, shop):
+def test_the_log_and_the_signals_are_put_back(testing, shop):
     root = logging.getLogger()
     before = root.level, root.handlers[:], signal.getsignal(signal.SIGTERM)
-    testing = another()
-    app = testing(shop(), logging={"level": "ERROR"})
-    threading.Timer(0.05, os.kill, (os.getpid(), signal.SIGTERM)).start()
-    assert app.run("wait") == 0
-    assert signal.getsignal(signal.SIGTERM) is not before[2]
-    testing.end()
+    with tested.put_back():
+        app = testing(shop(), logging={"level": "ERROR"})
+        threading.Timer(0.05, os.kill, (os.getpid(), signal.SIGTERM)).start()
+        assert app.run("wait") == 0
+        assert signal.getsignal(signal.SIGTERM) is not before[2]
     assert (root.level, root.handlers, signal.getsignal(signal.SIGTERM)) == before
 
 
 # --- Whoever runs the tests -----------------------------------------------------------
 
 
-def test_nothing_of_whoever_runs_the_tests_counts(another, shop, monkeypatch):
+def test_nothing_of_whoever_runs_the_tests_counts(shop, monkeypatch, request):
     theirs = {"SHOP_NAME": "mine", "CONFIG_FILE": "/nowhere.yaml", "PATH": "/bin"}
     for name, value in theirs.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("LOG_LEVEL", "ERROR")  # which the suite set
-    testing = another(**theirs, LOG_LEVEL="DEBUG")
+    theirs["LOG_LEVEL"] = "DEBUG"
+    testing = tested.Testing(theirs, monkeypatch, request.node.addfinalizer)
     assert testing(shop()).config.shop.name == "corner"
     assert testing(shop()).config.logging.level == "ERROR"
     assert os.environ["PATH"] == "/bin"
@@ -362,6 +298,29 @@ def test_what_an_async_fixture_left_ends_with_its_loop(suite):
     async def test_async(working): assert await working.call("say") == "nothing"
     """
     assert "2 passed" in suite(source)
+
+
+def test_what_several_apps_left_is_stopped_though_one_fails(suite):
+    source = """
+    from kubed.core import client
+    class Hub:
+        async def close(self): raise ValueError("no end")
+    @client(stop="close")
+    def hub() -> Hub: return Hub()
+    async def leave(testing):
+        one, other = testing(app()), testing(app())
+        await one.call("work")
+        await other.get(Hub)
+    @pytest.mark.xfail(raises=ExceptionGroup, strict=True)
+    @pytest.mark.asyncio
+    async def test_async(testing): await leave(testing)
+    def test_plain(testing):
+        one, other = testing(app()), testing(app())
+        assert one.run("work") == 0
+        other.get_now(Hub)
+        with pytest.raises(ExceptionGroup, match="left"): other.end()
+    """
+    assert "1 passed, 1 xfailed" in suite(source)
 
 
 def test_it_costs_nothing_in_a_suite_that_doesnt_use_it(suite):

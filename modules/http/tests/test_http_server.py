@@ -9,11 +9,10 @@ import sys
 import textwrap
 import threading
 import time
-from contextlib import contextmanager
 
 import httpx2
 import pytest
-from app_ends import again, stop
+from app_ends import again
 
 from kubed.core import App, KubedError, KubedModule, Unavailable
 from kubed.http.module import HttpModule
@@ -46,38 +45,6 @@ def make(written):
         return App(name, file=file, version="1.2.3", **given), module
 
     return made
-
-
-@pytest.fixture
-def serving(caplog):
-    @contextmanager
-    def run(app, *words, code=0):
-        """A client of ``app`` while it serves. In a thread, it has no signals."""
-        caplog.clear()
-        ended = []
-
-        def go():
-            try:
-                ended.append(app.run("serve", "--port", "0", *words))
-            except Exception as error:  # noqa: BLE001 - the test looks at it
-                ended.append(error)
-
-        thread = threading.Thread(target=go)
-        thread.start()
-        try:
-            until = time.monotonic() + 20
-            while not (said := _said(caplog, "listening on")) and not ended:
-                assert time.monotonic() < until
-                time.sleep(0.01)
-            assert said, ended
-            with httpx2.Client(base_url=said[0].split()[-1]) as http:
-                yield http
-        finally:
-            stop(app)
-            thread.join(20)
-        assert ended == [code]
-
-    return run
 
 
 def _said(caplog, text):

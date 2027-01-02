@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import tomllib
-from importlib.metadata import version
+from importlib.metadata import entry_points, requires, version
 from pathlib import Path
+
+from packaging.requirements import Requirement
 
 import kubed
 import kubed.devtools
@@ -29,3 +31,19 @@ def test_every_folder_of_code_is_packaged():
         if not {"tests", "build"} & set(init.relative_to(MODULE).parts)
     }
     assert set(tool["setuptools"]["packages"]) == folders
+
+
+def test_what_it_needs_brings_no_module_into_an_app():
+    """An app loads what is installed beside it, and these are beside every app that is
+    tested with them. What the server needs is the extra ``mcp``."""
+    needed, seen = ["kubed-devtools"], set()
+    while needed:
+        name = needed.pop()
+        seen.add(name)
+        for each in map(Requirement, requires(name) or ()):
+            if each.marker is None or each.marker.evaluate({"extra": ""}):
+                needed += {each.name} - seen
+    brings = {each.dist.name for each in entry_points(group="modules.kubed.io")}
+    assert "kubed-core" in seen
+    assert "kubed-mcp" in brings
+    assert not brings & seen

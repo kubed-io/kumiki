@@ -11,10 +11,15 @@ import pytest
 from kubed.config.module import ConfigModule
 from kubed.core.logs.section import Logging
 from kubed.core.registry import registry
-from kubed.devtools.testing.ending import end_now as end
+from kubed.devtools.testing.tested import Tested
 
 # The core's own setting, for a test that has those of its own alone.
 OURS = next(c for c in registry.CLASSIFIERS if getattr(c, "definition", 0) is Logging)
+
+
+def end(app: Any) -> None:
+    """Stops what goes on beside the commands, and ends the app's loop."""
+    Tested(app).end()
 
 
 def once(app: Any, *words: str, **given: Any) -> int:

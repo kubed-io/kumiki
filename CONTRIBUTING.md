@@ -160,8 +160,9 @@ curl http://127.0.0.1:8000/health
 
 ### Connect a client
 
-[Claude Code][] reads `.mcp.json` from the root of a project. In this repository, or in any project
-with `kubed-devtools` as a development dependency, this has it start the server over stdio:
+[Claude Code][] reads `.mcp.json` from the root of a project. In this repository, which has
+`kubed-devtools[mcp]` as a development dependency, this has it start the server over stdio. Another
+project does it as [its README](modules/devtools/README.md#connect-your-agent) says:
 
 ```json
 {

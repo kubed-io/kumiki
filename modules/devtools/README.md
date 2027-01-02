@@ -2,21 +2,31 @@
 
 **The dev tools for [Kumiki](https://github.com/kubed-io/kumiki), and an [MCP](https://modelcontextprotocol.io/) server whose skills teach an agent to build on it.**
 
-Name it as your project's one development dependency. It brings [pytest](https://docs.pytest.org/),
-[Ruff](https://docs.astral.sh/ruff/) and the server, and none of it ships with your app.
+Name it as your project's one development dependency. It brings [pytest](https://docs.pytest.org/) with
+a [fixture for your app](#test-an-app), and [Ruff](https://docs.astral.sh/ruff/), and none of it ships
+with your app. The server is the extra `kubed-devtools[mcp]`.
 
 ## Connect your agent
 
-In a project that has `kubed-devtools` as a development dependency, put this in `.mcp.json` at its
-root, the file [Claude Code](https://code.claude.com/docs/en/mcp) reads. The client starts the server
-over stdio with [uv](https://docs.astral.sh/uv/):
+Give the server a dependency group of its own in your `pyproject.toml`. An app loads every module that is
+installed beside it, and the server brings some that your app may not have:
+
+```toml
+[dependency-groups]
+dev = ["kubed-devtools"]
+agents = ["kubed-devtools[mcp]"]
+```
+
+Then put this in `.mcp.json` at the project's root, the file
+[Claude Code](https://code.claude.com/docs/en/mcp) reads. The client starts the server over stdio with
+[uv](https://docs.astral.sh/uv/), and `--isolated` keeps it out of your project's environment:
 
 ```json
 {
   "mcpServers": {
     "kumiki": {
       "command": "uv",
-      "args": ["run", "kubed-devtools"]
+      "args": ["run", "--isolated", "--only-group", "agents", "kubed-devtools"]
     }
   }
 }
@@ -25,7 +35,7 @@ over stdio with [uv](https://docs.astral.sh/uv/):
 To serve over HTTP instead, start the server and leave it running:
 
 ```sh
-uv run kubed-devtools --transport http
+uv run --isolated --only-group agents kubed-devtools --transport http
 ```
 
 and point the client at it:
