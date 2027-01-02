@@ -452,7 +452,7 @@ class App:
         except Exception as error:
             if failed is None or error is failed:
                 raise
-            also(error)  # from what the command had for its call
+            also(error, failed)  # from what the command had for its call
         else:
             return _exit_code(result)
         finally:
@@ -474,7 +474,7 @@ def _first_of(errors: list[BaseException]) -> BaseException:
     apart = [each for error in errors for each in known(error) or [error]]
     first, *others = {id(error): error for error in apart}.values()
     for error in others:
-        also(error)
+        also(error, first)
     return first
 
 

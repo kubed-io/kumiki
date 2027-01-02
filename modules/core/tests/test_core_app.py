@@ -550,6 +550,30 @@ def test_a_bug_beside_what_was_foreseen_is_a_bug(make):
         once(app, "go")
 
 
+@pytest.mark.parametrize(
+    ("raises", "said"),
+    [
+        ('Unavailable("no link")', 0),  # the same again
+        ('Unavailable("no disk")', 1),
+        ('ValueError("no link")', 1),  # a bug
+        ('ExceptionGroup("", [Unavailable("no link"), ValueError("no link")])', 1),
+    ],
+)
+def test_an_error_of_a_hook_after_it_is_another_when_it_says_more(
+    make, caplog, raises, said
+):
+    app, _ = make(f"""
+        from kubed.core import Unavailable, after
+        @command
+        def go(): raise Unavailable("no link")
+        @after(go)
+        def clean(): raise {raises}
+    """)
+    with pytest.raises(KubedError, match="no link"):
+        once(app, "go")
+    assert caplog.messages.count("another error, after the first") == said
+
+
 def test_whoever_asks_gets_the_app_and_its_container(make):
     app, module = make("""
         from kubed.core import Container
