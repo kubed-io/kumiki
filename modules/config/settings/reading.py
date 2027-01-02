@@ -10,13 +10,12 @@ import typing
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from functools import partial
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from kubed.core.errors import Misconfigured, NotFound
+from kubed.core.errors import Misconfigured
 from kubed.core.interfaces.setting import Setting
-from kubed.core.registry.references import OWN, Reference, References
 from kubed.core.serving.parsers import Parsers
+from kubed.core.serving.references import References
 from kubed.core.settings.declared import Described, done
 from kubed.core.settings.definition import UNSAID
 from kubed.core.settings.fields import Said, is_secret
@@ -31,15 +30,18 @@ if TYPE_CHECKING:
 
     from .. import Found, Merged
     from ..plain.parts import Part
+    from .behind import Behind
 
 
 class Known(Described):
     """What is known of a setting that was read."""
 
-    def __init__(self, box: Container, reads: Reads) -> None:
+    def __init__(self, reads: Reads) -> None:
         super().__init__(reads.it)
-        self._box, self._reads = box, reads
-        self.merged: Merged | None = None  # when something in it was a reference
+        self._reads = reads
+        # When something in it was a reference.
+        self.merged: Merged | None = None
+        self.behind: Behind | None = None
 
     @property
     def parts(self) -> list[Part]:
@@ -54,12 +56,10 @@ class Known(Described):
             self._reads.key.set_by_code((), taken_apart(setting.value))
 
     async def again(self, setting: Setting[Any]) -> None:
-        if self.merged is None:
-            return
-        from .again import ask_again
+        if self.behind is not None:
+            from .again import ask_again
 
-        references = await self._box.resolve(References, (), type(setting))
-        await ask_again(setting, self, references)
+            await ask_again(setting, self)
 
 
 def read(
@@ -76,7 +76,7 @@ def read(
 
     ``needs`` is what the constructors of its classes have injected, ``texts`` are those
     of its flags and words, and ``named`` is what names the ``file``."""
-    about, it = Known(box, reads), reads.it
+    about, it = Known(reads), reads.it
 
     def finish(make: Callable[[], Any], sources: Mapping[str, Any]) -> Any:
         by = {p: s for p, s in sources.items() if s.kind != "default"}
@@ -92,43 +92,30 @@ def read(
         )
         if made is not UNSAID:  # and then nothing of it needed pydantic
             return made
+    from .behind import Behind
     from .model import as_its_own
 
     with in_a_line():
-        schemes = box.names(Reference)
-        merged = reads.key.merged(file, flags=texts, schemes=schemes, code=code)
-    theirs = [each for each in merged.references if each.scheme not in OWN]
-    about.merged = merged if merged.references else None
+        references = box._now(References, (), None)
+        schemes = references.list()
+        merged = reads.key.merged(
+            file, flags=texts, schemes=schemes, alone=True, code=code
+        )
+    behind = Behind(references, schemes, merged.references)
+    if merged.references:
+        about.merged, about.behind = merged, behind
 
-    def value_by(answer: Callable[[str], str]) -> Any:
-        from .. import Resolver
-
-        # A scheme that was moved is still answered, and isn't listed.
-        known = dict.fromkeys([*schemes, *(each.scheme for each in theirs)], answer)
+    def value() -> Any:
         parsers = partial(box._now, Parsers, (), None)
         with in_a_line(), reads_with(parsers):
-            found: Found = merged.resolved(Resolver(os.environ, Path.cwd(), known))
+            found: Found = merged.resolved(behind)
         return finish(lambda: as_its_own(found.value, needs, (it.name,)), found.sources)
 
     async def waited() -> Any:
-        references = await box.resolve(References, (), it.declared.made)
-        await references.find(theirs)
-        return value_by(answers(references))
+        await behind.find()
+        return value()
 
-    return waited() if theirs else value_by(str)  # which nothing calls
-
-
-def answers(references: References) -> Callable[[str], str]:
-    """What was found last at a URI, as a ``Resolver`` asks for it."""
-    from ..references.readers import _ReadFailed
-
-    def read(uri: str) -> str:
-        try:
-            return references.last(uri)
-        except NotFound as error:
-            raise _ReadFailed(str(error)) from None
-
-    return read
+    return waited() if behind.waits else value()
 
 
 def _in_the_environment(part: Part) -> bool:

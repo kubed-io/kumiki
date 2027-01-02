@@ -2,31 +2,25 @@
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from kubed.core.errors import Misconfigured
 from kubed.core.interfaces.setting import Setting
-from kubed.core.registry.references import OWN, References
 from kubed.core.settings.walk import secrets_in
 
 if TYPE_CHECKING:
     from .reading import Known
 
 
-async def ask_again(
-    setting: Setting[Any], about: Known, references: References
-) -> None:
+async def ask_again(setting: Setting[Any], about: Known) -> None:
     """A ``SecretStr`` gives its new text from then on, whoever has it. A secret of
     another type can't change, so the setting has a new one in its place."""
-    from .. import ConfigError, Resolver, reference_of
-    from .reading import answers, in_a_line
+    from .. import ConfigError, reference_of
+    from .reading import in_a_line
 
-    merged = about.merged
-    assert merged is not None
-    theirs = [each for each in merged.references if each.scheme not in OWN]
-    await references.find(theirs)
+    merged, behind = about.merged, about.behind
+    assert merged is not None and behind is not None
+    await behind.find()
     for secret in secrets_in(setting._value, about.hidden):
         if reference_of(secret) is None:
             continue
@@ -47,9 +41,8 @@ async def ask_again(
     ]
     if not plain:
         return
-    known = {each.scheme: answers(references) for each in theirs}
     with in_a_line():
-        found = merged.resolved(Resolver(os.environ, Path.cwd(), known))
+        found = merged.resolved(behind)
     for path in plain:
         above, _, name = path.rpartition(".")
         new = _at(found.value, path)

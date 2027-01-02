@@ -15,7 +15,6 @@ from kubed.core.errors import Misconfigured, Missing, Miswired, TooLate
 from kubed.core.interfaces.setting import Setting, value_of
 from kubed.core.registry import registry
 from kubed.core.registry.module import BRINGING, modules_of
-from kubed.core.registry.references import Reference
 from kubed.core.registry.registry import read_of
 from kubed.core.registry.symbols import (
     SINGLETON,
@@ -23,6 +22,7 @@ from kubed.core.registry.symbols import (
     name_of,
     place_of,
 )
+from kubed.core.serving.references import References
 from kubed.core.settings.declared import Again, Declared, declared_by, symbol
 from kubed.core.settings.fields import class_in, is_setting_class
 from kubed.core.settings.make import taken_apart
@@ -85,7 +85,10 @@ class ByCode:
             it = self._reads(declared)
             self._check_class(it, below, value)
             found = it.key.set_by_code(
-                below, taken_apart(value), schemes=container.names(Reference)
+                below,
+                taken_apart(value),
+                schemes=container._now(References, (), None).list(),
+                alone=True,
             )
         sets = self.sets.setdefault(declared, {})
         for at in found:

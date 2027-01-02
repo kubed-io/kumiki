@@ -35,7 +35,8 @@ from enum import IntEnum
 from importlib import import_module, metadata
 from typing import Any, TypeVar
 
-from . import parsers, principal, serving  # noqa: F401 - what the core brings is there
+# What the core brings is there.
+from . import parsers, principal, references, serving  # noqa: F401
 from .container.container import Container
 from .container.moments import also
 from .container.plain import package_of

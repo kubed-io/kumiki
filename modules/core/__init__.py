@@ -30,7 +30,7 @@ if TYPE_CHECKING:
         known,
     )
     from .extensions import Group, Implementations
-    from .interfaces import ConfigService, Parser, Setting, Worker
+    from .interfaces import ConfigService, Parser, Reference, Setting, Worker
     from .logs.loggers import hold, quiet
     from .logs.section import Logging
     from .modules import Modules
@@ -47,8 +47,6 @@ if TYPE_CHECKING:
         KubedModule,
         Label,
         Recipe,
-        Reference,
-        References,
         after,
         before,
         client,
@@ -80,6 +78,7 @@ if TYPE_CHECKING:
         Live,
         Parsers,
         Ready,
+        References,
         RoundEnded,
         RoundStarting,
         Started,
@@ -186,7 +185,7 @@ _HOMES = {
     **dict.fromkeys(__all__, "registry"),
     **dict.fromkeys(("App", "CommandEnded", "CommandStarting", "Exit"), "app"),
     **dict.fromkeys(("Checks", "Live", "Ready", "Started"), "serving"),
-    **dict.fromkeys(("Clients", "Health", "Parsers"), "serving"),
+    **dict.fromkeys(("Clients", "Health", "Parsers", "References"), "serving"),
     **dict.fromkeys(("RoundEnded", "RoundStarting", "Workers"), "serving"),
     "Background": "background",
     "Modules": "modules",
@@ -198,7 +197,7 @@ _HOMES = {
     "file": "settings.files",
     "Setting": "settings",
     "SecretStr": "settings.secret",
-    **dict.fromkeys(("ConfigService", "Parser", "Worker"), "interfaces"),
+    **dict.fromkeys(("ConfigService", "Parser", "Reference", "Worker"), "interfaces"),
     "Logging": "logs.section",
     **dict.fromkeys(("hold", "quiet"), "logs.loggers"),
     **dict.fromkeys(_ERRORS, "errors"),

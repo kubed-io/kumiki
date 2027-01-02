@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Annotated, Any, NamedTuple, TypeVar
 
 from ..errors import Missing
+from ..interfaces.reference import Reference
 from ..registry import changes as recorded
 from ..registry import module as modules
 from ..registry import registry
@@ -27,7 +28,6 @@ from ..registry.givers import GIVERS, Giver, owner_of
 from ..registry.inputs import Input, inputs_of
 from ..registry.marks import SELF
 from ..registry.module import BRINGING, modules_of
-from ..registry.references import Reference
 from ..registry.registry import Classifier, Unreadable, read_of
 from ..registry.service import Service
 from ..registry.symbols import (

@@ -22,6 +22,6 @@ All notable changes to `kubed-config` are listed here, in the format of
 - Write the schema of many keys with `keys_schema`, and find the names in a file that no key has with `unknown_keys`.
 - Read a config file in another format than YAML: `ConfigFile(path, parse)` calls `parse` with what the file's name ends with and its text.
 - Bring your own reference schemes, such as `op://`, with `Resolver`.
-- Wait for what a reference stands for: `Key.merged` gives a key's `references` before any is read, and `resolved` takes what you found. `reference_of(secret)` says what a secret was given as.
+- Wait for what a reference stands for: `Key.merged` gives a key's `references` before any is read, and `resolved` takes what you found. `reference_of(secret)` says what a secret was given as. With `alone=True` the `schemes` that you hand it are all that there are, so `env://` and `file://` are none by themselves.
 - Run beside a Kubernetes Service named `redis`: the `REDIS_PORT` that Kubernetes writes isn't taken for `redis.port`. A name that you state is always read.
 - Import `kubed.config` in next to no time: pydantic is loaded once a name that needs it is used.

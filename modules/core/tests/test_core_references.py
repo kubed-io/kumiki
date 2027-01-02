@@ -193,7 +193,7 @@ async def test_who_answers_is_a_thing_in_the_container(op):
     app, plug = op(
         "@reference('op')\ndef mine(uri): return 'the app'", DB_PASSWORD="op://v/a"
     )
-    assert app.container.names(Reference) == ["op"]
+    assert app.container.names(Reference) == ["env", "file", "op"]
     assert (await value(app, "db")).password.get_secret_value() == "the app"
     assert plug.SEEN == []
 
@@ -495,12 +495,10 @@ async def test_code_asks_for_a_uri(op, tmp_path):
     [
         ("@reference('op://')\ndef f(uri): ...", "takes a scheme"),
         ("@reference\ndef f(uri): ...", "takes a scheme"),
-        ("@reference('env')\ndef f(uri): ...", "read by the config itself"),
         ("@reference('op')\ndef f(): ...", "no first parameter"),
         ("@reference('op')\ndef f(*, uri): ...", "no first parameter"),
-        ("@reference('op')\nclass A: ...", "takes a function"),
+        ("@reference('op')\nclass A: ...", "has no __call__"),
         ("@reference('op')\ndef f(uri): yield", "yields"),
-        ("class A:\n    @reference('op')\n    def f(self, uri): ...", "of a file"),
     ],
 )
 def test_a_wrong_one_is_said_at_import(written, line, said):

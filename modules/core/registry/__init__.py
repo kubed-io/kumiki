@@ -10,7 +10,7 @@ from .hooks import hook
 from .inputs import Arguments
 from .module import KubedModule
 from .records import record
-from .references import Reference, References, reference
+from .references import reference
 from .registry import Classifier, provide, wrap
 from .running import Command, after, before, command, commands
 from .service import service
@@ -40,8 +40,6 @@ __all__ = [
     "KubedModule",
     "Label",
     "Recipe",
-    "Reference",
-    "References",
     "after",
     "before",
     "client",

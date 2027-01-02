@@ -8,6 +8,7 @@ from .clients import Clients
 from .health import Health
 from .loop import RoundEnded, RoundStarting
 from .parsers import Parsers
+from .references import References
 from .workers import Workers
 
 __all__ = [
@@ -17,6 +18,7 @@ __all__ = [
     "Live",
     "Parsers",
     "Ready",
+    "References",
     "RoundEnded",
     "RoundStarting",
     "Started",

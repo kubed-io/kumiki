@@ -182,22 +182,27 @@ class Key:
         return merged.resolved(resolver)
 
     def set_by_code(
-        self, path: Sequence[str], value: Any, *, schemes: Iterable[str] = ()
+        self,
+        path: Sequence[str],
+        value: Any,
+        *,
+        schemes: Iterable[str] = (),
+        alone: bool = False,
     ) -> dict[tuple[str, ...], tuple[Any, Any]]:
         """What ``value`` sets at ``path``, which is below this key, or empty for all of
         it: each setting by its path, as it was given, which is for ``merged``, and as
         its type has it.
 
         A mapping sets what it has of a model's settings, and a model all of them. Any
-        other is the setting's whole value, whatever other sources have. ``schemes`` are
-        as ``merged`` has them.
+        other is the setting's whole value, whatever other sources have. ``schemes`` and
+        ``alone`` are as ``merged`` has them.
 
         Raises:
             ConfigError: It isn't of the setting's type, there is no such setting, or a
                 reference is in it.
         """
         found, lines = _set_by_code(
-            self._composition, (self.name, *path), value, _prefixes(schemes)
+            self._composition, (self.name, *path), value, _prefixes(schemes, alone)
         )
         if lines:
             raise self._refused(lines)
@@ -210,19 +215,21 @@ class Key:
         environ: Mapping[str, str] | None = None,
         flags: Mapping[str | int, str | bool | Sequence[str]] | None = None,
         schemes: Iterable[str] = (),
+        alone: bool = False,
         code: Mapping[tuple[str, ...], Any] | None = None,
     ) -> Merged:
         """The first half of ``read``, up to its references, with the same sources.
 
         ``schemes`` are those that the caller answers beside ``env`` and ``file``, as
         the ``Resolver`` for the second half has them: in a setting that can hold other
-        text too, only a scheme that is known makes a reference.
+        text too, only a scheme that is known makes a reference. With ``alone`` there
+        are no others, and so not those two by themselves.
 
         Raises:
             ConfigError: A source can't be read, or has what its setting can't take.
         """
         environ = os.environ if environ is None else environ
-        return self._merged(file, environ, flags, _prefixes(schemes), code)
+        return self._merged(file, environ, flags, _prefixes(schemes, alone), code)
 
     def _merged(
         self,
@@ -251,8 +258,8 @@ class Key:
         return {**alone, "$defs": whole["$defs"]} if "$defs" in whole else alone
 
 
-def _prefixes(schemes: Iterable[str]) -> tuple[str, ...]:
-    return (*PREFIXES, *(f"{each}://" for each in schemes))
+def _prefixes(schemes: Iterable[str], alone: bool) -> tuple[str, ...]:
+    return (*(() if alone else PREFIXES), *(f"{each}://" for each in schemes))
 
 
 def keys_schema(keys: Iterable[Key]) -> dict[str, Any]:

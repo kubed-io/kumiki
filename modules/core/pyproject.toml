@@ -61,6 +61,7 @@ packages = [
   "kubed.core.logs",
   "kubed.core.settings",
   "kubed.core.parsers",
+  "kubed.core.references",
 ]
 include-package-data = false
 

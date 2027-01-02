@@ -313,6 +313,7 @@ class Container(_Keeper):
         self.sessions: dict[tuple[Any, Any], _Session] = {}
         self.hooks = Hooks(self.meanings)
         self.locks: dict[Any, threading.RLock] = {}  # build_now's, one for each key
+        self.making: dict[Any, None] = {}  # what build_now calls a factory for
 
     def register(self, key: Any, recipe: Recipe) -> None:
         """This container's own, before what any file registers. An error once ``key``
@@ -820,12 +821,18 @@ class Container(_Keeper):
         with self.locks.setdefault(key, threading.RLock()):
             if key in self.built:
                 return self.built[key]
+            if key in self.making:  # by this thread, as it has the lock
+                steps = list(self.making)
+                raise _cycle((*steps[steps.index(key) :], *path, key))
+            self.making[key] = None
             # A context of its own, as a task of its own has (RULE-38).
             try:
                 made = of_the_app().run(lambda: make(recipe.factory, kwargs))
             except Exception as error:
                 _mark(error, name_of(key), shared=True)
                 raise
+            finally:
+                del self.making[key]
             made = self.built.setdefault(key, self._made_now(key, made))
             _bind(made, self)
             return made
