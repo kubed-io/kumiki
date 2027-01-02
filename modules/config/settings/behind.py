@@ -22,7 +22,8 @@ class Behind(Resolver):
     """Reads them for whoever checks the setting, and later for its secrets.
 
     One that says ``each_time`` is asked whenever a secret's value is got. What any
-    other gave is kept until the setting is resolved again, as a secret can't wait.
+    other gave is kept until the setting is resolved again: ``find_now`` or
+    ``find`` asks those, which ``kept`` has.
     """
 
     def __init__(
@@ -48,7 +49,7 @@ class Behind(Resolver):
         if wrong:
             hint = "a secret that is itself a URL needs references=False in its setting"
             raise Misconfigured("; ".join(wrong), detail=hint)
-        self.waits = [e for uri, e in self._given.items() if uri not in self._now]
+        self.kept = [e for uri, e in self._given.items() if uri not in self._now]
 
     @property
     def prefixes(self) -> tuple[str, ...]:
@@ -57,10 +58,30 @@ class Behind(Resolver):
     def reader(self, reference: str) -> Callable[[], str]:
         return partial(self._read, reference)
 
+    def find_now(self) -> bool:
+        """Asks each of those, when none of them is async or needs something that is.
+        Otherwise it gives False, and ``find`` has to be waited for."""
+        try:
+            for each in self.kept:  # before anybody is asked
+                with _said_for(each):
+                    self._references.who_now(each.uri)
+            for each in self.kept:
+                with _said_for(each):
+                    try:
+                        found = self._references.get_now(each.uri), ""
+                    except NotFound as error:  # which whoever reads it says
+                        found = "", _why(each, error)
+                    self._found[each.uri] = found
+        except Missing as error:
+            if not error.waits:
+                raise
+            return False
+        return True
+
     async def find(self) -> None:
-        """Asks for each that has to be waited for. One after another, and in the task
-        of whoever asks: that is how a loop is found (RULE-3)."""
-        for each in self.waits:
+        """The same, and it waits. One after another, and in the task of whoever asks:
+        that is how a loop is found (RULE-3)."""
+        for each in self.kept:
             with _said_for(each):
                 await self._references.who(each.uri)
                 if self._ask_now(each.uri):

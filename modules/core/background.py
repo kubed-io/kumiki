@@ -68,6 +68,16 @@ class Background:
     def running(self) -> bool:
         return not self.task.done()
 
+    @property
+    def forgotten(self) -> bool:
+        """Nobody told it to stop, and it goes on, or did until its loop ended."""
+        return self.running or (self._cut and not (self.told or self.shown))
+
+    @property
+    def _cut(self) -> bool:
+        """Also when its work has heard that, and returned."""
+        return self.task.cancelled() or self.task.cancelling() > 0
+
     async def over(self) -> None:
         """Returns when it has ended, and raises what it ended with, which is then said
         nowhere else."""
@@ -96,9 +106,13 @@ class Background:
         return f"{at.name} ({at.filename}:{at.lineno})"
 
     def _how(self) -> BaseException | None:
-        if self.task.cancelled():
-            return None if self.told else RuntimeError(f"{self.says} was cancelled")
-        return self.task.exception() or self.task.result()[1]
+        if not self.task.cancelled():
+            error = self.task.exception() or self.task.result()[1]
+            if error is not None:
+                return error
+        if self._cut and not self.told:
+            return RuntimeError(f"{self.says} was cancelled")
+        return None
 
     def _has_ended(self, _task: Any) -> None:
         error = self._how()
@@ -127,7 +141,7 @@ class LeftRunning(RuntimeError):
 def left_running(name: str, beside: Iterable[Background]) -> LeftRunning | None:
     """What the process of the app ``name`` leaves behind. Its developer has to see
     that, so it is an error."""
-    left = [each for each in beside if each.running]
+    left = [each for each in beside if each.forgotten]
     if not left:
         return None
     kinds: dict[str, list[str]] = {}

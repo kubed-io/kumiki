@@ -13,6 +13,11 @@ All notable changes to `kubed-core` are listed here, in the format of
 
 ### Added
 
+- Run a command where an event loop runs already, as in a notebook, a test or another app: `await app.run_async("check")` is `app.run("check")` without a loop and signals of its own. What it starts goes on until the next one.
+- Run a command by what has `@command`, and not only by its name: `app.run(hello)`, `app.run(ServerModule.start)`.
+- Write a worker with `def` when what it calls isn't async. Its round runs in a thread, so a server beside it goes on answering. So does the `work` of a class that extends `Worker`.
+- Hear at once that an async function can't be waited for, where you declare it: in `setting(read=...)`, in a `Parser`, in a `ConfigService` and in the `end` of a `Worker`.
+- Get a setting whose secret is behind a reference with `config.get(...)`, without `await config.resolve(...)` first, when neither who answers it nor what that needs is async. `references.get_now(uri)` is the same for a URI.
 - Clean up in an `@after` hook and have it finish: a first signal doesn't cut it off, and a second one ends the process.
 - Put a hook on a command by its function's name as well: `@after("open_the_doors")` is for `open-the-doors`.
 - Ask for help with `-h` too. So no flag of your app can be that.

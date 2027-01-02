@@ -7,14 +7,15 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from time import monotonic
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from ..container.container import _made
 from ..container.moments import between
 from ..errors import KubedError, Unavailable, known, level_of
 from ..interfaces.worker import Worker
 from ..registry.symbols import held_by
+from ..waiting import beside
 from .rounds import Rounds
 
 if TYPE_CHECKING:
@@ -45,7 +46,8 @@ class RoundEnded:
 
 class Loop(Worker):
     """Calls ``function`` round after round, with its needs filled for each. A round
-    that fails is logged, and the next one comes."""
+    that fails is logged, and the next one comes. The needs are built on the event loop,
+    and only the function is called in a thread, when it isn't async."""
 
     def __init__(
         self,
@@ -93,6 +95,12 @@ class Loop(Worker):
         rounds, box = self._rounds, self._container
         seen: set[type] = set()  # errors foreseen since the last round that worked
         rounds.every = every or 0.0
+
+        def goes(kwargs: dict[str, Any]) -> Any:
+            return beside(
+                self._function, f"a round of the worker {self.name}", **kwargs
+            )
+
         while not self._over.is_set():
             at, pause = monotonic(), 0.0
             rounds.begin()
@@ -109,7 +117,7 @@ class Loop(Worker):
                     with self._waiting(not self._finishes):
                         await between(
                             box,
-                            lambda kwargs=kwargs: _made(self._function, kwargs),
+                            partial(goes, kwargs),
                             RoundStarting(self.name),
                             lambda error=None: RoundEnded(self.name, error),
                         )

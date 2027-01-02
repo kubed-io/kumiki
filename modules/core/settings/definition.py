@@ -23,6 +23,7 @@ from typing import (
 )
 
 from ..errors import Missing
+from ..waiting import never_awaited
 from .names import _default_arg, _default_env, _why_taken
 
 if TYPE_CHECKING:
@@ -305,6 +306,7 @@ def check_how(whose: str, how: Mapping[str, Any]) -> None:
     for name in ("read", "make"):
         if name in how and not callable(how[name]):
             raise TypeError(f"{whose}: {name}= is a function, not {how[name]!r}")
+        never_awaited(how.get(name), f"{whose}: {name}=")
 
 
 def _is_env(name: Any) -> bool:

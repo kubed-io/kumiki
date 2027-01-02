@@ -40,6 +40,12 @@ def worker(function: Any = None, /, *, every: Any = None, finish: bool = True) -
     stopped. With it, the round that has begun is finished first. With
     ``finish=False`` that is cancelled too: it is for a round that can hang, and that
     nobody misses when it is left in the middle.
+
+    One that isn't async runs in a thread, so that everything else goes on meanwhile. It
+    has a new one for each round, so what may only be used in the thread that made it,
+    such as a connection of SQLite, is for ``async def``. A thread can't be cancelled:
+    where that is said above, whoever stops the worker just waits no longer, and the
+    round goes on until it returns or the process ends.
     """
     if every is not None and not callable(every) and not every > 0:
         raise ValueError(f"every is a number of seconds above 0, not {every!r}")

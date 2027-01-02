@@ -8,7 +8,7 @@ import signal
 import socket
 import threading
 from collections.abc import Awaitable, Callable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from contextvars import Context, ContextVar
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -73,16 +73,18 @@ class Run:
         self._wakes: tuple[socket.socket, socket.socket] | None = None
 
     @contextmanager
-    def one(self) -> Iterator[None]:
-        """One command, from nothing."""
+    def one(self, *, signals: bool) -> Iterator[None]:
+        """One command, from nothing. ``signals`` is whether they are the app's, and so
+        is the loop then."""
         self._begin()
         self.going = True
         try:
-            with self._guarded():
+            with self._guarded() if signals else nullcontext():
                 yield
         finally:
             self.going = False
-            self.told = True  # for what was left behind
+            # For what was left behind, unless the loop goes on, and that with it.
+            self.told = signals
 
     async def told_to_stop(self) -> None:
         self._loop = asyncio.get_running_loop()

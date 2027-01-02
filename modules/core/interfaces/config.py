@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar, overload
 
 from ..errors import Invalid, Missing, Miswired
+from ..waiting import never_awaited_in
 from .setting import Setting
 
 T = TypeVar("T")
@@ -13,6 +14,12 @@ T = TypeVar("T")
 
 class NoSuchKey(Missing, AttributeError):
     """For ``app.config.nope``. ``hasattr`` goes by it."""
+
+
+_NEVER_AWAITED = (
+    *("get", "set", "register", "names", "schema", "parse", "parse_known"),
+    *("take", "inputs"),
+)
 
 
 class ConfigService(Protocol):
@@ -40,6 +47,10 @@ class ConfigService(Protocol):
     """
 
     if not TYPE_CHECKING:  # or a class that doesn't extend this had to have it too
+
+        def __init_subclass__(cls, **given: Any) -> None:
+            super().__init_subclass__(**given)
+            never_awaited_in(cls, *_NEVER_AWAITED)
 
         def __kubed_bind__(self, container: Any) -> None:
             """The container says that it has this one. The settings are there."""

@@ -91,11 +91,12 @@ def shop(main):
 # --- An app in a test -----------------------------------------------------------------
 
 
-async def test_in_an_async_test(testing, shop, main):
+async def test_in_an_async_test(testing, shop, main, capsys):
     app = testing(shop(), {main.Router: Fake()}, shop={"name": "north"})
     its = await app.get(main.Shop)
     assert its.its.name == app.config.shop.name == "north"
-    assert await app.call("check", loud=True) == "north is well!"
+    assert await app.run_async("check", loud=True) == 0
+    assert capsys.readouterr().out == "north is well!\n"
     assert await app.get(main.Shop) is its
     assert main.SEEN == ["before", "after"]
 
@@ -112,17 +113,18 @@ def test_in_a_plain_test(testing, shop, main, capsys):
 async def test_what_is_wrong_comes_out(testing, shop, main):
     app = testing(shop())
     with pytest.raises(RuntimeError, match="the real one"):
-        await app.call("check")
+        await app.run_async("check")
     with pytest.raises(Missing, match="nope"):
-        await app.call("nope")
+        await app.run_async("nope")
     assert main.SEEN == ["before", "after"]
 
 
 class TestInAClass:
     @pytest.mark.parametrize("name", ["north", "south"])
-    async def test_a_method_with_parameters(self, testing, shop, main, name):
+    async def test_a_method_with_parameters(self, testing, shop, main, name, capsys):
         app = testing(shop(), {main.Router: Fake()}, shop={"name": name})
-        assert await app.call("check") == f"{name} is well"
+        assert await app.run_async(main.check) == 0
+        assert capsys.readouterr().out == f"{name} is well\n"
 
 
 # --- What is left of it ---------------------------------------------------------------
@@ -132,8 +134,8 @@ async def test_what_is_left_running_is_stopped(testing, shop, main, caplog):
     caplog.set_level("INFO")
     app = testing(shop(), {main.Router: Fake()}, server={"port": 0})
     await app.get(main.Hub)
-    await app.call("start")
-    await app.call("work")
+    await app.run_async("start")
+    await app.run_async("work")
     await asyncio.sleep(0.01)
     (up,) = [each for each in caplog.messages if "listening on" in each]
     async with httpx2.AsyncClient(base_url=up.split()[-1]) as http:
@@ -158,7 +160,7 @@ def test_so_it_is_in_a_plain_one(testing, shop, main):
 @pytest.mark.parametrize("name", ["serve", "run-the-workers"])
 async def test_one_that_goes_on_ends_with_its_task(testing, shop, main, name):
     app = testing(shop(), server={"port": 0})
-    goes = asyncio.create_task(app.call(name))
+    goes = asyncio.create_task(app.run_async(name))
     await asyncio.sleep(0.2)
     assert not goes.done()
     goes.cancel()
@@ -264,10 +266,11 @@ def suite(tmp_path):
 
 BOTH = """
 @pytest.mark.{0}
-async def test_async(testing):
+async def test_async(testing, capsys):
     it = testing(app())
-    await it.call("work")
-    assert await it.call("say") == "nothing"
+    await it.run_async("work")
+    assert await it.run_async("say") == 0
+    assert capsys.readouterr().out.strip() == "nothing"
 def test_plain(testing):
     assert testing(app()).run("work") == 0
 def test_it_is_theirs_again(): assert os.environ["MINE"] == "theirs"
@@ -291,11 +294,11 @@ def test_what_an_async_fixture_left_ends_with_its_loop(suite):
     @pytest_asyncio.fixture
     async def working(testing):
         it = testing(app())
-        await it.call("work")
+        await it.run_async("work")
         return it
     def test_plain(working): assert working.config.names()
     @pytest.mark.asyncio
-    async def test_async(working): assert await working.call("say") == "nothing"
+    async def test_async(working): assert await working.run_async("say") == 0
     """
     assert "2 passed" in suite(source)
 
@@ -309,7 +312,7 @@ def test_what_several_apps_left_is_stopped_though_one_fails(suite):
     def hub() -> Hub: return Hub()
     async def leave(testing):
         one, other = testing(app()), testing(app())
-        await one.call("work")
+        await one.run_async("work")
         await other.get(Hub)
     @pytest.mark.xfail(raises=ExceptionGroup, strict=True)
     @pytest.mark.asyncio

@@ -115,7 +115,7 @@ def read(
         await behind.find()
         return value()
 
-    return waited() if behind.waits else value()
+    return value() if behind.find_now() else waited()
 
 
 def _in_the_environment(part: Part) -> bool:

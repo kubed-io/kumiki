@@ -483,6 +483,19 @@ def after(*commands: Any) -> Callable[[F], F]:
     return hooked(CommandEnded, _names_of(commands, "@after"), "@after")
 
 
+def name_in(meanings: Any, made: Any) -> str:
+    """What the command that ``made`` is has for a name in one app, and of several the
+    first. ``made`` is what has ``@command``, as for ``before``."""
+    _names_of((made,), "app.run")  # or it is none anywhere
+    for symbol, traces in meanings.there_are(Command)[1].items():
+        if any(t.made.is_made_of(made) for t in traces if isinstance(t.made, _Made)):
+            return label_of(symbol) or ""
+    raise Missing(
+        f"{place_of(made)} is no command of this app: its module isn't loaded, its "
+        "class isn't in the container, or it was removed"
+    )
+
+
 def _names_of(commands: tuple[Any, ...], said: str) -> frozenset[str] | None:
     found: set[str] = set()
     for each in commands:

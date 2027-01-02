@@ -28,7 +28,7 @@ def testing(
         async def test_it(testing):
             app = testing(App("shop", file="shop.main"), {Router: FakeRouter()})
             shop = await app.get(Shop)
-            assert await app.call("check") == "all is well"
+            assert await app.run_async("check") == 0
 
         def test_its_exit_code(testing):
             assert testing(App("shop", file="shop.main")).run("check") == 0

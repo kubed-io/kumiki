@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from functools import partial
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from kubed.core import App, Client, Clients, Command, ConfigService, Workers
+from kubed.core import App, Client, Clients, ConfigService, Run, Workers
 
 if TYPE_CHECKING:
     import pytest
@@ -36,8 +36,8 @@ _KEPT_FROM = ("PYTHON", "PYTEST_", "COV_", "COVERAGE_", "LC_", "DYLD_")
 class Tested:
     """An app in a test. ``app`` is the app itself.
 
-    An async test has ``get`` and ``call``, which go on in the loop of the test. A plain
-    one has ``get_now`` and ``run``, in the app's own.
+    An async test has ``get`` and ``run_async``, which go on in the loop of the test. A
+    plain one has ``get_now`` and ``run``, in the app's own.
     """
 
     __test__ = False  # pytest takes a class of such a name for tests
@@ -53,18 +53,16 @@ class Tested:
         """What the container has of type ``kind``, with what it needs."""
         return await self.app.container.get(kind, label)
 
-    async def call(self, name: str, /, **given: Any) -> Any:
-        """What the command ``name`` returns, which runs with its hooks. One that goes
-        on is for a task, and is stopped by cancelling that. ``Run.stop`` is for a run,
-        and this is none."""
-        async with self.app.container.in_call():
-            return await (await self.get(Command, name))(**given)
+    async def run_async(self, *words: str | Callable[..., Any], **given: Any) -> int:
+        """``app.run_async``: the exit code of a command, whose result is printed. One
+        that holds is for a task, and ends when that is cancelled or by ``Run.stop``."""
+        return await self.app.run_async(*words, **given)
 
     def get_now(self, kind: TypeForm[T], label: str | None = None) -> T:
         """``get`` for a plain test. What it gives is the one that ``run`` has."""
         return self.app._the_runner().run(self.app.container.get(kind, label))
 
-    def run(self, *words: str, **given: Any) -> int:
+    def run(self, *words: str | Callable[..., Any], **given: Any) -> int:
         """``app.run``: the exit code of a command."""
         return self.app.run(*words, **given)
 
@@ -108,6 +106,8 @@ class Tested:
             finally:
                 self.app._drop()
                 self.app._runner = None
+        for each in self.app.container.values[Run].beside:
+            each.told = True  # that of an async fixture was cut off with its loop
 
 
 class Testing:

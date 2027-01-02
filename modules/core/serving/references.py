@@ -7,11 +7,13 @@ import inspect
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Annotated, Any
 
+from ..container.container import _has_to_wait
 from ..errors import Invalid, Missing, NotFound
 from ..interfaces.reference import Reference
 from ..logs.urls import _userinfo_masked
 from ..registry.registry import provide
 from ..registry.symbols import Label, label_of, place_of
+from ..waiting import is_async
 
 if TYPE_CHECKING:
     from ..container import Container as THE_CONTAINER
@@ -54,12 +56,30 @@ class References:
         found = who(uri)
         return _text(who, await found if inspect.isawaitable(found) else found, uri)
 
+    def get_now(self, uri: str) -> str:
+        """The same for who can't wait. An error whose ``waits`` is true when somebody
+        has to: who answers is async, or something that it needs is."""
+        who = self.who_now(uri)
+        found = who(uri)
+        if inspect.isawaitable(found):
+            if inspect.iscoroutine(found):
+                found.close()
+            raise _async(uri)
+        return _text(who, found, uri)
+
     # -- for a config service alone ----------------------------------------------------
 
     async def who(self, uri: str) -> Any:
         """Who answers it, made by now. So what goes wrong with that isn't taken for a
         URI where nothing is."""
         return await self._container.resolve(self._symbol(uri), (), type(self))
+
+    def who_now(self, uri: str) -> Any:
+        """``who``, as ``get_now`` has it. Nobody is asked yet."""
+        who = self._container._now(self._symbol(uri), (), type(self))
+        if is_async(getattr(who, "function", who)):
+            raise _async(uri)
+        return who
 
     def now(self, uri: str) -> Callable[[], str] | None:
         """Gives the text anew whenever it is called, for one with ``each_time``. None
@@ -85,6 +105,10 @@ class References:
                 f"{there}{meanings.left_out(symbol)}"
             )
         return symbol
+
+
+def _async(uri: str) -> Missing:
+    return _has_to_wait(f"what answers {uri.partition('://')[0]}:// is async")
 
 
 def _text(who: Any, found: Any, uri: str) -> str:

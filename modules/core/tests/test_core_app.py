@@ -797,7 +797,7 @@ def test_a_signal_that_does_not_end_the_wait_of_the_loop_is_heard(start):
 def test_a_second_signal_ends_a_loop_that_is_held_up(start):
     process = start("""
         @worker
-        def holds():
+        async def holds():
             SEEN.append("held")
             time.sleep(60)
     """)

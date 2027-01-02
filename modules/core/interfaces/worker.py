@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 import logging
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable
 from contextvars import ContextVar
 from typing import Any
 
 from ..background import Background
 from ..errors import KubedError, Unavailable
 from ..run import APP
+from ..waiting import beside, never_awaited_in
 
 log = logging.getLogger("kubed.core")
 
@@ -49,11 +51,15 @@ class Worker(ABC):
         super().__init_subclass__(**given)
         if "name" not in vars(cls):
             cls.name = cls.__name__
+        never_awaited_in(cls, "end", "wrong", "not_yet")
 
     @abstractmethod
-    async def work(self) -> None:
+    def work(self) -> Awaitable[None] | None:
         """Works until it is told to end. One that returns earlier has done all that it
-        was for, and an error that it raises ends it."""
+        was for, and an error that it raises ends it.
+
+        One that isn't async has a thread for it, which can't be cancelled. So ``end``
+        says to it in some way that it is to return, as by a ``threading.Event``."""
 
     def end(self) -> None:
         """Has ``work`` end. Unless a class says how it finishes what it has begun,
@@ -80,15 +86,16 @@ class Worker(ABC):
             await self._ended()
         self._begin()
 
-        async def works() -> None:
-            _WORKS.set(self)
-            await self.work()
-
         how = (
             "`await workers.stop_all()`, with `workers: Workers`, in a command that "
             "its main function runs last, or in a hook"
         )
         name = self._name_in(APP.get())
+
+        async def works() -> None:
+            _WORKS.set(self)
+            await beside(self.work, f"the worker {name}")
+
         self._last = Background(works, "worker", name, stop=how, ended=self._has_ended)
         log.info("%s has started", self._last.says)
 

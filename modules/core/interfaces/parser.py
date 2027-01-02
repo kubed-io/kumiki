@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 from ..errors import Invalid
+from ..waiting import never_awaited_in
 
 
 class Parser(ABC):
@@ -16,7 +17,13 @@ class Parser(ABC):
         class Xml(Parser):
             def loads(self, text):
                 return {each.tag: each.text for each in ElementTree.fromstring(text)}
+
+    Nobody waits for what it does, so none of it is async.
     """
+
+    def __init_subclass__(cls, **given: Any) -> None:
+        super().__init_subclass__(**given)
+        never_awaited_in(cls, "loads", "dumps")
 
     @abstractmethod
     def loads(self, text: str) -> Any:

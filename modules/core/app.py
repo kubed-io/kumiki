@@ -28,8 +28,8 @@ import os
 import sys
 import threading
 import weakref
-from collections.abc import Callable, Sequence
-from contextlib import suppress
+from collections.abc import Awaitable, Callable, Iterator, Sequence
+from contextlib import contextmanager, suppress
 from contextvars import copy_context
 from enum import IntEnum
 from importlib import import_module, metadata
@@ -62,6 +62,7 @@ from .registry.running import (
     CommandEnded,
     CommandStarting,
     implied,
+    name_in,
 )
 from .run import APP, Run
 from .usage import usage
@@ -159,11 +160,12 @@ class App:
             frame = frame.f_back
         return frame.f_globals["__name__"]
 
-    def run(self, *words: str, **given: Any) -> int:
+    def run(self, *words: str | Callable[..., Any], **given: Any) -> int:
         """Runs one command until it ends or is told to stop, and gives the exit code.
 
         ``words`` are the command's name and its arguments, as a person types them:
-        ``app.run(*sys.argv[1:])``. What the container has of type ``Command`` with that
+        ``app.run(*sys.argv[1:])``. What has ``@command`` can stand for its name:
+        ``app.run(hello)``. What the container has of type ``Command`` with that
         name is called: the app's, one of a module that is loaded, or the core's. What
         is ``given`` goes before the command line, an env var and a default. A flag of a
         setting counts from the app's own ``args`` too, after those in ``words``.
@@ -172,19 +174,75 @@ class App:
         lead to is explained. When the app was started with it, and it isn't in
         ``words``, what the app can be started with is. ``--version`` in place of a
         command prints the app's version alone.
+
+        This has an event loop and the signals. Where a loop runs already, it is
+        ``run_async``.
         """
+        if (what := self._asked_for(words, given, in_a_loop=False)) is None:
+            return Exit.OK
+        with self._one(signals=True):
+            return self._the_runner().run(self._life(what), context=copy_context())
+
+    async def run_async(self, *words: str | Callable[..., Any], **given: Any) -> int:
+        """``run`` for code that is in an event loop already, such as a notebook, a test
+        or another app:
+
+            code = await app.run_async("check")
+
+        The loop and the signals are of whoever has them. So a command that holds ends
+        by ``run.stop()``, or when this is cancelled, and finishes what it had begun
+        either way. What it has started goes on in that loop, until somebody stops it.
+        """
+        if (what := self._asked_for(words, given, in_a_loop=True)) is None:
+            return Exit.OK
+        with self._one(signals=False):
+            # In a task of its own, or whoever calls this had the app in their context.
+            async def life() -> tuple[Any, BaseException | None]:
+                return await held(self._life(what))
+
+            code, leaving = await asyncio.create_task(life(), context=copy_context())
+        if leaving is not None:
+            raise leaving
+        return code
+
+    def _asked_for(
+        self, words: tuple[Any, ...], given: dict[str, Any], *, in_a_loop: bool
+    ) -> Callable[[], Awaitable[int]] | None:
+        """What is to be run, and the app is ready for it. None when something was only
+        to be said, which is done."""
+        if self._run.going:
+            raise RuntimeError(f"{self.name} is running already")
+        if not in_a_loop and _in_a_loop():
+            raise RuntimeError(
+                f"app.run has an event loop of its own, and one runs here already: "
+                f"await app.run_async(...) runs a command of {self.name} in that"
+            )
+        if words and not isinstance(words[0], str):
+            if not self._is_ready:
+                self._get_ready(())  # a module may have it
+            name = name_in(self.container.meanings, words[0])
+            words = (*name.split(), *words[1:])
         if words[:1] == ("--version",):
             print(self.name, self.version)
-            return Exit.OK
+            return None
         flags = words[: words.index("--")] if "--" in words else words
         if any(each in HELP for each in flags):
             self._load_modules()
             left = [each for each in flags if each not in HELP]
-            return self._until_stopped(lambda: self._helping(left))
+            return lambda: self._helping(left)
         if self._args.help and self._explains(words):
-            return Exit.OK
+            return None
         self._get_ready(flags)
-        return self._until_stopped(lambda: self._running(words, given))
+        return lambda: self._running(words, given)
+
+    @contextmanager
+    def _one(self, *, signals: bool) -> Iterator[None]:
+        try:
+            with self._run.one(signals=signals):
+                yield
+        finally:
+            self.container.values.pop(Arguments, None)  # the line was for this command
+            self._look_after()
 
     def _explains(self, words: Sequence[str]) -> bool:
         """Says once what the app can be started with, when somebody asks for that. With
@@ -302,13 +360,6 @@ class App:
         wrong = isinstance(error, Invalid | SetupError)
         return Exit.INVALID if wrong else Exit.FAILED
 
-    def _check_no_loop(self) -> None:
-        if _in_a_loop():
-            raise RuntimeError(
-                f"{self.name} has an event loop of its own, so app.run can't be called "
-                "where one runs already"
-            )
-
     def _the_runner(self) -> asyncio.Runner:
         """One for the whole life of the app. So what a command has built or started is
         there for the next one, and stands still in between."""
@@ -354,40 +405,38 @@ class App:
             sys.stdout.flush()
         os._exit(Exit.FAILED)
 
-    def _until_stopped(self, what: Callable[[], Any]) -> int:
-        run = self._run
-        if run.going:
-            raise RuntimeError(f"{self.name} is running already")
-        self._check_no_loop()
-        runner = self._the_runner()
-        try:
-            with run.one():
-                return runner.run(self._life(run, what), context=copy_context())
-        finally:
-            self.container.values.pop(Arguments, None)  # the line was for this command
-            self._look_after()
-
-    async def _life(self, run: Run, what: Any) -> int:
+    async def _life(self, what: Callable[[], Awaitable[int]]) -> int:
         """Runs ``what`` until it ends, by itself or when it was told to."""
-        errors: list[BaseException] = []
+        run, errors = self._run, list[BaseException]()
+        for each in run.beside:
+            if each.running and each.task.get_loop() is not asyncio.get_running_loop():
+                raise RuntimeError(
+                    f"{each.says} goes on in another event loop, which stands still "
+                    "here: run all commands by app.run, or all in one loop"
+                )
         APP.set(self)
         told = asyncio.create_task(run.told_to_stop())
         running = asyncio.create_task(held(what()))
         run.runs_in(running)
         try:
             await asyncio.wait({told, running}, return_when=asyncio.FIRST_COMPLETED)
+        except asyncio.CancelledError as cancelled:  # whoever waits for this is
+            run.stop(cancelled)
+        with suppress(asyncio.CancelledError):  # once more, which waits for no ending
             if not run.cancelled:
                 await run.until_it_can_be_cut(running)
-        except asyncio.CancelledError as cancelled:  # the loop itself is ending
-            run.stop(cancelled)
         told.cancel()
         ended = running.done()  # by itself
         code = Exit.OK if run.signal is None else 128 + run.signal
-        if not ended:
-            if not run.cancelled:  # as a signal does that breaks into something
-                run.cancelled = True
+        if not ended and not run.cancelled:  # as by a signal that breaks into something
+            run.cancelled = True
+            if not running.cancelling():  # as it is when the loop ends all that it has
                 running.cancel()
-            await asyncio.wait([running])
+        while not running.done():
+            try:
+                await asyncio.wait([running])
+            except asyncio.CancelledError:
+                running.cancel()  # once more too
         if run.error is not None:
             errors.append(run.error)
         if not running.cancelled():

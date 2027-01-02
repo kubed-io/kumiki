@@ -74,6 +74,7 @@ from ..registry.symbols import (
 )
 from ..registry.traits import has_trait, make, trait_of
 from ..run import of_the_app
+from ..waiting import never_awaited
 from .all import get_all, get_all_now, shortest, why_not_all
 from .changes import being_built
 from .each import NoSuchName, One, all_names, settings_of
@@ -876,6 +877,7 @@ class Container(_Keeper):
         nothing to do."""
         check_moment(moment, "container.hook")
         check_called_once(function, "container.hook")
+        never_awaited(when, "container.hook: when=")
         self.hooks.add(Hook(moment, function, when=when), BRINGING.get())
 
     async def tell(self, moment: Any) -> None:

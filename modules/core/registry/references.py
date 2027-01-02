@@ -37,6 +37,9 @@ def reference(*schemes: str, each_time: bool = False) -> Callable[[T], T]:
     for, and shared. It raises ``NotFound`` when nothing is there. An app's goes before
     a module's, and that before the core's.
 
+    One that isn't async answers ``config.get`` too, which waits for nothing, when what
+    it needs isn't async either.
+
     What it gives for a setting stays until that is resolved again. With
     ``each_time=True`` it is asked whenever the value of a secret is got, as a mounted
     file can change, and nobody has to wait for it. So it isn't async, and has to be
