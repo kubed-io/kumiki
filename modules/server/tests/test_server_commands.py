@@ -87,6 +87,14 @@ def test_without_a_server_it_is_the_error_for_any_need(make, name):
         app.run(name)
 
 
+@pytest.mark.parametrize("none", ["", "@server\ndef none() -> Server | None: ..."])
+def test_a_server_that_is_only_a_service_is_told_what_to_write(make, none):
+    app, _ = make(MINE.replace("@server", "@service"), plug=none)
+    said = r"Mine extends it, .* write @provide\(symbol=Server\) above it, not @service"
+    with pytest.raises(KubedError, match=said):
+        app.run("start")
+
+
 def test_each_is_replaced_renamed_removed_and_hooked_as_any_other(make, capsys):
     app, module = make(
         MINE,

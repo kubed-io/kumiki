@@ -405,6 +405,7 @@ class Container(_Keeper):
             said += f": {hint}"
         elif why := meanings.why_not(key, asker):
             said += f". {name_of(key)} isn't built by itself: {why}"
+        said += meanings.only_itself(type_of(key))
         return said + below + meanings.unreadable() + meanings.left_out(key)
 
     async def get(self, kind: TypeForm[T], label: str | None = None) -> T:

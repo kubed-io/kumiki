@@ -305,7 +305,24 @@ class Meanings:
         """Why there is no ``symbol``, though something is there that makes it."""
         meaning = self.of(symbol)
         where = f": {_place(meaning.recipe)} gives none here" if meaning else ""
+        where += self.only_itself(symbol)
         return f"needs a {name_of(symbol)}, and there is none{where}"
+
+    def only_itself(self, symbol: Any) -> str:
+        """Which class of the app's would fill ``symbol``, if that were written above
+        it, or nothing."""
+        if not inspect.isclass(symbol):
+            return ""
+        for each in registry.CLASSIFIERS:
+            if not isinstance(each, Service) or not each.live or each.made is symbol:
+                continue
+            if issubclass(each.made, symbol):
+                return (
+                    f". {name_of(each.made)} extends it, and is in the container as "
+                    f"itself alone: write @provide(symbol={name_of(symbol)}) above it, "
+                    "not @service"
+                )
+        return ""
 
     def flags_of(self, cls: Any, seen: set[Any] | None = None) -> list[Input]:
         """The flags that building ``cls`` takes from the line: its own, and those of
