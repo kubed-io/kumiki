@@ -17,7 +17,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, TypeVar
+from typing import TYPE_CHECKING, Annotated, Any, Protocol, TypeVar
 
 from ..errors import Invalid, KubedError, Misconfigured, Missing, NotFound
 from . import registry
@@ -26,9 +26,6 @@ from .hooks import check_called_once
 from .symbols import Label, place_of, symbol_of
 
 if TYPE_CHECKING:
-    # One value that was given as a URI. ``Reference`` here is who answers one.
-    from kubed.config import Reference as GivenReference
-
     from ..container import Container as THE_CONTAINER
 else:
     from .registry import THE_CONTAINER
@@ -37,6 +34,14 @@ F = TypeVar("F", bound=Callable[..., Any])
 
 OWN = ("env", "file")  # the schemes that the config answers itself
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*")
+
+
+class Given(Protocol):
+    """One value that was given as a URI, as who reads the config has it."""
+
+    uri: str
+    scheme: str
+    shown: str  # the URI, without what may be secret in it
 
 
 class Reference:
@@ -140,7 +145,7 @@ class References:
             raise Missing(self._unanswered(scheme))
         return await self._text(await self._who(scheme), uri)
 
-    async def find(self, references: Iterable[GivenReference]) -> None:
+    async def find(self, references: Iterable[Given]) -> None:
         """Asks for each of these, so that ``last`` has it. Nobody is asked while one of
         them has a scheme that nobody answers.
 
@@ -160,15 +165,14 @@ class References:
             await self._ask(each)
 
     def last(self, uri: str) -> str:
-        """What was found at ``uri`` the last time, for the config to check."""
-        from kubed.config.references.readers import _ReadFailed
-
+        """What was found at ``uri`` the last time, for the config to check. When that
+        was nothing, ``NotFound`` says why."""
         text, why = self._last[uri]
         if why:
-            raise _ReadFailed(why)
+            raise NotFound(why)
         return text
 
-    async def _ask(self, given: GivenReference) -> None:
+    async def _ask(self, given: Given) -> None:
         with _said_for(given):
             who = await self._who(given.scheme)
             try:
@@ -186,7 +190,7 @@ class References:
         return await self._container.resolve(_symbol(scheme), (), type(self))
 
     async def _text(self, who: Callable[[str], Any], uri: str) -> str:
-        from kubed.config.masking.urls import _userinfo_masked
+        from ..logs.urls import _userinfo_masked
 
         found, shown = who(uri), _userinfo_masked(uri)
         if inspect.isawaitable(found):
@@ -216,7 +220,7 @@ class References:
 
 
 @contextmanager
-def _said_for(given: GivenReference) -> Iterator[None]:
+def _said_for(given: Given) -> Iterator[None]:
     """Whatever goes wrong says which setting it was for. Its kind stays."""
     said = f"{given}: {given.shown}"
     try:
@@ -236,11 +240,20 @@ def _symbol(scheme: str) -> Any:
 
 
 def _read_here(uri: str) -> str:
-    from kubed.config import Resolver
-    from kubed.config.masking.urls import _userinfo_masked
-    from kubed.config.references.readers import _ReadFailed
+    from ..logs.urls import _userinfo_masked
 
+    scheme, _, rest = uri.partition("://")
+    shown = _userinfo_masked(rest)
+    if scheme == "env":
+        if not (found := os.environ.get(rest, "").strip()):
+            raise NotFound(f"no env var {shown}")
+        return found
     try:
-        return Resolver(os.environ, Path.cwd()).reader(uri)()
-    except _ReadFailed as failed:
-        raise NotFound(_userinfo_masked(failed.args[0])) from None
+        found = Path(rest).read_bytes().decode().strip()
+    except UnicodeDecodeError:
+        raise NotFound(f"no UTF-8 text in file {shown}") from None
+    except (OSError, ValueError):  # a NUL in the path
+        raise NotFound(f"no file {shown}") from None
+    if not found:
+        raise NotFound(f"blank text in file {shown}")
+    return found

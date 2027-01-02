@@ -909,6 +909,4 @@ def test_a_script_has_what_lies_beside_it(tmp_path):
 
     assert run("hello").stdout == "Station\n"
     assert run("sell").stdout == "sold\n"
-    assert (
-        "it has schema, validate, hello, sell" in run("theirs").stderr
-    )  # it isn't loaded
+    assert "it has hello, sell" in run("theirs").stderr  # it isn't loaded

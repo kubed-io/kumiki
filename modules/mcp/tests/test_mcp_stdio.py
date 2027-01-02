@@ -375,7 +375,9 @@ def test_on_standard_input_nothing_listens_on_a_port(start):
     assert "fastapi" not in err
 
 
-ALONE = MAIN.replace('3")', '3", autoload=False)\n    app.load(McpModule)')
+ALONE = MAIN.replace(
+    '3")', '3", autoload=False)\n    app.load("config")\n    app.load(McpModule)'
+)
 ALONE = "from kubed.mcp.module import McpModule" + ALONE
 
 

@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from kubed.config.module import ConfigModule
 from kubed.core.logs.section import Logging
 from kubed.core.registry import registry
 
@@ -63,8 +64,14 @@ def stop(app: Any) -> None:
 
 
 @pytest.fixture(autouse=True)
-def every_app_ends(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """A process that leaves a worker running ends with an error, and so would pytest."""
+def every_app_ends(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """A process that leaves a worker running ends with an error, and so would pytest.
+
+    Each app of a test reads its settings by ``kubed-config``, as one that loads what is
+    installed does. One that loads nothing by itself has to name it otherwise, and with
+    the mark ``core_alone`` it isn't there."""
     if (module := sys.modules.get("kubed.core.app")) is None:
         yield
         return
@@ -74,6 +81,8 @@ def every_app_ends(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     def remembered(self: Any, *args: Any, **given: Any) -> None:
         init(self, *args, **given)
         made.append(self)
+        if request.node.get_closest_marker("core_alone") is None:
+            self.load(ConfigModule)
 
     monkeypatch.setattr(module.App, "__init__", remembered)
     yield

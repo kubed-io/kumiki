@@ -422,11 +422,15 @@ def test_pydantic_is_loaded_when_a_text_is_read_and_not_before():
         "import sys, kubed.core.app\n"
         "from kubed.core import App, command, setting\n"
         "@command\ndef idle(): ...\n"
-        "assert App('a', autoload=False).run('idle') == 0\n"
+        "def app(**given):\n"
+        "    made = App('a', autoload=False, **given)\n"
+        "    made.load('config')\n"
+        "    return made\n"
+        "assert app().run('idle') == 0\n"
         "setting('a', str, default='')\n"
-        "assert App('a', autoload=False).config.a == ''\n"
+        "assert app().config.a == ''\n"
         "assert not {'pydantic', 'yaml'} & set(sys.modules)\n"
-        "assert App('a', args=['--a', 'x'], autoload=False).config.a == 'x'\n"
+        "assert app(args=['--a', 'x']).config.a == 'x'\n"
         "assert 'pydantic' in sys.modules\n"
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)

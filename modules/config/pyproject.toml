@@ -35,6 +35,10 @@ dependencies = [
 requires = ["setuptools>=77.0.3", "setuptools_scm[toml]>=8"]
 build-backend = "setuptools.build_meta"
 
+# For an app of kubed-core, which loads it. Nothing else here needs that.
+[project.entry-points."modules.kubed.io"]
+config = "kubed.config.module:ConfigModule"
+
 [project.urls]
 Homepage = "https://github.com/kubed-io/kumiki"
 Documentation = "https://github.com/kubed-io/kumiki/wiki"
@@ -64,6 +68,7 @@ packages = [
   "kubed.config.loading",
   "kubed.config.masking",
   "kubed.config.errors",
+  "kubed.config.settings",
 ]
 include-package-data = false
 

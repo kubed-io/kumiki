@@ -9,27 +9,29 @@ import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from ..errors import Invalid, Misconfigured, SetupError, TooLate
-from ..interfaces.config import ConfigService
-from ..interfaces.setting import Setting
-from ..registry.given import AppArguments
-from ..registry.inputs import Arguments, Input, flag_of, is_flag
-from ..registry.registry import provide
-from ..registry.running import command
-from ..run import Run
-from ..serving.parsers import Parsers
+from kubed.core.errors import Invalid, Misconfigured, SetupError, TooLate
+from kubed.core.interfaces.config import ConfigService
+from kubed.core.interfaces.setting import Setting
+from kubed.core.registry.given import AppArguments
+from kubed.core.registry.inputs import Arguments, Input, flag_of, is_flag
+from kubed.core.registry.registry import provide
+from kubed.core.registry.running import command
+from kubed.core.run import Run
+from kubed.core.serving.parsers import Parsers
+from kubed.core.settings.declared import Bound, declared_of, of, symbol
+from kubed.core.settings.there import get_later
+
 from .by_code import ByCode
-from .declared import Bound, declared_of, of, symbol
+from .parts import Reads, reads_of
 from .places import CONFIG_FILE, CONFIG_FLAG, FILE, Places
 from .reading import in_a_line, read
-from .there import get_later
 
 if TYPE_CHECKING:
-    from kubed.config import ConfigFile
+    from kubed.core.container import Container as THE_CONTAINER
 
-    from ..container import Container as THE_CONTAINER
+    from .. import ConfigFile
 else:
-    from ..registry.registry import THE_CONTAINER
+    from kubed.core.registry.registry import THE_CONTAINER
 
 
 @dataclass(frozen=True, repr=False)
@@ -196,7 +198,7 @@ class KubedConfig(ConfigService):
         nobodys = tuple(self._settings.said_of_nothing())
         if file is None:
             return Unknown(args, (), nobodys)
-        from kubed.config import unknown_keys
+        from .. import unknown_keys
 
         with in_a_line():
             return Unknown(args, unknown_keys(file, self._in_file), nobodys)
@@ -215,7 +217,7 @@ class KubedConfig(ConfigService):
                 path, self._named = self._path()
                 self._with[CONFIG_FLAG] = path if self._named == CONFIG_FLAG else None
                 if path:
-                    from kubed.config import ConfigFile
+                    from .. import ConfigFile
 
                     self._file = ConfigFile(path, self._parsed_by)
         if self._file is not None:
@@ -227,7 +229,7 @@ class KubedConfig(ConfigService):
         return self._file
 
     def _parsed_by(self, format: str, text: str) -> Any:
-        from kubed.config import ConfigError
+        from .. import ConfigError
 
         try:
             return self._container._now(Parsers, (), None).parse(format, text)
@@ -249,7 +251,7 @@ class KubedConfig(ConfigService):
         path = os.environ.get(CONFIG_FILE, "")
         return path if path.strip() else "", CONFIG_FILE
 
-    def _texts(self, it: Bound) -> dict[str | int, Any]:
+    def _texts(self, it: Reads) -> dict[str | int, Any]:
         """The text of each flag of ``it``, and of each word that is for it, which it
         takes: from what the command that runs was given, or else the app."""
         given, run = self._given, self._container.values.get(Arguments)
@@ -273,15 +275,15 @@ class KubedConfig(ConfigService):
 
     def read(self, setting: Bound, needs: Any) -> Any:
         """The ``Setting`` of this one, or what gives it once it is awaited."""
-        it = setting
+        it = reads_of(self._settings, setting)
         self._places.check_names(it)
         with self._lock:
             file, texts = self._the_file(), self._texts(it)
             if it.parts[0].file:
-                self._in_file.add(it.name)
+                self._in_file.add(setting.name)
         for each in filter(None, (each.arg for each in it.inputs)):
             self._with[each] = texts.get(each)
-        code = self._by_code.given(it.declared)
+        code = self._by_code.given(setting.declared)
         return read(self._container, it, needs, texts, code, file, self._named)
 
     def take(self, line: Arguments) -> None:

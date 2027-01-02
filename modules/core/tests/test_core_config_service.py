@@ -13,6 +13,7 @@ import pytest
 from test_core_app_arguments import SOURCE, started
 from test_core_keys import HEAD, make, nothing_set
 
+import kubed.config
 import kubed.core
 from kubed.core import App, ConfigService, Invalid, Setting, setting
 from kubed.core.errors import Misconfigured, Missing, Miswired, TooLate
@@ -503,61 +504,67 @@ def test_the_file_has_the_apps_name(make, here, monkeypatch):
 # --- Who knows of whom -----------------------------------------------------------------------------
 
 CORE = Path(kubed.core.__file__).parent
-DESCRIBES = [
-    "declared",
-    "definition",
-    "fields",
-    "fits",
-    "giving",
-    "make",
-    "secret",
-    "standing",
-    "there",
-    "walk",
-]
-READS = ["again", "by_code", "files", "model", "places", "reading", "service"]
+CONFIG = Path(kubed.config.__file__).parent
 
 
-def _imports(file: Path) -> set[str]:
-    """What ``file`` imports, at the top and in a function, but for a type checker."""
-    package = ["kubed", "core", *file.relative_to(CORE).parent.parts]
-    found = set()
-    tree = ast.parse(file.read_text())
-    for node in tree.body:
-        if isinstance(node, ast.If) and ast.unparse(node.test) == "TYPE_CHECKING":
-            node.body = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom):
-            above = package[: len(package) - node.level + 1] if node.level else []
-            base = ".".join([*above, *filter(None, [node.module])])
-            found |= {base, *(f"{base}.{each.name}" for each in node.names)}
+def _imports(folder: Path, name: str) -> dict[str, set[str]]:
+    """What each file of the package ``name`` imports, at the top and in a function, but
+    for a type checker."""
+    found: dict[str, set[str]] = {}
+    for file in folder.rglob("*.py"):
+        where = file.relative_to(folder)
+        if {"tests", "build"} & {*where.parts}:
+            continue
+        package = [*name.split("."), *where.parent.parts]
+        tree = ast.parse(file.read_text())
+        for node in tree.body:
+            if isinstance(node, ast.If) and ast.unparse(node.test) == "TYPE_CHECKING":
+                node.body = []
+        its = found[where.as_posix()] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                its |= {each.name for each in node.names}
+            if isinstance(node, ast.ImportFrom):
+                up = package[: len(package) - node.level + 1] if node.level else []
+                base = ".".join([*up, *filter(None, [node.module])])
+                its |= {base, *(f"{base}.{each.name}" for each in node.names)}
     return found
 
 
-def test_only_the_service_knows_how_a_setting_is_read():
-    settings = CORE / "settings"
-    assert {*DESCRIBES, *READS, "__init__"} == {e.stem for e in settings.glob("*.py")}
-    reads = {f"kubed.core.settings.{each}" for each in READS}
-    files = [settings / f"{each}.py" for each in DESCRIBES]
-    files += [
-        each
-        for each in CORE.rglob("*.py")
-        if not {"settings", "tests"} & {*each.relative_to(CORE).parts}
-    ]
-    wrong = {str(f.relative_to(CORE)): w for f in files if (w := _imports(f) & reads)}
-    assert wrong == {}
-    of_the_config = {
-        name
-        for f in files[: len(DESCRIBES)]
-        for name in _imports(f)
-        if "config." in name
-    }
-    plain = ("kubed.config.plain", "kubed.config.masking", "kubed.core.interfaces")
-    assert {each for each in of_the_config if not each.startswith(plain)} == set()
+def _of(imports: dict[str, set[str]], *names: str) -> dict[str, list[str]]:
+    """Which files import something of ``names``."""
+    theirs = {f: [e for e in its if e.startswith(names)] for f, its in imports.items()}
+    return {file: its for file, its in theirs.items() if its}
+
+
+def test_the_core_knows_nobody_who_reads_settings():
+    found = _of(_imports(CORE, "kubed.core"), "kubed.config")
+    assert set(found) == {"resources/connections.py"}  # which is quick-mcp's
 
 
 def test_the_container_and_the_registry_know_no_setting():
     theirs = ("kubed.core.settings", "kubed.core.interfaces.setting")
-    for folder in ("container", "registry"):
-        for file in (CORE / folder).glob("*.py"):
-            assert not [each for each in _imports(file) if each.startswith(theirs)]
+    found = _of(_imports(CORE, "kubed.core"), *theirs)
+    assert not [e for e in found if e.startswith(("container/", "registry/"))]
+
+
+def test_kubed_config_is_of_use_without_the_core():
+    """Only its module knows that, and what it alone imports."""
+    imports = _imports(CONFIG, "kubed.config")
+    of_the_core = _of(imports, "kubed.core")
+    assert {e for e in of_the_core if not e.startswith("settings/")} == {"module.py"}
+    whose = _of(imports, "kubed.config.settings", "kubed.config.module")
+    assert {e for e in whose if not e.startswith("settings/")} == {"module.py"}
+
+
+@pytest.mark.parametrize(
+    ("ours", "theirs"),
+    [
+        ("logs/urls.py", "masking/urls.py"),
+        ("settings/quoted.py", "masking/quoted.py"),
+        ("settings/names.py", "plain/names.py"),
+    ],
+)
+def test_what_both_have_is_the_same(ours, theirs):
+    """Neither can import the other. Mend one, and copy it."""
+    assert (CORE / ours).read_text() == (CONFIG / theirs).read_text()

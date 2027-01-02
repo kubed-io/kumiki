@@ -1,5 +1,5 @@
 """What a class of settings has: each setting in it, with its type and what is said of
-it, and the parts that an env var, a flag or the file can set.
+it.
 
 The types are read when somebody needs them, as a name in one can be defined further
 down. None of it imports pydantic.
@@ -14,12 +14,10 @@ from collections.abc import Iterator, Mapping
 from typing import Any, NamedTuple
 from weakref import WeakKeyDictionary, WeakSet
 
-from kubed.config.plain.annotations import _members, _parts, _strip
-from kubed.config.plain.names import _default_arg, _default_env
-from kubed.config.plain.parts import Part, _flag_kind, _shown
-
 from ..errors import Miswired
-from .definition import UNSAID, Definition, NotSet, check_defaults, flags_of
+from ..registry.symbols import bare_of
+from .definition import UNSAID, Definition, NotSet
+from .types import members, nodes
 
 Path = tuple[str, ...]
 Changes = Mapping[Path, Mapping[str, Any]]  # what was said again, by the path below
@@ -44,10 +42,9 @@ def is_setting_class(cls: Any) -> bool:
 
 def class_in(kind: Any) -> type | None:
     """The one class of settings that ``kind`` is, past ``Annotated`` and ``None``."""
-    kind = _strip(kind)
-    members = _members(kind)
-    if members is not None:
-        kind = _strip(members[0]) if len(members) == 1 else None
+    kind = bare_of(kind)
+    if (several := members(kind)) is not None:
+        kind = bare_of(several[0]) if len(several) == 1 else None
     return kind if is_setting_class(kind) else None
 
 
@@ -200,8 +197,7 @@ def is_secret(said: Said) -> bool:
     if said.how.get("sensitive"):
         return True
     return any(
-        hasattr(typing.get_origin(p) or p, "get_secret_value")
-        for p in _parts(said.type)
+        hasattr(typing.get_origin(p) or p, "get_secret_value") for p in nodes(said.type)
     )
 
 
@@ -214,13 +210,13 @@ def sensitive_in(cls: type) -> frozenset[str]:
     return found
 
 
-def _holds_secret(kind: Any, seen: set[Any]) -> bool:
+def holds_secret(kind: Any, seen: set[Any]) -> bool:
     """Whether a class of settings that ``kind`` reaches has a secret."""
-    for each in _parts(kind):
+    for each in nodes(kind):
         if is_setting_class(each) and each not in seen:
             seen.add(each)
             for said in said_by(typing.cast(type, each)).values():
-                if is_secret(said) or _holds_secret(said.type, seen):
+                if is_secret(said) or holds_secret(said.type, seen):
                     return True
     return False
 
@@ -245,66 +241,9 @@ def fields_of(cls: type, changes: Changes) -> Iterator[tuple[str, Said, Changes]
         yield name, changed(said, its), its
 
 
-def parts_of(
-    path: Path,
-    said: Said,
-    changes: Changes,
-    on_path: frozenset[type] = frozenset(),
-    file: bool = True,
-    default: Any = UNSAID,
-) -> Iterator[Part]:
-    """Every value that the setting at ``path`` is made of, and the names that set each.
-    ``default`` is what is said for a class around it."""
-    kind, how = said
-    inner = class_in(kind) if "read" not in how else None
-    group = inner is not None and inner not in on_path
-    file = file and how.get("file", True)
-    given = how.get("default", UNSAID) if default is UNSAID else default
-    env, arg = (how.get(name) for name in ("env", "arg"))
-    if not group:
-        check_defaults(path, how)
-        env = _default_env(path) if env is None else env
-        arg = _default_arg(path) if arg is None else arg
-    word = arg if type(arg) is int else None
-    short = None
-    if isinstance(arg, str):
-        short, arg = flags_of(arg)
-    secret = is_secret(said) or _holds_secret(kind, set())
-    made = "make" in how and default is UNSAID
-    yield Part(
-        ".".join(path),
-        kind,
-        env or None,
-        None if word is not None else typing.cast(Any, arg) or None,
-        _flag_kind(kind, as_text="read" in how),
-        " ".join((how.get("doc") or (doc_of(inner) if group else "") or "").split()),
-        None if secret or given is UNSAID or group else _shown(given),
-        given is UNSAID and not made and not group,
-        word,
-        file,
-        secret,
-        short,
-    )
-    if group:
-        assert inner is not None
-        for name, its, more in fields_of(inner, changes):
-            one = UNSAID
-            if given is not UNSAID and given is not None:
-                one = (
-                    given.get(name, UNSAID)
-                    if isinstance(given, Mapping)
-                    else getattr(given, name)
-                )
-            yield from parts_of((*path, name), its, more, on_path | {inner}, file, one)
-
-
 def doc_of(cls: type | None) -> str:
     """The first paragraph of what a class says of itself. A dataclass that says nothing
     has its signature there."""
     doc = (cls.__doc__ or "") if cls else ""
     of_its_own = cls is not None and not doc.startswith(f"{cls.__name__}(")
     return doc.partition("\n\n")[0] if of_its_own else ""
-
-
-def can_be_set(part: Part) -> bool:
-    return any(each is not None for each in (part.env, part.arg, part.word))

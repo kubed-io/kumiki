@@ -15,6 +15,7 @@ from kubed.core.errors import Misconfigured
 from kubed.mcp.serving.wire import Wire
 setting("body", dict, default={}, read=file)
 app = App("a", args=["--body", "-"], autoload=False)
+app.load("config")
 """
 
 

@@ -18,6 +18,8 @@ dev = [
   "kubed-devtools",
   # modules/mcp validates every OpenAPI document it builds.
   "openapi-spec-validator",
+  # A second service for the same settings, in a test of modules/core.
+  "pydantic-settings>=2.10,<3",
 ]
 
 [tool.pytest.ini_options]
@@ -38,6 +40,7 @@ markers = [
   "integration: mark a test as an integration test",
   "real_initialize: let the test run OpenTelemetry's real initialize() in-process",
   "probe: let the test start the real Pyroscope probe",
+  "core_alone: make the apps of the test without the module of kubed-config",
 ]
 
 [tool.ruff]

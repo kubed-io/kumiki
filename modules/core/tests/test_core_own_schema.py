@@ -16,7 +16,7 @@ pytestmark = pytest.mark.unit
 
 OWN = """
 from kubed.core import ConfigService
-from kubed.core.settings.service import KubedConfig
+from kubed.config.settings.service import KubedConfig
 class Mine(KubedConfig):
     def schema(self): return {**super().schema(), "title": "Mine"}
     @command

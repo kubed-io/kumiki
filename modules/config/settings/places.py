@@ -7,16 +7,17 @@ import typing
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from ..errors import Miswired
-from ..registry.inputs import Input, Owned
-from ..registry.symbols import name_of
-from .declared import Bound, symbol
-from .reading import key_of
+from kubed.core.errors import Miswired
+from kubed.core.registry.inputs import Input, Owned
+from kubed.core.registry.symbols import name_of
+from kubed.core.settings.declared import Declared, symbol
+
+from .parts import Reads, reads_of
 
 if TYPE_CHECKING:
-    from kubed.config.plain.parts import Part
+    from kubed.core.settings.there import Settings
 
-    from .there import Settings
+    from ..plain.parts import Part
 
 CONFIG_FILE = "CONFIG_FILE"  # names the config file, and so does this flag
 CONFIG_FLAG = "--config-file"
@@ -34,7 +35,7 @@ class Places:
         for name, traces in settings.there().settings.items():
             for each in traces:
                 try:
-                    parts = settings.bound(typing.cast(Any, each.made)).inputs
+                    parts = self.reads(typing.cast(Any, each.made)).inputs
                 except Miswired:  # for whoever asks for it
                     continue
                 for one in parts:
@@ -52,13 +53,16 @@ class Places:
             for flag in owned.written:
                 self.flags.setdefault(flag, {})[name] = None
 
-    def owned_by(self, it: Bound) -> dict[str, Owned]:
+    def reads(self, declared: Declared) -> Reads:
+        return reads_of(self.settings, self.settings.bound(declared))
+
+    def owned_by(self, reads: Reads) -> dict[str, Owned]:
         """The flags of one setting, and that of the config file."""
-        whose = name_of(symbol(it.name))
-        its = {e.arg: Owned(_input(e), e.kind, whose) for e in it.inputs if e.arg}
+        whose = name_of(symbol(reads.it.name))
+        its = {e.arg: Owned(_input(e), e.kind, whose) for e in reads.inputs if e.arg}
         return {**its, CONFIG_FLAG: FILE}
 
-    def check_names(self, one: Bound) -> None:
+    def check_names(self, one: Reads) -> None:
         """An error when another setting has an env var or a flag of ``one`` too."""
         for each in one.inputs:
             self.one_owner(f"env var {each.env}", self.envs.get(each.env or "", {}))
@@ -93,18 +97,18 @@ class Places:
 
     def schema(self) -> dict[str, Any]:
         """The JSON Schema of a config file with all of them. Reads none of them."""
-        from kubed.config import keys_schema
+        from .. import keys_schema
 
         found = []
         for first, *others in self.settings.there().settings.values():
             if others:
                 self.settings.meanings.of(first.symbol)  # which says whose they are
-            found.append(self.settings.bound(typing.cast(Any, first.made)))
+            found.append(self.reads(typing.cast(Any, first.made)))
             self.check_names(found[-1])
         if lost := self.settings.said_of_nothing():
             raise Miswired("; ".join(lost))
         try:
-            return keys_schema([key_of(each) for each in found])
+            return keys_schema([each.key for each in found])
         except TypeError as error:
             raise Miswired(f"the config has no schema: {error}") from None
 

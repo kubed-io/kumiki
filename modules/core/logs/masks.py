@@ -112,7 +112,7 @@ def masked(text: str) -> str:
     if (pattern := KNOWN.pattern) is not None:
         text = pattern.sub(MASK, text)
     # Here, as most commands log nothing. It doesn't load pydantic.
-    from kubed.config.masking.urls import _userinfo_masked
+    from .urls import _userinfo_masked
 
     return _userinfo_masked(text)
 

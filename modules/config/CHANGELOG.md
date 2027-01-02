@@ -11,6 +11,7 @@ All notable changes to `kubed-config` are listed here, in the format of
 
 ## [Unreleased]
 
+- Have an app of `kubed-core` read its settings by installing this. It lists the module `config`, which an app loads with the others, and with `App(autoload=False)` by `app.load("config")`, before anything asks for a setting. It brings the commands `schema` and `validate`.
 - Declare typed config sections with `@config` and `Field`, and write their JSON Schema with `config_schema`.
 - Read one top-level key by itself with `Key`, from its default, a `ConfigFile`, its env vars and its flags. A setting that states no name gets one from its place, such as `REDIS_URL`. `Key.parts` lists the env var, the flag, the type and the default of each part, and never the default of a secret.
 - Turn a place off for one setting with `env=False`, `arg=False` or `file=False`, on a `Key` and in a `Field`. The schema leaves out what the file can't set.

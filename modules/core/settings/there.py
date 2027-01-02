@@ -14,10 +14,11 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ..container.changes import Traced
 from ..errors import Missing, Miswired, TooLate
+from ..interfaces.config import ConfigService
 from ..interfaces.setting import Setting, hidden_in, value_of
 from ..registry.givers import GIVERS, Giver
 from ..registry.module import BRINGING, modules_of
-from ..registry.registry import Classifier, load_of
+from ..registry.registry import Classifier, load_of, provide
 from ..registry.symbols import (
     asked_of,
     label_of,
@@ -240,11 +241,17 @@ class Settings(Giver):
         try:
             return bound(declared, name, below, there.again.get(name, ()))
         except (TypeError, ValueError) as error:
-            if isinstance(error, Miswired) and not traced.moved:
-                raise
-            where = f", in {traced.moved.change.place}" if traced.moved else ""
-            what = f"can't be moved there{where}" if where else "can't be read"
-            raise Miswired(f"the setting {name!r} {what}: {error}") from None
+            raise self.wrong(declared, error) from None
+
+    def wrong(self, declared: Declared, error: Exception) -> Miswired:
+        """Why ``declared`` can't be what it is here, where it may have another name."""
+        traced = self.meanings.changes.trace(declared)
+        if isinstance(error, Miswired) and not traced.moved:
+            return error
+        what = "can't be read"
+        if traced.moved:
+            what = f"can't be moved there, in {traced.moved.change.place}"
+        return Miswired(f"{name_of(traced.symbol)} {what}: {error}")
 
     def said_of_nothing(self) -> list[str]:
         """What a file says again of a setting that isn't there."""
@@ -378,6 +385,11 @@ def _symbol_at(container: Container, path: Any) -> Any:
     asked = symbol(path.partition(".")[0]) if isinstance(path, str) else path
     container.meanings.check(asked, None)
     return asked
+
+
+@provide(symbol=ConfigService)
+class CodedConfig(ConfigService):
+    """What an app has when it brings no other: it reads nothing."""
 
 
 GIVERS.append(Settings)

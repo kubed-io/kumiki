@@ -16,12 +16,9 @@ from weakref import WeakKeyDictionary
 from pydantic import BaseModel, ConfigDict, create_model
 from pydantic.errors import PydanticSchemaGenerationError
 
-from kubed.config import Config, Field, Key
-from kubed.config.sections.field import Reader, _AsItIs
-
-from ..errors import Miswired
-from .definition import LIMITS, UNSAID, flags_of
-from .fields import (
+from kubed.core.errors import Miswired
+from kubed.core.settings.definition import LIMITS, UNSAID, flags_of
+from kubed.core.settings.fields import (
     Changes,
     Path,
     Said,
@@ -32,9 +29,12 @@ from .fields import (
     is_secret,
     is_setting_class,
 )
-from .files import File
-from .make import Needs, put_together, rebuilt, taken_apart
-from .secret import real
+from kubed.core.settings.files import File
+from kubed.core.settings.make import Needs, put_together, rebuilt, taken_apart
+from kubed.core.settings.secret import real
+
+from .. import Config, Field, Key
+from ..sections.field import Reader, _AsItIs
 
 
 class _Model(Config):
@@ -104,7 +104,7 @@ def _made_by(make: Callable[[], Any], reads: bool) -> Callable[[], Any]:
 
 
 def _is_a_model(kind: Any) -> bool:
-    from kubed.config.sections.annotations import _model_typed
+    from ..sections.annotations import _model_typed
 
     return _model_typed(kind) is not None
 
@@ -185,7 +185,7 @@ def _as_checked(kind: Any, changes: Changes, where: str) -> Any:
     if all(new is each for new, each in zip(found, args, strict=True)):
         return kind
     origin = typing.get_origin(kind)
-    from kubed.config.plain.annotations import _members
+    from ..plain.annotations import _members
 
     if _members(kind) is not None:
         return typing.Union[tuple(found)]  # noqa: UP007

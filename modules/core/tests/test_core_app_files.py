@@ -54,6 +54,7 @@ def script(written, monkeypatch):
     return make
 
 
+@pytest.mark.core_alone
 def test_what_an_apps_files_register_counts_once_they_are_imported(script, capsys):
     app = script(services=SERVICES, tasks=TASKS)
     assert app.modules.loaded == {}

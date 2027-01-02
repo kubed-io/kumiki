@@ -22,9 +22,8 @@ from typing import (
     overload,
 )
 
-from kubed.config.plain.names import _default_arg, _default_env, _why_taken
-
 from ..errors import Missing
+from .names import _default_arg, _default_env, _why_taken
 
 if TYPE_CHECKING:
     from typing_extensions import TypeForm, Unpack

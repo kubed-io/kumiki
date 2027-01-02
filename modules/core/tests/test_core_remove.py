@@ -813,4 +813,4 @@ def test_what_lies_beside_a_script_is_the_apps(tmp_path):
         "print(app.container.names(Command))\napp.run('hi')\n"
     )
     done = subprocess.run([sys.executable, script], capture_output=True, text=True)
-    assert (done.stdout, done.stderr) == ("['schema', 'validate', 'hi']\nthe app\n", "")
+    assert (done.stdout, done.stderr) == ("['hi']\nthe app\n", "")

@@ -6,10 +6,10 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..errors import Misconfigured
-from ..interfaces.setting import Setting
-from ..registry.references import OWN, References
-from .walk import secrets_in
+from kubed.core.errors import Misconfigured
+from kubed.core.interfaces.setting import Setting
+from kubed.core.registry.references import OWN, References
+from kubed.core.settings.walk import secrets_in
 
 if TYPE_CHECKING:
     from .reading import Known
@@ -20,9 +20,8 @@ async def ask_again(
 ) -> None:
     """A ``SecretStr`` gives its new text from then on, whoever has it. A secret of
     another type can't change, so the setting has a new one in its place."""
-    from kubed.config import ConfigError, Resolver, reference_of
-
-    from .reading import in_a_line
+    from .. import ConfigError, Resolver, reference_of
+    from .reading import answers, in_a_line
 
     merged = about.merged
     assert merged is not None
@@ -48,7 +47,7 @@ async def ask_again(
     ]
     if not plain:
         return
-    known = {each.scheme: references.last for each in theirs}
+    known = {each.scheme: answers(references) for each in theirs}
     with in_a_line():
         found = merged.resolved(Resolver(os.environ, Path.cwd(), known))
     for path in plain:

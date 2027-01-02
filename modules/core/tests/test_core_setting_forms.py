@@ -677,6 +677,7 @@ class Db:
 @command
 def go(db: Db): print(db.url, db.password)
 app = App("a", version="1", autoload=False, args=[])
+app.load("config")
 assert app.run("go") == app.run("--help") == 0
 assert "pydantic" not in sys.modules
 made = SecretStr("x")
@@ -707,8 +708,9 @@ def test_what_the_line_is_told_is_what_the_config_reads(started):
     """Who reads the line knows of each setting without pydantic, and it has to be the
     same that is read with it."""
     from kubed.config import Key
-    from kubed.core.settings.fields import Said, can_be_set, parts_of
-    from kubed.core.settings.model import key_of
+    from kubed.config.settings.model import key_of
+    from kubed.config.settings.parts import can_be_set, parts_of
+    from kubed.core.settings.fields import Said
 
     _, main = started()
     said = [Said(kind, {}) for kind in SHAPES.values()]

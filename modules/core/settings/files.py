@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, overload
 
 from ..errors import Misconfigured, Missing
+from ..registry.symbols import bare_of
+from .types import members
 
 if TYPE_CHECKING:
     from ..serving.parsers import Parsers
@@ -113,11 +115,9 @@ class File:
 
     def for_a(self, kind: Any) -> File:
         """The same for a setting of the type ``kind``."""
-        from kubed.config.plain.annotations import _members, _strip
-
-        alone = _strip(kind)
-        members = [_strip(each) for each in _members(alone) or (alone,)]
-        texts = all(m is str or hasattr(m, "get_secret_value") for m in members)
+        alone = bare_of(kind)
+        several = [bare_of(each) for each in members(alone) or (alone,)]
+        texts = all(m is str or hasattr(m, "get_secret_value") for m in several)
         return File("text") if texts and self.kind is None else self
 
     def __repr__(self) -> str:

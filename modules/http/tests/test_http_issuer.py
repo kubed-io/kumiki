@@ -210,6 +210,7 @@ def test_only_an_app_that_serves_with_an_issuer_loads_pyjwt(
         "@api.get('/me')\n"
         "async def me() -> None: ...\n"
         "app = App('small', version='1', autoload=False)\n"
+        "app.load('config')\n"
         "app.load('http')\n"
         "@command\n"
         "async def serve(box: Container) -> None:\n"

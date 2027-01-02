@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 from ..errors import KubedError, Misconfigured, Miswired
 from ..interfaces.config import ConfigService
 from ..interfaces.setting import MASK, About, Setting
+from ..logs.urls import _userinfo_masked
 from ..registry import registry
 from ..registry.annotations import _parameters, file_of, takes_the_rest
 from ..registry.inputs import input_of
@@ -33,20 +34,21 @@ from .fields import (
     Changes,
     Returned,
     Said,
-    can_be_set,
     changed,
     class_in,
-    parts_of,
+    doc_of,
+    holds_secret,
+    is_secret,
+    is_setting_class,
     said_again,
     said_by,
     said_of,
 )
 from .make import Needs, Own, Refused
+from .types import nodes
 from .walk import hide
 
 if TYPE_CHECKING:
-    from kubed.config.plain.parts import Part
-
     from ..container import Container as THE_CONTAINER
     from .there import Settings
 else:
@@ -241,13 +243,7 @@ class Bound:
     ) -> None:
         self.declared, self.name = declared, name
         self.said, self.changes = said, changes
-        self.parts: list[Part] = list(parts_of((name,), said, changes))
-        self.key: Any = None  # what reads it, which is for the service
-
-    @property
-    def inputs(self) -> list[Part]:
-        """The parts that an env var, a flag or a word sets."""
-        return [each for each in self.parts if can_be_set(each)]
+        self.reads: Any = None  # for who reads it: what sets each of its values
 
     @cached_property
     def hidden(self) -> frozenset[tuple[str, ...]]:
@@ -256,55 +252,35 @@ class Bound:
         return frozenset([*found, *([()] if self.said.how.get("sensitive") else [])])
 
     def refused(self, error: Refused, sources: Mapping[str, Any]) -> Misconfigured:
-        """What a check of somebody's own says, with what sets what it is about: the
-        settings that it names, or else those that somebody has set."""
-        path, said = ".".join(error.path), f"{'.'.join(error.path)}: {error.said}"
-        by_path = {each.path: each for each in self.parts}
-        if (its := by_path.get(path)) is not None and can_be_set(its):
-            return Misconfigured(f"{said}. It is set by {its.ways()}")
-        if its is None:  # in a list or a mapping, which is set whole
-            while path and path not in by_path:
-                path = path.rpartition(".")[0]
-            return Misconfigured(f"{said}. {path} is set by {by_path[path].ways()}")
-        under = {
-            each.path.rpartition(".")[2]: each
-            for each in self.parts
-            if each.path.rpartition(".")[0] == path and can_be_set(each)
-        }
-        about = [name for name in dict.fromkeys(error.words) if name in under]
-        about = about or [n for n, each in under.items() if each.path in sources]
-        ways = [
-            f"{under[n].path} by {_shortly(under[n])}"
-            for n in about or [*under][:_A_FEW]
-        ]
-        if not ways:
-            return Misconfigured(said)
-        *first, last = ways
-        ways = [*first, f"and {last}"] if first else [last]
-        return Misconfigured(f"{said}. {', '.join(ways).replace(' by ', _BY, 1)}")
-
-
-_A_FEW = 4  # when nothing says which of its settings a check is about
-_BY = " is set by "
-
-
-def _shortly(part: Part) -> str:
-    """Its env var and its flag."""
-    word = part.word and f"word {part.word} of the line"
-    return " or ".join(filter(None, (part.env, part.arg, word)))
+        """What a check of somebody's own says, and what sets that, when somebody reads
+        it. ``sources`` is what each was set by."""
+        if self.reads is not None:
+            return self.reads.refused(error, sources)
+        return Misconfigured(f"{'.'.join(error.path)}: {error.said}")
 
 
 class Described(About):
     """What is known of a setting by what the code says of it alone."""
 
     def __init__(self, it: Bound) -> None:
-        part = it.parts[0]
-        self.type, self.doc = it.said.type, part.doc or ""
-        given = it.said.how.get("default")
-        hides = part.sensitive and given is not None and class_in(self.type) is None
-        self.default = MASK if hides else part.default
-        self.sensitive = any(each.sensitive for each in it.parts)
-        self.hidden = it.hidden
+        self.type, how = it.said.type, it.said.how
+        inner, given = class_in(self.type), how.get("default")
+        self.doc = " ".join((how.get("doc") or doc_of(inner)).split())
+        secret = is_secret(it.said) or holds_secret(self.type, set())
+        self.sensitive, self.hidden = secret or bool(it.hidden), it.hidden
+        shown = MASK if secret and given is not None else _shown(given)
+        self.default = None if inner and "read" not in how else shown
+
+
+def _shown(value: Any) -> Any:
+    """A default for a person to read, or None for an object, which may have a secret
+    in it."""
+    if isinstance(value, str):
+        return _userinfo_masked(value)
+    if isinstance(value, (list, tuple, set, frozenset)):
+        found = [_shown(each) for each in value]
+        return None if None in found else type(value)(found)
+    return value if isinstance(value, (int, float)) else None
 
 
 def done(it: Bound, value: Any, source: str, about: About | None = None) -> Any:
@@ -443,12 +419,8 @@ def of(container: THE_CONTAINER) -> Settings:
 
 def _classes_in(kind: Any, seen: dict[type, None] | None = None) -> dict[type, None]:
     """Every class of settings that ``kind`` reaches."""
-    from kubed.config.plain.annotations import _parts
-
-    from .fields import is_setting_class
-
     seen = {} if seen is None else seen
-    for each in _parts(kind):
+    for each in nodes(kind):
         if isinstance(each, type) and is_setting_class(each) and each not in seen:
             seen[each] = None
             for said in said_by(each).values():
@@ -476,13 +448,7 @@ def bound(
         _check_path(said, path, more, name)
         changes[path] = said_again(changes.get(path, {}), more.more)
     said = changed(said, changes)
-    made = Bound(declared, name, said, changes)
-    had: dict[str, str] = {}
-    for part in made.inputs:
-        for its in filter(None, (part.env, part.arg)):
-            if (other := had.setdefault(its, part.path)) != part.path:
-                raise Miswired(f"{other} and {part.path} both have {its}")
-    return made
+    return Bound(declared, name, said, changes)
 
 
 def _check_path(said: Said, path: tuple[str, ...], more: Again, name: str) -> None:

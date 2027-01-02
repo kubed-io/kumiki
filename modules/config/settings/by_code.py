@@ -12,26 +12,28 @@ import sys
 from difflib import get_close_matches
 from typing import TYPE_CHECKING, Any
 
-from ..errors import Misconfigured, Missing, Miswired, TooLate
-from ..interfaces.setting import Setting, value_of
-from ..registry import registry
-from ..registry.module import BRINGING, modules_of
-from ..registry.references import Reference
-from ..registry.registry import read_of
-from ..registry.symbols import (
+from kubed.core.errors import Misconfigured, Missing, Miswired, TooLate
+from kubed.core.interfaces.setting import Setting, value_of
+from kubed.core.registry import registry
+from kubed.core.registry.module import BRINGING, modules_of
+from kubed.core.registry.references import Reference
+from kubed.core.registry.registry import read_of
+from kubed.core.registry.symbols import (
     SINGLETON,
     Recipe,
     name_of,
     place_of,
 )
-from .declared import Again, Bound, Declared, declared_by, symbol
-from .fields import class_in, is_setting_class
-from .make import taken_apart
-from .reading import in_a_line, key_of
+from kubed.core.settings.declared import Again, Declared, declared_by, symbol
+from kubed.core.settings.fields import class_in, is_setting_class
+from kubed.core.settings.make import taken_apart
+
+from .parts import Reads, reads_of
+from .reading import in_a_line
 
 if TYPE_CHECKING:
-    from ..container.container import Container
-    from .there import Settings
+    from kubed.core.container.container import Container
+    from kubed.core.settings.there import Settings
 
 log = logging.getLogger("kubed.core")
 
@@ -43,6 +45,9 @@ class ByCode:
         self.meanings, self.settings = settings.meanings, settings
         # By the path below the setting, as it was given and as its type has it.
         self.sets: dict[Declared, dict[tuple[str, ...], tuple[Any, Any]]] = {}
+
+    def _reads(self, declared: Declared) -> Reads:
+        return reads_of(self.settings, self.settings.bound(declared))
 
     def given(self, declared: Declared) -> dict[tuple[str, ...], Any]:
         sets = self.sets.get(declared, {})
@@ -78,9 +83,9 @@ class ByCode:
             self._give(container, _Set(name, value, new))
             return
         with in_a_line():
-            it = self.settings.bound(declared)
+            it = self._reads(declared)
             self._check_class(it, below, value)
-            found = key_of(it).set_by_code(
+            found = it.key.set_by_code(
                 below, taken_apart(value), schemes=container.names(Reference)
             )
         sets = self.sets.setdefault(declared, {})
@@ -118,7 +123,7 @@ class ByCode:
         there = settings.there().settings.get(name, ())
         made: Any = next((each.made for each in there), None)
         try:
-            return made is not None and not settings.bound(made).parts[0].file
+            return made is not None and not self._reads(made).parts[0].file
         except Miswired:  # for whoever asks for it
             return False
 
@@ -126,18 +131,18 @@ class ByCode:
         """Has what was set masked in the log, before somebody reads it too."""
         if (masks := sys.modules.get("kubed.core.logs.masks")) is not None:
             for declared, sets in self.sets.items():
-                it = self.settings.bound(declared)
+                it = self._reads(declared)
                 secret = {each.path for each in it.parts if each.sensitive}
                 for path, (_, checked) in sets.items():
-                    hides = ".".join((it.name, *path)) in secret
+                    hides = ".".join((it.it.name, *path)) in secret
                     masks.keep(checked, all_of_it=hides)
 
-    def _check_class(self, it: Bound, below: list[str], value: Any) -> None:
+    def _check_class(self, it: Reads, below: list[str], value: Any) -> None:
         """An error when ``value`` is an object of a class of settings, and not of the
         one that is at that path."""
         if not is_setting_class(type(value)):
             return
-        path = ".".join((it.name, *below))
+        path = ".".join((it.it.name, *below))
         there = next((each.type for each in it.parts if each.path == path), None)
         wanted = class_in(there)
         if wanted is not None and not isinstance(value, wanted):

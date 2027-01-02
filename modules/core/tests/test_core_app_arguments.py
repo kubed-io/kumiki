@@ -312,6 +312,7 @@ def test_a_real_process(tmp_path):
         def dinner(port: Setting[int]): return f"dinner {port}"
         def main():
             app = App("shop", autoload=False)
+            app.load("config")
             try: return app.run(app.config.entrypoint)
             except KubedError as error: return app.report(error)
         sys.exit(main())

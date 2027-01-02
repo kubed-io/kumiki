@@ -312,6 +312,7 @@ def test_a_module_listed_by_another_name_of_it_is_not_left(make, written, tmp_pa
     assert app.modules.left() == ["broker"]
 
 
+@pytest.mark.core_alone
 def test_a_module_that_loads_what_loads_it_back(make, written):
     plug = written.load(
         "plug",
@@ -337,6 +338,7 @@ def test_a_module_that_loads_what_loads_it_back(make, written):
     assert list(app.modules.loaded) == [plug.One, plug.Two]
 
 
+@pytest.mark.core_alone
 def test_a_module_that_fails_to_load_leaves_nothing(make, written):
     plug = written.load(
         "plug",

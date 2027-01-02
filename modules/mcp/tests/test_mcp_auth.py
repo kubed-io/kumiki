@@ -481,6 +481,7 @@ def test_an_api_with_a_token_needs_no_fastmcp(tmp_path):
         "@api.get('/me')\n"
         "async def me(who: Principal) -> str: return who.subject\n"
         "app = App('small', version='1', autoload=False)\n"
+        "app.load('config')\n"
         "app.load('http')\n"
         "async def main():\n"
         "    transport = httpx2.ASGITransport(app=make_app(app.container))\n"
