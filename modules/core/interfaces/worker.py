@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import sys
-import traceback
 from abc import ABC, abstractmethod
-from contextvars import Context, ContextVar
+from contextvars import ContextVar
 from typing import Any
 
-from ..errors import KubedError, Unavailable, level_of
+from ..background import Background
+from ..errors import KubedError, Unavailable
 from ..run import APP
 
 log = logging.getLogger("kubed.core")
@@ -43,14 +42,8 @@ class Worker(ABC):
 
     name: str = "Worker"  # its class's, for one that has no label
 
-    _task: asyncio.Task[Any] | None = None
-    _called = ""  # in the log
-    _told = False  # to stop
-    _error: BaseException | None = None  # what it ended with
-    _shown = False  # and whether that came out somewhere
-    _awaited = False  # by somebody who raises that
+    _last: Background | None = None  # its work, since it was last started
     _waits_for: Worker | None = None  # that its own work has stopped
-    _started_at: traceback.StackSummary | None = None
 
     def __init_subclass__(cls, **given: Any) -> None:
         super().__init_subclass__(**given)
@@ -70,16 +63,14 @@ class Worker(ABC):
     @property
     def running(self) -> bool:
         """Until ``work`` has ended, also when it is told to."""
-        return self._task is not None and not self._task.done()
+        return self._last is not None and self._last.running
 
     async def start(self) -> None:
         """Starts it and doesn't wait for anything that it does. One that runs just goes
         on, and one that is being stopped starts again after that. What goes wrong later
         is in the log, and comes out of ``app.run``."""
-        from ..leaving import held
-
-        while self.running:
-            if not self._told:
+        while self._last is not None and self._last.running:
+            if not self._last.told:
                 return
             if _WORKS.get() is self:
                 raise RuntimeError(
@@ -88,20 +79,18 @@ class Worker(ABC):
                 )
             await self._ended()
         self._begin()
-        self._told = self._shown = False
-        self._error, self._started_at = None, _asker()
 
-        async def works() -> Any:
-            return await held(self.work())
+        async def works() -> None:
+            _WORKS.set(self)
+            await self.work()
 
-        context, app = Context(), APP.get()
-        self._called = self._name_in(app)
-        context.run(_WORKS.set, self)
-        context.run(APP.set, app)
-        name = f"the worker {self._called}"
-        self._task = asyncio.create_task(works(), name=name, context=context)
-        self._task.add_done_callback(self._has_ended, context=context)
-        log.info("the worker %s has started", self._called)
+        how = (
+            "`await workers.stop_all()`, with `workers: Workers`, in a command that "
+            "its main function runs last, or in a hook"
+        )
+        name = self._name_in(APP.get())
+        self._last = Background(works, "worker", name, stop=how, ended=self._has_ended)
+        log.info("%s has started", self._last.says)
 
     async def stop(self) -> None:
         """Has it finish what it has begun, and returns when it has. One that doesn't
@@ -109,10 +98,10 @@ class Worker(ABC):
 
         From within its own work this tells it and doesn't wait, and so it is from
         within another worker's whose end this one waits for."""
-        if not self.running:
+        if self._last is None or not self._last.running:
             return
-        if not self._told:
-            self._told = True
+        if not self._last.told:
+            self._last.told = True
             self.end()
         if (inside := _WORKS.get()) is None:
             await self._ended()
@@ -151,56 +140,23 @@ class Worker(ABC):
     def _begin(self) -> None:  # noqa: B027 - most have nothing for it
         """What goes before it starts. When this raises, it doesn't."""
 
+    @property
+    def _error(self) -> BaseException | None:
+        """What it ended with, until it is started again."""
+        return self._last.error if self._last is not None else None
+
     async def _ended(self) -> None:
-        if self._task is not None:
-            await asyncio.wait([self._task])
+        if self._last is not None:
+            await asyncio.wait([self._last.task])
 
     def _cut(self) -> None:
-        if self._task is not None:
-            self._task.cancel()
+        if self._last is not None:
+            self._last.task.cancel()
 
-    def _has_ended(self, task: asyncio.Task[Any]) -> None:
-        error: BaseException | None = None
-        if not task.cancelled():
-            error = task.exception() or task.result()[1]
-        elif not self._told:
-            error = RuntimeError(f"the worker {self._called} was cancelled")
-        if error is None:
-            how = "has stopped" if self._told else "has ended by itself"
-            log.info("the worker %s %s", self._called, how)
-            return
-        app = APP.get()
-        if isinstance(error, SystemExit | KeyboardInterrupt) and app is not None:
-            app._run.stop(error)  # in a task it would end the loop
-            return
-        self._error = error
-        if not self._awaited:
-            level = level_of(error, logging.ERROR)
-            said = "the worker %s has ended with an error. It was started in %s"
-            log.log(level, said, self._called, self.started_in(), exc_info=error)
-
-    def started_in(self) -> str:
-        """The function, the file and the line that started it."""
-        if not self._started_at:
-            return "nowhere"
-        at = self._started_at[-1]
-        return f"{at.name} ({at.filename}:{at.lineno})"
-
-
-def _asker() -> traceback.StackSummary:
-    """The line that called ``start``, or what of the core does it for somebody."""
-    frame: Any = sys._getframe(1)
-    while frame.f_back is not None:
-        name = frame.f_globals.get("__name__") or ""
-        if name.partition(".")[0] != "asyncio" and not _is_ours(name):
-            break
-        frame = frame.f_back
-    frames = [(frame, frame.f_lineno)]
-    return traceback.StackSummary.extract(iter(frames), lookup_lines=False)
-
-
-def _is_ours(name: str) -> bool:
-    return name.startswith("kubed.core.") and not name.startswith("kubed.core.tests")
+    def _has_ended(self, error: BaseException | None) -> None:
+        if (last := self._last) is not None and error is None:
+            how = "has stopped" if last.told else "has ended by itself"
+            log.info("%s %s", last.says, how)
 
 
 # The worker that something is a part of the work of, which can't wait for its end.

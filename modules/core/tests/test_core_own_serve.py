@@ -1,5 +1,5 @@
 """A command that holds itself open: an app's own lines around ``Workers.run``, and
-around ``Server.serve``, which has the same around it (RULE-54)."""
+what waits by ``Run.hold`` (RULE-54)."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ HEAD = """
 from __future__ import annotations
 import asyncio, collections.abc, sys, time
 from kubed.core import (
-    App, Command, CommandEnded, Container, Exit, KubedError, Run, Server,
+    App, Command, CommandEnded, Container, Exit, KubedError, Run,
     Unavailable, Workers, after, before, command, commands, provide, worker,
 )
 SEEN = []
@@ -117,28 +117,6 @@ def test_what_it_calls_afterwards_runs_too(make):
     assert module.SEEN[-2:] == ["clean", 0]
 
 
-PIPE = """
-@provide(symbol=Server)
-class Pipe(Server):
-    async def serve(self): SEEN.append("end of input")
-    async def stop(self): ...
-"""
-
-
-def test_a_command_that_calls_the_servers_has_an_after_too(make):
-    app, module = make(
-        PIPE,
-        """
-        @command
-        async def up(box: Container):
-            await (await box.get(Command, "serve"))()
-            SEEN.append("after")
-        """,
-    )
-    assert once(app, "up") == 0
-    assert module.SEEN == ["end of input", "after"]
-
-
 def test_a_transient_lives_for_all_of_it(make):
     app, module = make(
         ROUND,
@@ -158,57 +136,23 @@ def test_a_transient_lives_for_all_of_it(make):
     assert module.SEEN == ["open", "tick", "tock", "after", "lease closed"]
 
 
-def test_a_server_that_ends_by_itself_has_an_after(make):
-    app, module = make(
-        PIPE,
-        """
-        @command
-        async def serve(server: Server, db: Db):
-            SEEN.append("before")
-            await server.serve()
-            SEEN.append("after")
-        """,
-    )
-    assert once(app, "serve") == 0
-    assert module.SEEN == ["open", "before", "end of input", "after"]
-
-
 # -- more than once, and beside something else -----------------------------------------
 
 
-def test_serving_again_after_the_stop_returns_at_once(make):
+def test_holding_again_after_the_stop_returns_at_once(make):
     app, module = make(
         ROUND,
-        PIPE,
         """
         @command
-        async def twice(workers: Workers, box: Container):
+        async def twice(workers: Workers, run: Run):
             await workers.run()
             await workers.run()
-            await (await box.get(Server)).serve()
+            await run.hold(asyncio.Event().wait)
             SEEN.append("after")
         """,
     )
     assert once(app, "twice") == 0
     assert module.SEEN == ["open", "tick", "tock", "after"]
-
-
-def test_a_server_does_not_serve_twice_at_once(make):
-    app, _ = make("""
-        @provide(symbol=Server)
-        class Waits(Server):
-            async def serve(self): await asyncio.Event().wait()
-            async def stop(self): ...
-        @command
-        async def twice(server: Server):
-            async with asyncio.TaskGroup() as group:
-                group.create_task(server.serve())
-                group.create_task(server.serve())
-    """)
-    with pytest.raises(ExceptionGroup) as raised:
-        once(app, "twice")
-    (error,) = raised.value.exceptions
-    assert "serves once" in str(error)
 
 
 def test_what_runs_beside_it_ends_with_it(make):

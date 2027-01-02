@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from kubed.config import config_schema
-from kubed.server import ServerSettings
+from kubed.mcp import ServerSettings
 
 pytestmark = pytest.mark.unit
 

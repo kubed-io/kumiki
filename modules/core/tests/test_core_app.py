@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import signal
-import socket
 import subprocess
 import sys
 import textwrap
@@ -11,7 +10,7 @@ import threading
 import time
 
 import pytest
-from app_ends import once, stop
+from app_ends import once
 from entrypoint_dists import dist
 
 from kubed.core import App, KubedError
@@ -24,7 +23,7 @@ from __future__ import annotations
 import asyncio, contextvars, signal, sys, time
 from collections.abc import AsyncIterator
 from kubed.core import (
-    App, CommandEnded, CommandStarting, Container, Draining, Exit, RoundEnded, RoundStarting, Server,
+    App, CommandEnded, CommandStarting, Container, Exit, RoundEnded, RoundStarting,
     Run, Worker, Workers, after, before, command, hook, provide, worker, KubedError,
 )
 SEEN = []
@@ -39,34 +38,23 @@ async def feed() -> Feed:
 @command
 async def work(workers: Workers): await workers.run()
 """
-# The workers that an app starts before it serves, and stops after that.
+# A command that is there to go on, and the workers that run while it does.
 AROUND = """
-@before("serve")
+@command
+async def hold(run: Run):
+    await run.hold(asyncio.Event().wait)
+    SEEN.append("held")
+@before("hold")
 async def begin(workers: Workers): await workers.start_all()
-@after("serve")
+@after("hold")
 async def stop_them(workers: Workers): await workers.stop_all()
 """
 MODULE = """
 from typing import Annotated
-from kubed.core import KubedModule, Label, Server, command, provide
+from kubed.core import KubedModule, Label, command, provide
 class Plug(KubedModule): ...
 """
 SYNC = "@command\ndef sync(): return 'ours'"
-# Answers until told to stop, and then finishes for a moment.
-SERVER = """
-@provide(symbol=Server)
-class Mine(Server):
-    def __init__(self, feed: Feed):
-        self.told = asyncio.Event()
-    async def serve(self):
-        SEEN.append("serving")
-        await self.told.wait()
-        await asyncio.sleep(0.05)
-        SEEN.append("drained")
-    async def stop(self):
-        SEEN.append("stop")
-        self.told.set()
-"""
 
 
 @pytest.fixture
@@ -142,10 +130,10 @@ def test_a_file_that_cannot_be_imported_is_an_error():
     ],
 )
 def test_a_command_gives_an_exit_code_or_is_printed(make, capsys, body, code, said):
-    app, module = make(SERVER, f"@command\ndef list_all(feed: Feed): {body}")
+    app, module = make(AROUND, f"@command\ndef list_all(feed: Feed): {body}")
     assert once(app, "list-all") == code
     assert capsys.readouterr().out == said
-    assert module.SEEN == ["open"]  # and no server (RULE-20)
+    assert module.SEEN == ["open"]  # and nothing else (RULE-20)
 
 
 def test_leaving_with_a_text_says_it_and_fails(make, capsys):
@@ -185,12 +173,6 @@ def test_two_commands_of_one_name_are_an_error(make):
     app, _ = make("@command('a')\ndef one(): ...\n@command('a')\ndef two(): ...")
     with pytest.raises(LookupError, match=r"Command labelled 'a' twice.*one.*two"):
         once(app, "a")
-
-
-def test_an_app_can_have_a_serve_of_its_own(make):
-    app, module = make(SERVER, "@command\ndef serve(): SEEN.append('mine')")
-    assert once(app, "serve") == 0
-    assert module.SEEN == ["mine"]
 
 
 def test_what_the_container_does_not_fill_can_be_given(make, capsys):
@@ -245,25 +227,6 @@ async def test_get_is_by_type_and_by_name(make):
         await box.get(Command)
 
 
-def test_what_a_server_starts_is_not_in_the_commands_own_call(make):
-    app, module = make("""
-        from kubed.core import Container
-        class Work: ...
-        @provide(lifetime="transient")
-        def work() -> Work: return Work()
-        @provide(symbol=Server)
-        class Mine(Server):
-            def __init__(self, box: Container): self.box = box
-            async def serve(self):
-                async def request(): SEEN.append(await self.box.get(Work))
-                await asyncio.gather(request(), request())
-            async def stop(self): ...
-    """)
-    once(app, "serve")
-    one, two = module.SEEN
-    assert one is not two
-
-
 def test_a_command_is_told_before_and_after(make):
     app, module = make("""
         @hook(CommandStarting)
@@ -278,115 +241,6 @@ def test_a_command_is_told_before_and_after(make):
     starting, ended = module.SEEN
     assert (starting.command, ended.command) == ("bad", "bad")
     assert isinstance(ended.error, ValueError)
-
-
-# -- serving ---------------------------------------------------------------------------
-
-
-def test_serving_ends_in_order_when_it_is_told_to(make):
-    app, module = make(
-        SERVER,
-        AROUND,
-        """
-        @hook(Draining)
-        def release(): SEEN.append("draining")
-        @worker(every=60)
-        async def ends_it(run: Run):
-            await asyncio.sleep(0.05)
-            run.stop()
-        """,
-    )
-    once(app, "serve")
-    assert module.SEEN == [
-        "open",
-        "serving",
-        "draining",
-        "stop",
-        "drained",
-    ]
-
-
-def test_it_can_be_told_from_another_thread(make):
-    app, module = make(SERVER, "@command\nasync def go(): await asyncio.sleep(0.01)")
-
-    def stop_it():
-        while not app._run.holds:  # before it serves there is nothing to be told
-            time.sleep(0.01)
-        stop(app)
-
-    threading.Thread(target=stop_it, daemon=True).start()
-    once(app, "serve")
-    assert module.SEEN[-1] == "drained"
-    stop(app)  # when nothing runs, which is nothing to what runs next
-    assert once(app, "go") == 0
-
-
-def test_a_server_that_ends_by_itself_ends_the_app(make):
-    app, module = make(
-        AROUND,
-        """
-        @provide(symbol=Server)
-        class Pipe(Server):
-            async def serve(self): SEEN.append("end of input")
-            async def stop(self): SEEN.append("never")
-        @worker(every=60)
-        async def tick():
-            SEEN.append("tick")
-            await asyncio.sleep(0.01)
-            SEEN.append("tock")
-        @worker
-        async def waits(): await asyncio.Event().wait()
-        """,
-    )
-    once(app, "serve")
-    assert module.SEEN == ["tick", "end of input", "tock"]
-
-
-def test_a_server_that_fails_is_the_error_and_the_rest_closes(make):
-    app, module = make("""
-        @provide(symbol=Server)
-        class Broken(Server):
-            def __init__(self, feed: Feed): ...
-            async def serve(self): raise OSError("the port is taken")
-            async def stop(self): ...
-    """)
-    with pytest.raises(OSError, match="taken"):
-        once(app, "serve")
-    assert module.SEEN == ["open"]
-
-
-def test_an_installed_server_is_served_and_several_need_a_name(written, make, tmp_path):
-    for name in ("http", "stdio"):
-        written.write(
-            f"serve_{name}",
-            MODULE
-            + f"""
-SEEN = []
-@provide(symbol=Annotated[Server, Label({name!r})])
-class Mine(Server):
-    async def serve(self): SEEN.append({name!r})
-    async def stop(self): ...
-""",
-        )
-        dist(tmp_path, name, "modules.kubed.io", {name: f"serve_{name}:Plug"})
-        app, _ = make()
-        if name == "http":
-            once(app, "serve")
-    with pytest.raises(
-        LookupError,
-        match=r"Server alone could be any of several: the labels are 'http', 'stdio'",
-    ):
-        once(app, "serve")
-    assert sys.modules["serve_http"].SEEN == ["http"]
-    assert sys.modules["serve_stdio"].SEEN == []
-
-
-def test_an_app_has_no_serve_without_a_server(make):
-    app, _ = make()
-    with pytest.raises(
-        LookupError, match=r"no command 'serve': it has schema, validate, work$"
-    ):
-        app.run("serve")
 
 
 # -- workers ---------------------------------------------------------------------------
@@ -425,9 +279,9 @@ def test_a_round_starts_on_time_however_long_the_last_one_took(make):
 
 
 def test_who_starts_a_worker_hears_that_nothing_gives_what_it_needs(make):
-    app, module = make(SERVER, AROUND, "@worker(every=1)\ndef poll(port: int): ...")
+    app, module = make(AROUND, "@worker(every=1)\ndef poll(port: int): ...")
     with pytest.raises(TypeError, match="'port'"):
-        once(app, "serve")
+        once(app, "hold")
     assert module.SEEN == []  # the command didn't run
 
 
@@ -542,30 +396,9 @@ def test_the_commands_own_error_is_the_one_that_comes_out(make, caplog):
         assert f"from {where}" in caplog.text
 
 
-def test_a_server_that_cannot_stop_lets_the_workers_finish(make):
-    app, module = make(
-        AROUND,
-        """
-        @provide(symbol=Server)
-        class Stuck(Server):
-            async def serve(self): await asyncio.Event().wait()
-            async def stop(self): raise OSError("cannot stop")
-        @worker(every=60)
-        async def poll(app: Run):
-            await asyncio.sleep(0.05)
-            app.stop()
-            await asyncio.sleep(0.05)
-            SEEN.append("finished")
-        """,
-    )
-    with pytest.raises(OSError, match="cannot stop"):
-        once(app, "serve")
-    assert module.SEEN == ["finished"]
-
-
-@pytest.mark.parametrize("where", ["server", "worker", "factory", "hook"])
+@pytest.mark.parametrize("where", ["worker", "factory", "command"])
 def test_leaving_from_anywhere_ends_in_order(make, where):
-    leaves = dict.fromkeys(("server", "worker", "factory", "hook"), "")
+    leaves = dict.fromkeys(("worker", "factory", "command"), "")
     leaves[where] = "sys.exit(3)"
     app, module = make(
         AROUND,
@@ -575,37 +408,27 @@ def test_leaving_from_anywhere_ends_in_order(make, where):
         async def client(feed: Feed) -> Client:
             {leaves["factory"]}
             return Client()
-        @provide(symbol=Server)
-        class Mine(Server):
-            def __init__(self, client: Client): self.told = asyncio.Event()
-            async def serve(self):
-                await asyncio.sleep(0.02)
-                {leaves["server"]}
-                await self.told.wait()
-            async def stop(self): self.told.set()
+        @command
+        async def go(client: Client, run: Run):
+            await asyncio.sleep(0.02)
+            {leaves["command"]}
+            await run.hold(asyncio.Event().wait)
+            SEEN.append("held")
+        before("go")(begin)
+        after("go")(stop_them)
         @worker(every=60)
         async def poll(app: Run):
             await asyncio.sleep(0.05)
             {leaves["worker"]}
             SEEN.append("finished")
             app.stop()
-        @hook(Draining)
-        def draining():
-            SEEN.append("draining")
-            {leaves["hook"]}
     """,
     )
-    if where == "hook":
-        with pytest.raises(BaseExceptionGroup) as raised:
-            once(app, "serve")
-        assert raised.value.exceptions[0].code == 3
-    else:
-        assert once(app, "serve") == 3
+    assert once(app, "go") == 3
     assert {
-        "server": ["open", "draining", "finished"],
-        "worker": ["open", "draining"],
+        "worker": ["open", "held"],
         "factory": ["open", "finished"],
-        "hook": ["open", "finished", "draining"],
+        "command": ["open", "finished"],
     }[where] == module.SEEN
 
 
@@ -704,13 +527,13 @@ def test_a_bug_is_not_reported_but_raised(make):
 def test_what_serves_reports_in_the_log(make, caplog, capsys):
     app, _ = make("""
         from kubed.core import Unavailable
-        @provide(symbol=Server)
-        class Mine(Server):
-            async def serve(self): raise Unavailable("no answer", detail="host")
-            async def stop(self): ...
+        class Dies(Worker):
+            async def work(self): raise Unavailable("no answer", detail="host")
+        @provide(symbol=Worker)
+        def dies() -> Worker: return Dies()
     """)
     with pytest.raises(KubedError) as caught:
-        once(app, "serve")
+        once(app, "work")
     assert app.report(caught.value) == 1
     assert caplog.messages[-1] == "acme-app ended"
     said = capsys.readouterr().err
@@ -793,52 +616,9 @@ def until(process: subprocess.Popen, said: str) -> None:
     raise AssertionError(f"it ended without saying {said!r}")
 
 
-@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT])
-def test_a_signal_stops_a_real_server_that_finishes_its_answer(start, number):
-    process = start(
-        """
-        import socket
-        @provide(symbol=Server)
-        class Lines(Server):
-            def __init__(self, feed: Feed):
-                self.told, self.busy = asyncio.Event(), 0
-            async def serve(self):
-                self.server = await asyncio.start_server(self.answer, "127.0.0.1", 0)
-                SEEN.append(f"port {self.server.sockets[0].getsockname()[1]}")
-                await self.told.wait()
-                while self.busy: await asyncio.sleep(0.01)
-            async def answer(self, reader, writer):
-                self.busy += 1
-                await reader.readline()
-                SEEN.append("asked")
-                await asyncio.sleep(0.3)
-                writer.write(b"answer")
-                await writer.drain()
-                writer.close()
-                self.busy -= 1
-            async def stop(self):
-                self.server.close()
-                self.told.set()
-    """,
-        "serve",
-    )
-    port = next(line for line in process.stdout if line.startswith("port"))
-    with socket.create_connection(("127.0.0.1", int(port.split()[1]))) as asks:
-        asks.sendall(b"?\n")
-        until(process, "asked")
-        process.send_signal(number)
-        assert asks.recv(100) == b"answer"
-    said, _ = process.communicate(timeout=10)
-    *_, stopping, stopped, closed = said.splitlines()
-    assert stopping.endswith(f"stopping Lines: on {number.name}")
-    assert "stopped Lines, after 0." in stopped
-    assert closed == "closed"
-    assert process.returncode == 0
-
-
 def test_a_second_signal_ends_it_at_once(start):
     process = start("""
-        @hook(Draining)
+        @after("work")
         async def forever():
             SEEN.append("stopping")
             await asyncio.sleep(60)

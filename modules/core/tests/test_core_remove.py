@@ -22,12 +22,11 @@ from kubed.core import (
     Implementations,
     Label,
     Recipe,
-    Server,
     move,
     name_of,
     remove,
 )
-from kubed.core.errors import Missing, Miswired, TooLate
+from kubed.core.errors import Missing, TooLate
 
 pytestmark = pytest.mark.unit
 
@@ -625,23 +624,6 @@ def test_with_no_loop(sdk):
 # -- extension points ------------------------------------------------------------------
 
 
-async def test_a_server_of_several(make):
-    srv = (
-        "from kubed.core import Server\nclass Plug(KubedModule): ...\n"
-        "@provide(symbol=Annotated[Server, Label('one')])\nclass One(Server):\n"
-        "    async def serve(self): ...\n    async def stop(self): ...\n"
-        "@provide(symbol=Annotated[Server, Label('two')])\nclass Two(One): ..."
-    )
-    app = make("from kubed.core import Server\nmove(Server, 'one', None)", srv=srv)
-    one = await app.container.get(Server)
-    assert type(one).__name__ == "One"
-    assert await app.container.get(Server, "one") is one
-    app = make("from kubed.core import Server\nremove(Server, 'one')", "two", srv=srv)
-    assert "one" not in app.container.names(Server)
-    with pytest.raises(Missing, match=r"removed it.*It was srv\.One"):
-        await app.container.get(Server, "one")
-
-
 async def test_a_group_does_not_bring_back_what_was_removed(sdk):
     group, c = Group("clients.example.com"), Container()
     group.add("client", sdk.Client)
@@ -676,39 +658,6 @@ def test_an_app_without_the_cores_command(make, capsys):
         make("remove(Command, 'schema')\nremove(Command, 'validate')", name="bare").run(
             "schema"
         )
-
-
-PIPE = (
-    "@provide(symbol=Server)\nclass Pipe(Server):\n"
-    "    async def serve(self): print('served')\n    async def stop(self): ...\n"
-)
-
-
-def test_serve_by_another_name(make, capsys):
-    source = "from kubed.core import Server\nmove(Command, 'serve', 'run')\n"
-    app = make(source + PIPE + LINE)
-    there = ["hi", "run", "schema", "start", "stop", "validate"]
-    assert sorted(app.container.names(Command)) == there
-    for word in ("run", "serve"):  # and whoever starts it as before still can
-        assert app.run(word) == 0
-    assert capsys.readouterr().out == "served\nserved\n"
-    app = again(app)
-    with pytest.raises(Miswired, match="moved to no label"):
-        app.container.move(Command, "run", None)
-    assert sorted(app.container.names(Command)) == there
-
-
-def test_an_own_one_around_the_one_that_was_moved(make, capsys):
-    app = make(
-        "from kubed.core import Server\n"
-        + PIPE
-        + "move(Command, 'serve', 'plain serve')\n"
-        "@command\nasync def serve(container: Container):\n"
-        "    print('before')\n"
-        "    return type(await container.get(Command, 'plain serve')).__name__\n"
-    )
-    assert app.run("serve") == 0
-    assert capsys.readouterr().out == "before\nCommand\n"
 
 
 def test_the_commands_of_modules(make, capsys):

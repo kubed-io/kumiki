@@ -15,8 +15,9 @@ import httpx2
 import pytest
 from app_ends import again, stop
 
-from kubed.core import App, KubedError, KubedModule, Server, Unavailable
+from kubed.core import App, KubedError, KubedModule, Unavailable
 from kubed.http.module import HttpModule
+from kubed.server import Server
 
 pytestmark = pytest.mark.unit
 
@@ -28,6 +29,7 @@ from starlette.responses import StreamingResponse
 from kubed.core import *
 from kubed.core import App, KubedError
 from kubed.http import Assembling, Endpoint, api
+from kubed.server import Server
 SEEN = []
 """
 
@@ -119,13 +121,13 @@ def test_workers_alone_open_no_port(make, caplog, monkeypatch):
 
 def test_an_app_with_nothing_has_nothing_to_serve(make):
     app, _ = make("")
-    with pytest.raises(KubedError, match="nothing to serve"):
+    with pytest.raises(KubedError, match="serve needs a Server, and there is none"):
         app.run("serve")
 
 
 def test_a_hook_that_puts_nothing_in_opens_no_port_either(make):
     app, module = make("@hook(Assembling)\ndef watch(): SEEN.append(1)")
-    with pytest.raises(KubedError, match="nothing to serve"):
+    with pytest.raises(KubedError, match="serve needs a Server, and there is none"):
         app.run("serve")
     assert module.SEEN == [1]
 
@@ -149,8 +151,9 @@ def test_an_apps_own_server_goes_before_it(make):
         async def x(): ...
         @provide(symbol=Server)
         class Mine(Server):
-            async def serve(self): SEEN.append("mine")
+            async def start(self): SEEN.append("mine")
             async def stop(self): ...
+            async def ended(self): ...
         """
     )
     assert app.run("serve") == 0

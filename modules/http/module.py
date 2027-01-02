@@ -13,13 +13,13 @@ from kubed.core import (
     Label,
     Modules,
     Run,
-    Server,
     Setting,
     Worker,
     hold,
     provide,
     quiet,
 )
+from kubed.server import Server, ServerModule
 
 from .auth.sign_in import SignIn, sign_in_of
 from .endpoints.endpoints import Endpoint
@@ -36,6 +36,7 @@ class HttpModule(KubedModule):
     called ``http``, and what answers ``/health``, ``/started`` and ``/ready``."""
 
     def on_load(self) -> None:
+        self.container.values[Modules].load(ServerModule)
         # It writes the path of a websocket at INFO, with any token that is in it.
         hold("uvicorn.error", at="WARNING")
         quiet("kubed.http.requests", at_debug=True)

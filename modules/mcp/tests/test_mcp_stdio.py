@@ -16,9 +16,11 @@ pytestmark = pytest.mark.unit
 
 HEAD = """
 import asyncio, os, subprocess, sys
+from typing import Annotated
 from kubed import mcp
 from kubed.core import *
 from kubed.core import App, KubedError
+from kubed.server import Server, ServerModule
 class Db: ...
 @provide
 async def db() -> Db:
@@ -135,15 +137,16 @@ def test_what_takes_too_long_is_cut_off_before_anything_is_closed(start):
 
 ALONE_IN_IT = """
 @command
-async def alone(server: Server):
-    await server.serve()
+async def alone(serve: Command):
+    await serve()
     print("after", file=sys.stderr, flush=True)
 @commands("")
 class Own:
-    def __init__(self, server: Server): self.server = server
+    def __init__(self, server: Server, module: ServerModule):
+        self.server, self.module = server, module
     @command
     async def serve(self):
-        await self.server.serve()
+        await self.module.serve(self.server)
         print("after", file=sys.stderr, flush=True)
 """
 
@@ -164,8 +167,8 @@ def test_it_is_the_same_in_a_command_of_the_apps_own(start, name, seconds):
 
 
 def test_without_the_key_server_it_has_the_same_time():
+    from kubed.mcp import ServerSettings
     from kubed.mcp.serving.stdio import GRACEFUL
-    from kubed.server import ServerSettings
 
     assert ServerSettings().graceful_timeout == GRACEFUL
 
@@ -427,4 +430,4 @@ def test_a_hook_alone_is_served_when_it_puts_something_in(start):
     assert client.read()["result"]["content"][0]["text"] == "hi"
     assert client.end(signal.SIGTERM)[0] == 0
     code, _, err, _ = start(hook, head=head).end()
-    assert (code, "nothing to serve" in err) == (2, True)
+    assert (code, "serve needs a Server, and there is none" in err) == (2, True)

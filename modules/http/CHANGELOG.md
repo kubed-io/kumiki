@@ -18,7 +18,7 @@ All notable changes to `kubed-http` are listed here, in the format of
 - Answer while other commands run, from `app.run("start")` to `app.run("stop")`. The port is taken when the server starts, and not when something needs it.
 - Stop while requests are running: what has begun is finished, a stream too, and what takes longer than `server.graceful_timeout`, 15 seconds unless you set it, is cut off.
 - Put `@api.get` and the others on a method of a class that is in the container, as with `@service`. It can have `@command` and `@mcp.tool` too, and `self` is no part of the document.
-- Call `await server.serve()` in a command of your own, and it finishes what has begun too when the app is told to stop.
+- Call `await module.serve(server)` in a command of your own, by needing the `ServerModule` and the `Server` of `kubed-server`, and it finishes what has begun too when the app is told to stop. An endpoint that stops the app calls `run.stop()`.
 - Bring endpoints with a module. They count in an app that loaded it, the app's own go before them, and `remove(Endpoint, "GET /metrics")` or `move` are as for anything else. A more exact path is tried first, in whatever file it is.
 - Raise `NotFound`, `Denied`, `Conflict`, `Invalid` or `Unavailable`, and whoever asked gets its status and its message as problem details (RFC 9457), and never its detail. FastAPI's own errors have that form too, and so has the document. What fails while something shared is built is a 503 that says nothing.
 - Read in the log why an answer was a 500 or more, once. The line for each request is at `LOG_LEVELS=kubed.http.requests=info`, and has the path as its endpoint has it, `/agents/{name}`, so that no token is in it.

@@ -7,18 +7,30 @@ import os
 import signal
 import socket
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager, suppress
-from contextvars import ContextVar
-from typing import Any
+from contextvars import Context, ContextVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
-from .leaving import uncancelled
+from .leaving import held, uncancelled
+
+if TYPE_CHECKING:
+    from .background import Background
+
+T = TypeVar("T")
 
 SIGNALS = (signal.SIGTERM, signal.SIGINT)
 
-# The app that something runs in, for what has no container to ask: a server that is
-# called, and a worker that is started.
+# The app that something runs in, for what has no container to ask, such as a worker
+# that is started.
 APP: ContextVar[Any] = ContextVar("kubed_core_app", default=None)
+
+
+def of_the_app() -> Context:
+    """A context that has the app, and nothing else of whoever asks for it."""
+    context = Context()
+    context.run(APP.set, APP.get())
+    return context
 
 
 class Run:
@@ -40,6 +52,9 @@ class Run:
         self.version = version
         self.going = False
         self.signalled = False  # in this command or an earlier one
+        # What goes on beside the commands, or has ended with an error that came out
+        # nowhere yet.
+        self.beside: list[Background] = []
         self._begin()
 
     def _begin(self) -> None:
@@ -99,6 +114,66 @@ class Run:
         if self.cancelled:
             uncancelled()
         return self.cancelled
+
+    async def hold(self, what: Callable[[], Awaitable[Any]]) -> None:
+        """For a command that is there to go on. Runs ``what`` until the app is told to
+        stop, which ends it, and returns. So whoever calls this goes on to finish what
+        was begun:
+
+            await run.hold(self.listen)
+            await self.finish()
+
+        When ``what`` ends by itself, the app is told to stop. An error of it comes out
+        of this, and out of the run."""
+        failed: Exception | None = None
+        try:
+            await self.catch_up()
+            if self.cancelled:  # before it came to this
+                return
+            try:
+                await what()
+            except Exception as error:  # noqa: BLE001 - it comes out below
+                failed = error
+                self.stop(error, "an error ended it")
+            else:
+                self.stop(reason="what it served has ended")
+            await self.catch_up()
+        except asyncio.CancelledError:
+            if not self.heard():  # somebody else's, such as a timeout around it
+                raise
+        if failed is not None:
+            raise failed
+
+    async def finish(self, what: Awaitable[T]) -> T:
+        """What ``what`` gives, which is the end of something: when the app is told to
+        stop meanwhile, that is what it does already, and this goes on for as long as it
+        takes. Whoever gives up waiting, as a timeout does, cuts it off."""
+        ending = asyncio.create_task(held(what))
+        was = self.cancelled
+        while not ending.done():
+            try:
+                await asyncio.wait([ending])
+            except asyncio.CancelledError:
+                if not was and self.heard():
+                    was = True
+                    continue
+                ending.cancel()
+                await asyncio.wait([ending])
+                raise
+        result, leaving = ending.result()
+        if leaving is not None:
+            raise leaving
+        return result
+
+    def unseen(self) -> list[BaseException]:
+        """What something beside the commands has ended with and has come out nowhere
+        but in the log, once."""
+        ended = [each for each in self.beside if not each.running]
+        found = [each.error for each in ended if each.error and not each.shown]
+        for each in ended:
+            each.shown = True
+            self.beside.remove(each)
+        return found
 
     async def catch_up(self) -> None:
         """When it was told to stop while the loop was held up, what runs is cancelled

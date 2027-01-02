@@ -9,16 +9,9 @@ from __future__ import annotations
 from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any
 
-from kubed.core import (
-    Draining,
-    KubedModule,
-    Run,
-    Server,
-    Setting,
-    hook,
-    provide,
-)
+from kubed.core import KubedModule, Modules, Run, Setting, hook, provide
 from kubed.core.errors import Misconfigured, Missing
+from kubed.server import Draining, Server, ServerModule
 
 from .serving.assembling import Assembling
 from .serving.folders import Folders, Plugins  # noqa: F401 - they are registered there
@@ -27,7 +20,7 @@ from .serving.settings import Transport
 from .tools.records import McpPrompt, McpResource, McpTool
 
 if TYPE_CHECKING:
-    from kubed.server.stop import Stop
+    from .serving.stop import Stop
 
 
 class McpModule(KubedModule):
@@ -37,6 +30,7 @@ class McpModule(KubedModule):
     stop: Stop | None = None  # of the HTTP server that it is in
 
     def on_load(self) -> None:
+        self.container.values[Modules].load(ServerModule)
         if find_spec("kubed.http") is not None:
             from kubed.http.serving.assembling import Assembling as Http
 

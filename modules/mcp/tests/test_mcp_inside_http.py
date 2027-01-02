@@ -25,9 +25,10 @@ HEAD = """
 from fastmcp.server.middleware import Middleware
 from kubed import mcp
 from kubed.core import *
-from kubed.core import App, KubedError, Server
+from kubed.core import App, KubedError
 from kubed.http import api
 from kubed.mcp import McpMiddleware
+from kubed.server import Server
 SEEN = []
 """
 TOOL = """
@@ -335,14 +336,15 @@ def test_who_puts_nothing_in_opens_no_port(make, written):
         "from watch.module import Watch\n@mcp.middleware\nclass M(Middleware): ..."
     )
     app.load(module.Watch)
-    with pytest.raises(KubedError, match="nothing to serve"):
+    with pytest.raises(KubedError, match="serve needs a Server, and there is none"):
         app.run("serve", "--port", "0")
 
 
 SERVER = """
 class Mine(Server):
-    async def serve(self): SEEN.append("mine")
+    async def start(self): SEEN.append("mine")
     async def stop(self): ...
+    async def ended(self): ...
 @provide(symbol=Annotated[Server, Label("mine")])
 def mine() -> Server: return Mine()
 """

@@ -49,7 +49,7 @@ from .errors import (
     level_of,
     more_of,
 )
-from .interfaces import Server, Worker
+from .interfaces import Worker
 from .leaving import held
 from .logs import section  # noqa: F401 - the core's own setting
 from .modules import Modules
@@ -73,7 +73,6 @@ M = TypeVar("M", bound=KubedModule)
 
 if TYPE_CHECKING:
     from .serving.config import AppConfig, ConfigService
-    from .serving.serve import Serving
 
 __all__ = [
     "App",
@@ -142,10 +141,8 @@ class App:
         self._version = version
         self.container.restrict(Command, implies=implied)
         self.container.restrict(Worker)
-        self.container.restrict(Server)
         self._run = Run(name, self._known_version)
         self.container.provide(Run, self._run)
-        self._served: list[Serving] = []  # what serves, or failed and wasn't told yet
         self._runner: asyncio.Runner | None = None
         self._drop: Any = None
         self._watched = False
@@ -332,14 +329,12 @@ class App:
         return self._runner
 
     def _look_after(self) -> None:
-        """A worker or a server runs by now. Stopping it is for the app's own code, and
-        a process that ends without that has to say so."""
-        from .serving.left import is_running
-
-        if not self._watched and is_running(self):
+        """Something that a command started runs by now. Stopping it is for the app's
+        own code, and a process that ends without that has to say so."""
+        if not self._watched and any(each.running for each in self._run.beside):
             self._watched = True
             # As atexit, and before Python waits for threads, which one that is stuck in
-            # a worker's round would keep it from. A name of Python's own, from 3.9 on.
+            # what runs would keep it from. A name of Python's own, from 3.9 on.
             at_the_end = getattr(threading, "_register_atexit", atexit.register)
             thread = threading.current_thread()
             try:
@@ -353,9 +348,9 @@ class App:
         doesn't stop it: how is for the app to know."""
         if thread is not threading.current_thread():
             thread.join()
-        from .serving.left import left_running
+        from .background import left_running
 
-        error = left_running(self)
+        error = left_running(self.name, self._run.beside)
         if error is None or self._run.going:
             return
         log.critical("%s left something running", self.name, exc_info=error)
@@ -384,8 +379,6 @@ class App:
 
     async def _life(self, run: Run, what: Any) -> int:
         """Runs ``what`` until it ends, by itself or when it was told to."""
-        from .serving import serve, workers
-
         errors: list[BaseException] = []
         APP.set(self)
         told = asyncio.create_task(run.told_to_stop())
@@ -417,7 +410,7 @@ class App:
             code = Exit.OK
         elif run.signal is None:
             code = Exit.FAILED
-        errors += workers.unseen(self.container) + serve.unseen(self)
+        errors += run.unseen()
         if not errors:
             return code
         first = _first_of(errors)

@@ -43,7 +43,7 @@ from contextlib import (
     nullcontext,
     suppress,
 )
-from contextvars import Context, ContextVar
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from time import monotonic
 from typing import TYPE_CHECKING, Annotated, Any, TypeVar
@@ -73,6 +73,7 @@ from ..registry.symbols import (
     type_of,
 )
 from ..registry.traits import has_trait, make, trait_of
+from ..run import of_the_app
 from ..settings.declared import KeyFile
 from ..settings.held import Setting
 from .all import get_all, get_all_now, shortest, why_not_all
@@ -158,7 +159,7 @@ class _Kept:
         # What its factory waits for by itself, and the path it asked by.
         self.waits: tuple[_Kept, tuple[Any, ...]] | None = None
         keeper.building[self.key] = self
-        context = Context()
+        context = of_the_app()
         context.run(_BUILD.set, self)
         running = self._run(meaning.recipe.factory, kwargs)
         self.task = asyncio.create_task(running, context=context)
@@ -678,8 +679,8 @@ class Container(_Keeper):
         return kwargs
 
     def _check_there(self, factory: Any, wanted: Any) -> None:
-        """An error when what fills an interface has nothing to give, as what makes a
-        server has when there is nothing to serve."""
+        """An error when what fills an interface has nothing to give, as a function that
+        can also give None."""
         if inspect.isabstract(type_of(wanted)):
             raise Missing(f"{name_of(factory)} {self.meanings.gives_none(wanted)}")
 
@@ -814,7 +815,7 @@ class Container(_Keeper):
                 return self.built[key]
             # A context of its own, as a task of its own has (RULE-38).
             try:
-                made = Context().run(lambda: make(recipe.factory, kwargs))
+                made = of_the_app().run(lambda: make(recipe.factory, kwargs))
             except Exception as error:
                 _mark(error, name_of(key), shared=True)
                 raise

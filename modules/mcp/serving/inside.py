@@ -13,11 +13,11 @@ import fastmcp
 from kubed.core import quiet
 from kubed.core.errors import Miswired
 from kubed.http.auth.guard import refuses_itself
-from kubed.server.stop import Stop
 
 from .assembled import assembled
 from .shutdown import _EndListens
 from .signed import ByTheGuard, WithAPage
+from .stop import Stop
 
 if TYPE_CHECKING:
     from fastapi import FastAPI

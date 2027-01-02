@@ -23,18 +23,13 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Put `@command` or `@worker` on a method of any class that is in the container, whatever put it there: `@service`, `@provide`, `@client`, a function that gives one, or a `KubedModule` that is loaded. The class is built when the method is called. A class of the app that has such a method and is in no container is named in `--help`, when a command isn't found, and when the app serves.
 - Put a plain class of your app in the container with `@service`. One is shared by all, and one that takes a flag is built for each call.
 - Let a method be what your library records: `record(thing, label, method)` works for a dataclass that holds the method, and the thing is handed out with a function that needs the object. `container.needs_of` fills that like any other need, and `self` is never an argument.
-- Write your own `serve`, or a command of any other name that serves: need the `Server`, and write what comes before and after `await server.serve()`. What is being answered is finished, and what comes after runs. Then the next `app.run(...)` goes on.
-- Serve with `app.run("serve")` in an app that has a `Server`. The command is the server's own method, so an app without one has none, `move(Command, "serve", "up")` renames it, and your own of that name goes before it.
-- Start a server in one command and stop it in another: `app.run("start")`, `app.run("work")`, `app.run("stop")`. It answers while `work` runs, and not between two runs, when Python is at work in your main function. They are `await server.start()` and `await server.stop()` in a command of your own, and `serve` holds one that was started. A process that ends while one still runs ends with an error that names the line that started it.
-- Write a server of your own with `serve` and `stop` alone. One that takes a while until it answers says when it does in `answering`, and `start` waits for that.
-- Do something while a server that was told to stop still answers, with `@hook(Draining)`.
 - Build what you ask for, and what it needs, with `Container` (singleton, session and transient lifetimes), and load installed extensions with `Group`.
 - Register backends by URL prefix and read from them with `Connections`, through providers installed beside your code.
 - Have several of one type, and ask for one by its label: `Annotated[Redis, Label("cache")]`. `Container.set_default` says which one the type alone means.
 - Register a class or a function where it is defined, with `@provide`. Every container then builds it when it is asked for.
 - Replace what a module registers with your app's own, whichever is loaded first: `Container(app="my_app")`.
 - Do without what a module or the core brings, or call it something else: `remove(Redis)`, `remove(Command, "schema")`, `move(Command, "schema", "config schema")`. It holds whenever the module is loaded, and whoever asks by the old label gets the same thing. `container.remove` and `container.move` are for one app alone.
-- Load modules with your app. A package lists its `KubedModule` in `modules.kubed.io`, and `App` loads all that are installed before the first command. Nothing is built for it. With `App(autoload=False)`, load one by name or by class: `app.load("broker")`, `app.load(OurModule)`. Anything can decide, by needing `Modules`. A module brings commands with `@command`, and a server with `@provide(symbol=Server)`.
+- Load modules with your app. A package lists its `KubedModule` in `modules.kubed.io`, and `App` loads all that are installed before the first command. Nothing is built for it. With `App(autoload=False)`, load one by name or by class: `app.load("broker")`, `app.load(OurModule)`. Anything can decide, by needing `Modules`. A module brings commands with `@command`, on a function or on a method of its own.
 - Declare a setting of your app with `setting`, whatever its form: a line, `REGION = setting("region", default="north")`, a function that gives the default, or a class with a name, `@setting("server")`, whose fields say `port: int = setting(default=8080)`. Each is set by the config file, an env var or a flag. The class stays plain: it has its own properties, methods and constructor, and what doesn't say `setting` is none. A class without a name is for use in others.
 - Ask for a setting as it suits you: `server: Server` is the object of your class, `region: REGION` the plain `str`, and `region: Setting[str]` the `Setting`, which knows its `name`, `type`, `default`, `doc`, `source` and whether it is `sensitive`. It is read and checked when it is asked for, once for as long as the app is there. `container.names(Setting)` lists them all and reads none.
 - Use a `Setting` as its value: loop over it, compare it, ask whether it is true, and put it in a text. One with several parts prints as JSON, and a secret as `**********` at every level. `.value` is the real thing.
@@ -70,9 +65,11 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Keep a library's flood out of the log with `quiet("httpx")`, until `LOG_LEVELS` names it, and what prints secrets with `hold("its.logger")`, whatever is set.
 - Log an error with `exc_info=error`: what was foreseen is a part of the line, with its `log_fields()`, and a bug has its traceback. In JSON both are fields.
 - Find no secret of the config in a line, a traceback or another handler's: each is written `***`, and so is a password in a URL.
-- See in the log what an app serves, which of its workers nobody has started, why the server is stopping, and when it has stopped.
+- See in the log which workers an app runs, which of them nobody has started, why they are stopped, and when they have.
+- Write a command that is there to go on: `await run.hold(listen)`, by needing `Run`, runs `listen` until the app is told to stop, and returns. `await run.finish(close())` is for what comes after: being told to stop again changes nothing, and it ends in its own time.
+- Have something of your own go on after the command that started it, with `Background(work, "tunnel", name, stop="...")`, as a module can. When nobody stops it, the process ends with an error that names the line that started it, and what it dies of comes out of the run.
 - Import a module's files without loading it. What they register counts once the module is loaded, and only in the app that loaded it.
-- Give a module a lifecycle: `on_load()`, and methods with `@before("serve")`, `@after()` or `@hook(Draining)`. Its methods with `@provide` make things for the app that loaded it.
+- Give a module a lifecycle: `on_load()`, and methods with `@before("serve")`, `@after()` or `@hook(Moment)`. Its methods with `@provide` make things for the app that loaded it.
 - Do something before or after a command, whoever wrote it: `@before("serve")`, `@after(deploy)`, or `@before()` for every one. An app that wants phases makes them of commands: `app.run("init")`, then `app.run("start")`.
 - Explain a command with `--help`, anywhere on the line: its docstring, its arguments and flags, and those that it shares with others. Short of a command it lists the next words. Nothing is run or opened for it.
 - Print the version of the app alone with `--version`. It comes from `App(version=...)`, from the package's `__version__` or from its metadata.
@@ -96,16 +93,16 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Have a function called round after round with `@worker(every=30)`, or `every=` a function that reads it from your settings. A round that fails is logged, and the next one comes. A `KubedError` is one line, once until a round works again, and a bug has its traceback.
 - Start and stop a worker where your app needs it, in a hook, a command or an endpoint: `Annotated[Worker, Label("poll")]` is the one that `@worker` made of `poll`, with `start`, `stop` and `running`. It goes on after the request that started it, and stopping it finishes its round. Nothing starts or stops one by itself.
 - Have a worker leave its round in the middle when it is stopped, with `@worker(every=30, finish=False)`: for one that can hang, as when a device doesn't answer.
-- List, start and stop all of them with `Workers`: `workers.list()`, `await workers.start("poll")`, `start_all`, `stop_all`. `await workers.run()` keeps an app without a server up by them.
+- List, start and stop all of them with `Workers`: `workers.list()`, `await workers.start("poll")`, `start_all`, `stop_all`. `await workers.run()` keeps an app up by them.
 - Write a worker of another kind, such as one of a library: extend `Worker` and write `work`.
 - See which worker your app forgot to stop: the process ends with an error that names the line that started it, and with exit code 1.
 - Stop on SIGTERM or Ctrl+C with what was begun finished, for as long as that takes. The hooks after the command are called then, with a `CancelledError` in `CommandEnded.error` if it didn't return by itself, and the next `app.run(...)` of your main function runs as any other. A second signal ends the process at once, wherever it is.
 - Raise errors that say what happened to whoever asked: extend `KubedError` by a kind, `Invalid`, `NotFound`, `Conflict`, `Denied`, `Unavailable` or `SetupError`. `known(error)` tells them from bugs, inside an `ExceptionGroup` too.
 - See what was being built when something fails: a `KubedError` has it in `building`, and any other error in a note.
-- Fill `Server` to serve in a way of your own, in your app or in a module.
 
 ### Changed
 
+- `Server` and `Draining` are in `kubed-server`, and so are the commands `start`, `stop` and `serve`. An app that has none of it loads nothing of it.
 - A singleton and a session are built in a task of their own, so a loop that one starts doesn't go on as whoever asked first.
 - The container makes things and ends none of them. What has to be closed is closed by your app, in a command or a hook that needs it: `async def log_out(router: Router): await router.log_out()`. So `Container.aclose` and the moment `Stopping` are gone, the factory of something shared returns it, and one that yields is refused where it is written. What is made for one call, with `lifetime="transient"`, still opens before its `yield` and closes after it.
 - Everyone who asks for something while it is being built gets that build's result or its error, and an asker that gives up doesn't end the build.

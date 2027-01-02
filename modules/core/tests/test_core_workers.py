@@ -208,7 +208,7 @@ def test_a_name_that_there_is_not(make, does):
         app.run("go")
 
 
-def test_an_app_that_serves_says_which_nobody_started(make, said, written):
+def test_an_app_that_holds_says_which_nobody_started(make, said, written):
     written.load(
         "plug",
         "from kubed.core import KubedModule, worker\nclass Plug(KubedModule): ...\n"
@@ -217,20 +217,18 @@ def test_an_app_that_serves_says_which_nobody_started(make, said, written):
     app, _ = make(
         POLL + CLASSES,
         """
-        @provide(symbol=Server)
-        class Lines(Server):
-            async def serve(self): ...
-            async def stop(self): ...
-        @before("serve")
-        async def begin(poll: Poll): await poll.start()
-        @after("serve")
-        async def ends(poll: Poll): await poll.stop()
+        @command
+        async def hold(workers: Workers, run: Run):
+            asyncio.get_running_loop().call_later(0.02, run.stop)
+            await workers.start("poll")
+            await workers.run("Plain")
+            await workers.stop_all()
         """,
     )
     app.load(sys.modules["plug"].Plug)
-    assert app.run("serve") == 0
+    assert app.run("hold") == 0
     never = [each for each in said() if "nothing has started" in each]
-    assert never == ["nothing has started the workers follow and Plain"]
+    assert never == ["nothing has started the worker follow"]
 
 
 # -- its life --------------------------------------------------------------------------

@@ -10,15 +10,15 @@ from itertools import permutations
 
 import pytest
 
-from kubed.core import SESSION, TRANSIENT, Container, Draining, Recipe, hook
+from kubed.core import SESSION, TRANSIENT, Container, Recipe, hook
 from kubed.core.errors import Miswired
 
 pytestmark = pytest.mark.unit
 
 HEAD = """
 from __future__ import annotations
-from acme_sdk import SEEN, Listening, Registry
-from kubed.core import Draining, hook, provide
+from acme_sdk import SEEN, Closing, Listening, Registry
+from kubed.core import hook, provide
 """
 SDK = """
 from dataclasses import dataclass
@@ -28,6 +28,10 @@ SEEN = []
 @dataclass(frozen=True)
 class Listening:
     port: int
+
+@dataclass(frozen=True)
+class Closing:
+    last_first = True
 
 class Registry: ...
 """
@@ -217,18 +221,18 @@ async def test_a_moment_with_no_hook_is_told_to_nobody():
 @pytest.mark.parametrize(
     "order", list(permutations(["acme_app.a", "plug_a", "plug_b"]))
 )
-@pytest.mark.parametrize("moment", ["Listening", "Draining"])
+@pytest.mark.parametrize("moment", ["Listening", "Closing"])
 async def test_the_layer_gives_the_order_and_not_the_loading(
     written, sdk, order, moment
 ):
     for module in order:
         written.load(module, HEAD + says(module, moment) + says("then", moment, "b"))
     container = Container(app="acme_app")
-    first = Draining if moment == "Draining" else sdk.Listening
+    first = getattr(sdk, moment)
     container.hook(first, lambda: sdk.SEEN.append("run"))
-    await container.tell(Draining() if moment == "Draining" else sdk.Listening(1))
+    await container.tell(sdk.Closing() if moment == "Closing" else sdk.Listening(1))
     expected = ["run", "plug_a", "then", "plug_b", "then", "acme_app.a", "then"]
-    assert (expected[::-1] if moment == "Draining" else expected) == sdk.SEEN
+    assert (expected[::-1] if moment == "Closing" else expected) == sdk.SEEN
 
 
 async def test_a_module_that_a_hook_loads_still_comes_before_the_app(written, sdk):
@@ -357,14 +361,14 @@ async def test_one_method_can_hook_two_moments():
 
     class Two:
         @hook(Told)
-        @hook(Draining)
+        @hook(Needed)
         def both(self) -> None:
             seen.append("both")
 
     container = holding(Two)
     await container.resolve(Two)
     await container.tell(Told())
-    await container.tell(Draining())
+    await container.tell(Needed())
     assert seen == ["both", "both"]
 
 

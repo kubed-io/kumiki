@@ -1,4 +1,4 @@
-"""What importing kubed.server loads."""
+"""What importing and loading kubed.server costs."""
 
 from __future__ import annotations
 
@@ -10,34 +10,30 @@ import pytest
 pytestmark = pytest.mark.unit
 
 
-def _run(code: str) -> None:
-    """``code`` in a new interpreter, as another test may have imported them here."""
+@pytest.mark.parametrize(
+    "line",
+    [
+        "import kubed.server.task\nfrom kubed.server import *",
+        "app.load('server'); app.run('idle')",
+        "app.load('server'); app.run('--help')",
+    ],
+)
+def test_it_loads_no_library(line):
+    """In a new interpreter, as another test may have imported them here."""
+    code = f"""
+import sys
+from kubed.core import App, command
+@command
+def idle(): ...
+app = App("a", version="1", autoload=False, args=[])
+before = set(sys.modules)
+{line}
+new = {{each.split(".")[0] for each in set(sys.modules) - before}}
+assert not {{"uvicorn", "fastapi", "fastmcp", "mcp", "pydantic"}} & new, new
+ours = [each for each in sys.modules if each.startswith("kubed.")]
+assert {{each.split(".")[1] for each in ours}} <= {{"core", "config", "server"}}, ours
+"""
     done = subprocess.run(
         [sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=60
     )
     assert done.returncode == 0, done.stderr
-
-
-def test_no_file_of_the_module_loads_mcp() -> None:
-    _run(
-        "import importlib, pkgutil, sys\n"
-        "import kubed.server\n"
-        "for name in kubed.server.__all__:\n"
-        "    getattr(kubed.server, name)\n"
-        "for each in pkgutil.walk_packages(kubed.server.__path__, 'kubed.server.'):\n"
-        "    if not each.name.startswith('kubed.server.tests'):\n"
-        "        importlib.import_module(each.name)\n"
-        "assert 'kubed.server.stop.stop' in sys.modules\n"
-        "bad = [m for m in sys.modules\n"
-        "       if m.split('.')[0] in ('fastmcp', 'mcp') or m.startswith('kubed.mcp')]\n"
-        "assert not bad, bad"
-    )
-
-
-def test_the_settings_load_no_uvicorn() -> None:
-    _run(
-        "import sys\n"
-        "from kubed.server import ServerSettings\n"
-        "assert (ServerSettings().host, ServerSettings().port) == ('127.0.0.1', 8000)\n"
-        "assert 'uvicorn' not in sys.modules"
-    )

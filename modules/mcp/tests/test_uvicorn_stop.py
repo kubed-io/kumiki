@@ -8,7 +8,7 @@ import signal
 import pytest
 import uvicorn
 
-from kubed.server import Stop, stop_hook
+from kubed.mcp.serving.stop import Stop, stop_hook
 
 pytestmark = pytest.mark.unit
 

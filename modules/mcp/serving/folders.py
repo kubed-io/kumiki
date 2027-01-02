@@ -10,20 +10,20 @@ from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from typing import TYPE_CHECKING, Any
 
-from kubed.core import Container, Draining, Setting, hook, provide
+from kubed.core import Container, Setting, hook, provide
 from kubed.core.errors import Missing, Miswired
+from kubed.server import Draining
 
 from .records import McpLibrary, McpPlugin
 
 if TYPE_CHECKING:
     from fastmcp import FastMCP
 
-    from kubed.server.stop import Stop
-
     from ..content import Content
     from ..delivery.delivery import _Resolver
     from ..plugins.plugins import Plugins as Plugins
     from ..resources.libraries import Libraries
+    from .stop import Stop
     from .told import Told
 else:
 
@@ -38,11 +38,11 @@ else:
                     fresh.add(folder)
                 plugins.serve(fresh)
 
-            @command
-            async def serve(server: Server, workers: Workers):
+            @before("serve")
+            async def begin(server: Server, workers: Workers):
                 await workers.start("refresh")
-                await server.serve()
-                await workers.stop("refresh")
+            @after("serve")
+            async def finish(workers: Workers): await workers.stop("refresh")
 
         Requests read one set or the other, and the clients are told that there is
         something new. A type checker sees the class of that name in
@@ -81,10 +81,9 @@ class Folders:
                 "as a command does that needs the Server first"
             )
         self._refuse_late()
-        from kubed.server.stop import Stop
-
         from ..content import add_content
         from ..problems.edge import Edge
+        from .stop import Stop
 
         self._stop = Stop()
         there = self._server.middleware

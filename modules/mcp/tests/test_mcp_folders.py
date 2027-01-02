@@ -36,6 +36,7 @@ from kubed import mcp
 from kubed.core import *
 from kubed.core import App, KubedError
 from kubed.mcp import McpLibrary, McpPlugin
+from kubed.server import Server
 from kubed.mcp.resources import Caller, Entry, Library, collection, item
 SEEN = []
 """
@@ -560,11 +561,10 @@ class Jobs(Library):
     async def settled(self, caller, name):
         print("waiting", file=sys.stderr, flush=True)
         return asyncio.Event().wait()
-@command
-async def serve(server: Server, workers: Workers):
-    await workers.start_all()
-    await server.serve()
-    await workers.stop_all()
+@before("serve")
+async def begin(server: Server, workers: Workers): await workers.start_all()
+@after("serve")
+async def finish(workers: Workers): await workers.stop_all()
 sys.exit(App("acme", file=__name__, version="1").run("serve", *sys.argv[2:]))
 """
 )

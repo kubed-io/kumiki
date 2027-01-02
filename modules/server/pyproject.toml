@@ -1,10 +1,10 @@
 [project]
 name = "kubed-server"
-description = "The host and port settings of a uvicorn server, and an event that is set when it begins to stop."
+description = "An interface for an app's server, and the commands that start, stop and serve it."
 readme = "README.md"
 dynamic = ["version"]
 requires-python = ">=3.11"
-keywords = ["uvicorn", "server", "graceful-shutdown", "signals", "asyncio"]
+keywords = ["server", "graceful-shutdown", "signals", "asyncio", "framework"]
 license = "MIT"
 license-files = ["LICENSE"]
 # One entry per interpreter .github/workflows/test.yml sweeps.
@@ -25,15 +25,16 @@ classifiers = [
 authors = [{ name = "kubed-io" }]
 maintainers = [{ name = "kubed-io" }]
 dependencies = [
-  # The server section.
-  "kubed-config>=0.1.dev0",
-  # The stop hook wraps a method of uvicorn's, checked against 0.54.0.
-  "uvicorn>=0.54,<1",
+  # The commands, and what was started and has to be stopped.
+  "kubed-core>=0.1.dev0",
 ]
 
 [build-system]
 requires = ["setuptools>=77.0.3", "setuptools_scm[toml]>=8"]
 build-backend = "setuptools.build_meta"
+
+[project.entry-points."modules.kubed.io"]
+server = "kubed.server.module:ServerModule"
 
 [project.urls]
 Homepage = "https://github.com/kubed-io/kumiki"
@@ -52,11 +53,7 @@ git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--mat
 # The module's folder is the package, so nothing sits between it and the code. Each folder of
 # code is listed: setuptools implies none. `kubed` itself is a namespace, and never listed.
 package-dir = { "kubed.server" = "." }
-packages = [
-  "kubed.server",
-  "kubed.server.settings",
-  "kubed.server.stop",
-]
+packages = ["kubed.server"]
 include-package-data = false
 
 [tool.setuptools.package-data]

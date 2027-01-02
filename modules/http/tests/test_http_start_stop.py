@@ -19,6 +19,7 @@ from contextlib import asynccontextmanager
 from kubed.core import *
 from kubed.core import App, KubedError
 from kubed.http import Assembling, api
+from kubed.server import Draining, Server, ServerModule
 PORT = os.environ["PORT"]
 def say(*what): print(*what, flush=True)
 def ask(path, **given):
@@ -37,7 +38,7 @@ async def hi() -> int: return 1
 @api.get("/slow")
 async def slow() -> int: say("asked"); await asyncio.sleep(0.8); return 2
 @api.post("/stop")
-async def stop_it(server: Server) -> int: await server.stop(); return 3
+async def stop_it(run: Run) -> int: run.stop(); return 3
 @command
 async def work(): await asyncio.to_thread(ask, "hi")
 @command
@@ -97,13 +98,14 @@ def test_a_request_can_stop_it(process):
     main = """
     run("start")
     asked = asks("stop", method="POST")
-    for each in ("nap", "nap", "stop"): run(each)
+    for each in ("nap", "stop"): run(each)
     asked.join()
     """
     said, code, _ = process(main)
-    # It tells the server and doesn't wait, so its answer can come before that drains.
-    assert (said[0], sorted(said[1:3])) == ("start 0", ["draining", "got 3"])
-    assert (said[3:], code) == (["nap 0", "nap 0", "stop 0"], 0)
+    # It tells the command that runs, and the main function goes on to the next.
+    assert (said[0], sorted(said[1:]), code) == (
+        *("start 0", ["draining", "got 3", "nap 1", "stop 0"], 0),
+    )
     said, code, _ = process("""
     threading.Timer(1.5, ask, ("stop",), {"method": "POST"}).start()
     run("serve")
@@ -160,9 +162,9 @@ def test_a_signal_during_the_start(process):
 def test_who_waits_no_longer_for_the_start_leaves_nothing_of_it(process):
     main = """
     @command
-    async def brief(server: Server):
+    async def brief(server: Server, module: ServerModule):
         try:
-            async with asyncio.timeout(0.3): await server.start()
+            async with asyncio.timeout(0.3): await module.start(server)
         except TimeoutError: say("no longer")
     run("brief")
     ask("hi")

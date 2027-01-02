@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-from collections.abc import Iterable
 from typing import Annotated, Any, NamedTuple
 
+from ..background import named
 from ..container.changes import APP, CORE
 from ..container.container import Container
 from ..errors import Missing
-from ..interfaces import Server, Worker
+from ..interfaces import Worker
 from ..registry.registry import provide, read_of
 from ..registry.symbols import Label, label_of, type_of
+from ..run import Run
 
 
 @provide
@@ -60,7 +61,7 @@ class Workers:
 
     async def run(self, *names: str) -> None:
         """Starts all, or those that are named, and stops them when the app is told to
-        stop. An app that has no server stays up by it:
+        stop. An app with nothing else to do stays up by it:
 
             @command
             async def work(workers: Workers):
@@ -73,7 +74,30 @@ class Workers:
             raise Missing(
                 "there is no worker to run: nothing that is imported has @worker"
             )
-        await _Running(given).serve()
+        from .says import Says, say_unused  # which most apps have no use for
+
+        run = await self._container.get(Run)
+        says = Says(run, named("worker", given))
+
+        async def work() -> None:
+            run.holds = True
+            says.serves()
+            say_unused(self._container, given)
+            for each in given.values():
+                await each.start()
+            ends = [asyncio.create_task(_over(each)) for each in given.values()]
+            try:
+                await asyncio.gather(*ends)
+            finally:
+                for each in ends:
+                    each.cancel()
+
+        try:
+            await run.hold(work)
+        finally:
+            says.stopping()
+            await run.finish(asyncio.gather(*map(_stop, given.values())))
+            says.stopped()
 
     async def _get(self, name: str) -> Worker:
         return await self._container.get(self._symbol(name))
@@ -86,52 +110,23 @@ class Workers:
         return there[name].symbol
 
 
-class _Running(Server):
-    """Workers in the place of a server, for who has none."""
-
-    def __init__(self, workers: dict[str, Worker]) -> None:
-        self.workers = workers
-        self.says = named(workers)
-        self._stopping = False
-
-    async def serve(self) -> None:
-        ends: list[asyncio.Task[None]] = []
-        failed: Exception | None = None
-        try:
-            try:
-                for each in self.workers.values():
-                    each._awaited = True
-                    await each.start()
-                    ends.append(asyncio.create_task(self._over(each)))
-                await asyncio.wait(ends, return_when=asyncio.FIRST_EXCEPTION)
-            except Exception as error:  # noqa: BLE001 - the others finish first
-                failed = error
-            await self.stop()
-        except asyncio.CancelledError:  # there is no time left
-            for each in self.workers.values():
-                each._told = True
-                each._cut()
-            raise
-        finally:
-            for end in ends:
-                end.cancel()
-            for each in self.workers.values():
-                each._awaited, each._shown = False, True
-        errors = [each._error for each in self.workers.values() if each._error]
-        if failed or errors:
-            raise failed or errors[0]
-
-    async def _over(self, worker: Worker) -> None:
-        """Until it has ended by itself."""
-        await worker._ended()
-        if worker._error is not None:
-            raise worker._error
-        if worker._told and not self._stopping:  # by somebody who may start it again
+async def _over(worker: Worker) -> None:
+    """Returns when it has ended by itself, and raises its error."""
+    if (last := worker._last) is not None:
+        await last.over()
+        if last.told:  # by somebody who may start it again
             await asyncio.Event().wait()
 
-    async def stop(self) -> None:
-        self._stopping = True
-        await asyncio.gather(*(each.stop() for each in self.workers.values()))
+
+async def _stop(worker: Worker) -> None:
+    if (last := worker._last) is not None:
+        last.awaited = True
+        try:
+            await worker.stop()
+        except asyncio.CancelledError:  # nobody waits for it any longer
+            await last.cut()
+            raise
+        last.show()
 
 
 class Known(NamedTuple):
@@ -204,21 +199,6 @@ def started(container: Container) -> list[tuple[str, Worker]]:
 def never_started(container: Container) -> list[str]:
     """The names of the app's own that nobody has started. A module's is for who knows
     that module."""
-    was = {name for name, each in made_in(container) if each._started_at is not None}
+    was = {name for name, each in made_in(container) if each._last is not None}
     there = known_to(container).items()
     return [name for name, each in there if each.apps and name not in was]
-
-
-def unseen(container: Container) -> list[BaseException]:
-    """What workers have ended with and has come out nowhere but in the log, once."""
-    found = []
-    for _, each in made_in(container):
-        if each._error is not None and not each._shown:
-            each._shown = True
-            found.append(each._error)
-    return found
-
-
-def named(names: Iterable[str]) -> str:
-    *some, last = names
-    return f"the workers {', '.join(some)} and {last}" if some else f"the worker {last}"

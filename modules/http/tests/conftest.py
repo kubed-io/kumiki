@@ -24,6 +24,7 @@ from starlette.staticfiles import StaticFiles
 from kubed.core import *
 from kubed.core import App, KubedError
 from kubed.http import Assembling, Endpoint, api, make_app
+from kubed.server import Server
 SEEN = []
 """
 

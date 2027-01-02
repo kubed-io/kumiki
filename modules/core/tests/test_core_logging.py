@@ -21,7 +21,7 @@ HEAD = """
 import logging
 from typing import Annotated
 from kubed.core import (
-    App, Field, KubedModule, Label, Logging, Run, Server, Setting, Unavailable,
+    App, Field, KubedModule, Label, Logging, Run, Setting, Unavailable,
     before, command, hold, provide, quiet, remove, setting, worker,
 )
 log = logging.getLogger("acme.poll")
@@ -437,69 +437,6 @@ def test_a_second_run_has_nothing_of_the_first(make, capsys):
         "INFO other: o",
     ]
     assert logging.getLogger().handlers.count(LOGS.handler) == 1
-
-
-# --- What serves ------------------------------------------------------------------------
-
-
-def test_what_serves_says_when_it_begins_and_ends(make, capsys):
-    app = make("""
-@provide(symbol=Server)
-class Lines(Server):
-    def __init__(self, app: Run): self.app = app
-    async def serve(self): self.app.stop()
-    async def stop(self): ...
-@worker(every=60)
-def poll(): ...
-@worker
-def other(): ...
-""")
-    assert app.run("serve") == 0
-    lines = [line[25:] for line in capsys.readouterr().err.splitlines()]
-    assert lines[:3] == [
-        "INFO kubed.core: acme 1.2 serves Lines",
-        "INFO kubed.core: nothing has started the workers poll and other",
-        "INFO kubed.core: stopping Lines: it was told to",
-    ]
-    assert re.fullmatch(
-        r"INFO kubed.core: stopped Lines, after \d\.\d s. It had served for 0:00:0\d",
-        lines[3],
-    )
-
-
-def test_what_a_servers_library_puts_up_is_taken_off(make, capsys):
-    app = make("""
-@provide(symbol=Server)
-class Lines(Server):
-    def __init__(self): logging.getLogger("acme.lib").addHandler(logging.StreamHandler())
-    async def serve(self): logging.getLogger("acme.lib").info("once")
-    async def stop(self): ...
-""")
-    app.run("serve")
-    assert capsys.readouterr().err.count("once") == 1
-
-
-@pytest.mark.parametrize(
-    ("does", "why"),
-    [("...", "what it served has ended"), (f"raise {GONE}", "an error ended it")],
-)
-def test_it_says_why_it_stops(make, capsys, does, why):
-    app = make(f"""
-@provide(symbol=Server)
-class Lines(Server):
-    async def serve(self): {does}
-    async def stop(self): ...
-""")
-    try:
-        app.run("serve")
-    except KubedError as error:
-        app.report(error)
-        assert 'ERROR kubed.core: acme ended: no answer (detail="a host")' in (
-            err := capsys.readouterr().err
-        )
-    else:
-        err = capsys.readouterr().err
-    assert f"stopping Lines: {why}\n" in err
 
 
 # --- What it costs, and who has none ----------------------------------------------------

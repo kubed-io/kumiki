@@ -52,8 +52,10 @@ dependencies = [
   "kubed-config>=0.1.dev0",
   # The routes' records, the OpenAPI document and the probes.
   "kubed-http>=0.1.dev0",
-  # The server section and the record of a stop.
+  # What answers on standard input is a server, which its commands start and stop.
   "kubed-server>=0.1.dev0",
+  # QuickMCP's stop wraps a method of uvicorn's, checked against 0.54.0.
+  "uvicorn>=0.54,<1",
   # The store, redis and bus built-ins. Its engines are the store extra's.
   "kubed-store>=0.1.dev0",
   # Logging, the telemetry signals and the source links.

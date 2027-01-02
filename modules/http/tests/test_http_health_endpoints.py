@@ -27,6 +27,7 @@ import asyncio, sys
 from kubed.core import *
 from kubed.core import App
 from kubed.http import Assembling, Endpoint, api
+from kubed.server import Draining
 SEEN = []
 """
 API = "@api.get('/hi')\nasync def hi(): return 'hi'\n"
@@ -268,7 +269,7 @@ def test_it_opens_no_port_without_the_probes(make, caplog, monkeypatch):
 
 def test_an_app_with_nothing_has_nothing_to_serve_all_the_same(make):
     app, _ = make("@hook(Ready)\ndef one(): ...", load="http")
-    with pytest.raises(KubedError, match="nothing to serve"):
+    with pytest.raises(KubedError, match="serve needs a Server, and there is none"):
         app.run("serve")
 
 

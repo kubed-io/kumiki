@@ -1,4 +1,5 @@
-"""An app's own ``serve`` around a real HTTP server, stopped while it answers."""
+"""An app's own lines around the command ``serve``, with a real HTTP server that is
+stopped while it answers."""
 
 from __future__ import annotations
 
@@ -15,8 +16,9 @@ pytestmark = pytest.mark.unit
 
 SOURCE = """
 import asyncio, sys
-from kubed.core import App, Server, command, commands
+from kubed.core import App, Command, command, service
 from kubed.http import api
+from kubed.server import Server, ServerModule
 
 @api.get("/slow")
 async def slow():
@@ -24,17 +26,17 @@ async def slow():
     await asyncio.sleep(0.8)
     return "done"
 
-@commands("")
+@service
 class Flow:
-    def __init__(self, server: Server):
-        self.server = server
+    def __init__(self, server: Server, module: ServerModule):
+        self.server, self.module = server, module
     @command
-    async def alone(self):
-        await self.server.serve()
+    async def by_the_module(self):
+        await self.module.serve(self.server)
         print("after", flush=True)
 @command
-async def needs_it(server: Server):
-    await server.serve()
+async def by_the_command(serve: Command):
+    await serve()
     print("after", flush=True)
 
 if __name__ == "__main__":
@@ -74,7 +76,7 @@ def stopped(tmp_path):
     return run
 
 
-@pytest.mark.parametrize("name", ["serve", "needs-it", "alone"])
+@pytest.mark.parametrize("name", ["serve", "by-the-command", "by-the-module"])
 def test_what_is_being_answered_is_finished(stopped, name):
     status, said, code = stopped(name, "5")
     assert (status, code) == (200, 0)
@@ -83,7 +85,7 @@ def test_what_is_being_answered_is_finished(stopped, name):
     assert "stopped HttpServer" in said
 
 
-@pytest.mark.parametrize("name", ["needs-it", "alone"])
+@pytest.mark.parametrize("name", ["by-the-command", "by-the-module"])
 def test_what_takes_longer_than_there_is_is_cut_off(stopped, name):
     status, said, code = stopped(name, "0.1")
     assert (status, code) == (503, 0)

@@ -5,7 +5,7 @@ listeners and waits ``timeout_graceful_shutdown`` for the open requests to finis
 a listen never does: uvicorn cancels it at the timeout and logs an ERROR, and the SDK's
 handler logs a traceback for it. ``run()`` puts two pieces in its way, on HTTP only.
 
-``kubed.server``'s ``stop_hook()`` records the stop the moment the signal lands, before
+``stop_hook()`` records the stop the moment the signal lands, before
 uvicorn starts its wait.
 
 ``_EndListens`` is a pure ASGI middleware. Once a listen's body is read, it gives the
@@ -24,8 +24,8 @@ import logging
 from starlette.middleware import Middleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from kubed.server.stop import Stop as _Stop
-from kubed.server.stop import stop_hook as _stop_hook  # noqa: F401  (app's)
+from .stop import Stop as _Stop
+from .stop import stop_hook as _stop_hook  # noqa: F401  (app's)
 
 log = logging.getLogger("kubed.mcp._shutdown")
 

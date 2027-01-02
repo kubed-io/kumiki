@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from contextvars import Context
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -20,7 +19,7 @@ from ..errors import KubedError, Unavailable, known, level_of
 from ..interfaces.worker import OfWorker
 from ..registry.registry import provide
 from ..registry.symbols import name_of
-from ..run import Run
+from ..run import Run, of_the_app
 from .clients import Clients
 from .health import Health, all_answer
 from .workers import started
@@ -118,7 +117,9 @@ class Checks:
         asked first, such as their trace or what was built for their request."""
         asking = self._asking.get(moment)
         if asking is None:
-            asking = asyncio.create_task(self._ask(moment, within), context=Context())
+            asking = asyncio.create_task(
+                self._ask(moment, within), context=of_the_app()
+            )
             self._asking[moment] = asking
             asking.add_done_callback(lambda _: self._asking.pop(moment, None))
         await asyncio.wait([asking])

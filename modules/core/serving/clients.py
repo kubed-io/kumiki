@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
-from contextvars import Context
 from functools import partial
 from typing import Annotated, Any, Literal
 
@@ -16,6 +15,7 @@ from ..leaving import held
 from ..registry.clients import Client
 from ..registry.registry import provide
 from ..registry.symbols import SINGLETON, Label
+from ..run import of_the_app
 from .health import Health, all_answer
 
 log = logging.getLogger("kubed.core")
@@ -177,7 +177,7 @@ class _Life:
             if way is None or self.state == to:
                 return
             task = asyncio.create_task(
-                held(_called(way, self.thing)), context=Context()
+                held(_called(way, self.thing)), context=of_the_app()
             )
             self._turns = to, task
             task.add_done_callback(partial(self._turned, to, client.name))

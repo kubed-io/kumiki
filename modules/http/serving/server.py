@@ -1,4 +1,4 @@
-"""The core's ``Server``, on uvicorn."""
+"""The ``Server`` of ``kubed-server``, on uvicorn."""
 
 from __future__ import annotations
 
@@ -16,9 +16,11 @@ from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocketDisconnect
 
-from kubed.core import Run, Server, SetupError
+from kubed.core import Run, SetupError
 from kubed.core.errors import level_of
 from kubed.core.principal import WHO
+from kubed.server import Server
+from kubed.server.task import answers, ended
 
 from ..auth.sign_in import SignIn
 from ..endpoints.app import put_together
@@ -113,8 +115,8 @@ class HttpServer(Server):
         graceful: float,
     ) -> None:
         self.listen, self.graceful = listen, graceful
-        self.sockets: list[socket.socket] = []
-        self._answers = asyncio.Event()
+        self.up = asyncio.Event()
+        self._task: asyncio.Task[None] | None = None
         logging.getLogger("uvicorn.error").addFilter(_unsaid)
         self.edge = _Edge(app)
         self.uvicorn = _Uvicorn(
@@ -122,24 +124,38 @@ class HttpServer(Server):
         )
         self.uvicorn.http = self
 
-    async def answering(self) -> None:
-        """Once it takes connections, so after the lifespan of the app has begun."""
-        await self._answers.wait()
+    async def start(self) -> None:
+        """Returns once it takes connections, so after the lifespan of the app has
+        begun."""
+        sockets = await self.listen()
+        self._task = asyncio.create_task(self._serve(sockets), name="uvicorn")
+        await answers(self._task, self.up)
 
-    async def serve(self) -> None:
-        self.sockets = await self.listen()
+    async def stop(self) -> None:
+        """Takes nothing new. What has begun has ``server.graceful_timeout``, and then
+        uvicorn cuts it off."""
+        if self._task is not None:
+            within: Any = self.graceful
+            self.uvicorn.config.timeout_graceful_shutdown = within
+            self.uvicorn.should_exit = True
+            await self._task
+
+    async def ended(self) -> None:
+        if self._task is not None:
+            await ended(self._task)
+
+    async def _serve(self, sockets: list[socket.socket]) -> None:
         try:
-            await self.uvicorn.serve(self.sockets)
-        except SystemExit:  # its way to say that the app's lifespan didn't start
-            if self.edge.failed is None:
-                raise
+            await self.uvicorn.serve(sockets)
+        except SystemExit as leaving:  # the app's lifespan didn't start
+            raise self.edge.failed or RuntimeError("uvicorn has left") from leaving
         except asyncio.CancelledError:
             self._cut()
             raise
         finally:  # what was cut ends before it says that it has
             if left := self._left():
                 await asyncio.wait(left, timeout=1)
-            for each in self.sockets:
+            for each in sockets:
                 each.close()
         if self.edge.failed is not None:
             raise self.edge.failed
@@ -154,13 +170,6 @@ class HttpServer(Server):
             each.close()
         for task in self._left():
             task.cancel()
-
-    async def stop(self) -> None:
-        """Takes nothing new. What has begun has ``server.graceful_timeout``, and then
-        uvicorn cuts it off."""
-        within: Any = self.graceful
-        self.uvicorn.config.timeout_graceful_shutdown = within
-        self.uvicorn.should_exit = True
 
 
 class _Uvicorn(uvicorn.Server):
@@ -177,7 +186,7 @@ class _Uvicorn(uvicorn.Server):
             host, port = each.getsockname()[:2]
             host = f"[{host}]" if ":" in host else host
             log.info("listening on http://%s:%d", host, port)
-        self.http._answers.set()
+        self.http.up.set()
 
 
 class _Said(Exception):
@@ -238,7 +247,7 @@ class _Edge:
                 requests.log(level, "%s %s", asked(scope), status or "-", extra=more)
 
     async def _lifespan(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Keeps the error for ``serve``: uvicorn would log it, and say nothing."""
+        """Keeps the error for ``_serve``: uvicorn would log it, and say nothing."""
 
         async def sending(message: Message) -> None:
             message.pop("message", None)  # its traceback, as a text

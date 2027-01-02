@@ -201,7 +201,8 @@ def test_only_an_app_that_serves_with_an_issuer_loads_pyjwt(
 ):
     (tmp_path / "small.py").write_text(
         "import sys\n"
-        "from kubed.core import App, Container, Server, command\n"
+        "from kubed.core import App, Container, command\n"
+        "from kubed.server import Server\n"
         "from kubed.http import api\n"
         "def show(): print([m for m in ('jwt', 'cryptography') if m in sys.modules][:1])\n"
         "@command\n"
@@ -214,7 +215,7 @@ def test_only_an_app_that_serves_with_an_issuer_loads_pyjwt(
         "async def serve(box: Container) -> None:\n"
         "    server = await box.get(Server, 'http')\n"
         "    show()\n"
-        "    for each in server.sockets: each.close()\n"
+        "    del server\n"
         "sys.exit(app.run(*sys.argv[1:]))\n"
     )
     found = subprocess.run(

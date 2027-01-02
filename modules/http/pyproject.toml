@@ -31,7 +31,7 @@ dependencies = [
   "fastapi>=0.169,<1",
   # What listens on the port. Our tests ran with 0.54 and 0.58.
   "uvicorn>=0.54,<1",
-  # The key `server` of the config: the host, the port and the time to stop in.
+  # The interface that the server fills, and the commands that start and stop it.
   "kubed-server>=0.1.dev0",
   # A part's key on the probes is its config section's.
   "kubed-config>=0.1.dev0",

@@ -101,12 +101,13 @@ HANGS = {
         @after(go)
         def last(): say("hangs"); time.sleep(60)
     """,
-    "the server": """
-        @provide(symbol=Server)
-        class Deaf(Server):
-            async def serve(self): say("up"); await asyncio.sleep(60)
-            async def stop(self): say("hangs"); await asyncio.sleep(60)
-        move(Command, "serve", "go")
+    "what it finishes": """
+        async def last(): say("hangs"); await asyncio.sleep(60)
+        @command
+        async def go(run: Run):
+            say("up")
+            await run.hold(asyncio.Event().wait)
+            await run.finish(last())
     """,
 }
 NEXT = """
@@ -231,24 +232,6 @@ def test_a_signal_while_the_command_holds_the_loop_up_cuts_no_hook(told, command
     assert said[: 1 + len(says)] == ["up", *says]
 
 
-@pytest.mark.parametrize("held", ["await asyncio.sleep(60)", "time.sleep(0.5)"])
-def test_a_signal_while_a_server_is_built_lets_it_not_serve(told, held):
-    source = f"""
-    @provide(symbol=Server)
-    async def server() -> Server:
-        say("building")
-        {held}
-        return Mine()
-    class Mine(Server):
-        async def serve(self): say("serves")
-        async def stop(self): ...
-    @after("serve")
-    def last(): say("last")
-    """
-    said, _ = told(source, "serve", building=signal.SIGTERM)
-    assert said == ["building", "last", "143"]
-
-
 @pytest.mark.parametrize("runs", ["await asyncio.sleep(0)", "time.sleep(0)"])
 def test_two_signals_at_the_same_moment_are_two(told, runs):
     source = f"""
@@ -294,29 +277,6 @@ def test_in_another_thread_code_tells_it_and_a_signal_is_somebody_elses(told):
     assert (said, code) == (["told", "up", "mine", "mine", "last"], 0)
 
 
-def test_who_waits_no_longer_for_a_server_cuts_it_off(told):
-    """And nobody else does, however long it takes."""
-    source = """
-    @provide(symbol=Server)
-    class Slow(Server):
-        async def serve(self):
-            say("up")
-            try: await asyncio.sleep(60)
-            except asyncio.CancelledError: await asyncio.sleep(1.2); say("cut")
-        async def stop(self): say("told")
-    @command
-    async def go(server: Server):
-        try:
-            async with asyncio.timeout(0.5): await server.serve()
-        except TimeoutError: say("no longer")
-        await asyncio.sleep(0.05)
-        say("on")
-    """
-    said, code = told(source, "go", up=signal.SIGTERM)
-    assert said == ["up", "told", "cut", "no longer", "on", "0"]
-    assert code == 0
-
-
 def test_a_round_that_is_cut_off_has_ended_too(told):
     source = """
     @worker
@@ -329,3 +289,44 @@ def test_a_round_that_is_cut_off_has_ended_too(told):
     said, code = told(source, "go", up=signal.SIGTERM)
     assert said == ["up", "CancelledError", "0"]
     assert code == 0
+
+
+def test_who_is_told_finishes_and_a_timeout_cuts_that_off(told):
+    source = """
+    async def last():
+        say("last")
+        try: await asyncio.sleep(0.3)
+        except asyncio.CancelledError: await asyncio.sleep(0.1); say("cut"); raise
+        say("finished")
+    @command
+    async def go(run: Run):
+        say("up")
+        await run.finish(last())
+        say(run.told)
+        await run.hold(asyncio.Event().wait)  # which it was told already
+        try:
+            async with asyncio.timeout(0.1): await run.finish(last())
+        except TimeoutError: say("no longer")
+    """
+    said, _ = told(source, "go", last=signal.SIGTERM)
+    assert said == ["up", "last", "finished", "True", "last", "cut", "no longer", "0"]
+
+
+def test_what_it_holds_ends_by_itself_and_an_error_of_it_is_the_apps(told):
+    source = """
+    @command
+    async def go(run: Run):
+        await run.hold(lambda: asyncio.sleep(0))
+        say(run.reason)
+    @command
+    async def bad(run: Run):
+        async def fails(): raise Unavailable("no")
+        try: await run.hold(fails)
+        except Unavailable: say("caught")
+    """
+    assert told(source, "go") == (["what it served has ended", "0"], 0)
+    main = """
+    try: App("acme", version="1").run("bad")
+    except Unavailable as error: say(error)
+    """
+    assert told(source, main=main) == (["caught", "no"], 0)

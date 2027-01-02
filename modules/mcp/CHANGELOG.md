@@ -37,7 +37,7 @@ All notable changes to `kubed-mcp` are listed here, in the format of
 - The container, the extension points and the config loader come from `kubed-core` and `kubed-config`, which `kubed-mcp` now depends on.
 - The store, the bus, the inbox and `Redis` come from `kubed-store`, which `kubed-mcp` now depends on.
 - Logging, telemetry and the source links come from `kubed-telemetry`, which `kubed-mcp` now depends on.
-- The `server` section and the record of a stop come from `kubed-server`, which `kubed-mcp` now depends on.
+- On standard input it is a `Server` of `kubed-server`, which `kubed-mcp` now depends on.
 - The routes' records, the OpenAPI document and the probes come from `kubed-http`, which `kubed-mcp` now depends on.
 - The code is in folders, one for each job. The public import paths are the same.
 - The plugin layer is in several files, one for each job, and `kubed.mcp.plugins` gives the same names. The built-in `file` loader is registered from `kubed.mcp.plugins.loaders`.

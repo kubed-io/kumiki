@@ -16,14 +16,15 @@ OURS = next(c for c in registry.CLASSIFIERS if getattr(c, "definition", 0) is Lo
 
 
 def end(app: Any) -> None:
-    """Stops the workers and servers, in the app's own loop, and ends that."""
-    from kubed.core.serving.workers import running
+    """Stops what goes on beside the commands, in the app's own loop, and ends that."""
 
     async def all_of_it() -> None:
-        for _, each in running(app.container):
-            await each.stop()
-        for each in [*app._served]:
-            await each.server.stop()
+        from kubed.core import Workers
+
+        await (await app.container.get(Workers)).stop_all()
+        for each in [*app._run.beside]:
+            each.told = True
+            await each.cut()
 
     runner = app._the_runner()
     try:

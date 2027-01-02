@@ -126,12 +126,12 @@ def test_one_that_waits_by_itself_is_believed_later_after_a_failure(clock):
     assert rounds.wrong() is None
 
 
-# --- An app that serves ---------------------------------------------------------------
+# --- An app that goes on --------------------------------------------------------------
 
 
 @pytest.fixture
 def run(written):
-    """Runs the workers of an app, or its server with them, and gives its module."""
+    """Runs the workers of an app, and gives its module."""
 
     def made(source: str):
         head = (
@@ -142,14 +142,10 @@ def run(written):
             "SEEN = []\n"
             "@command\n"
             "async def work(workers: Workers): await workers.run()\n"
-            "@before('serve')\n"
-            "async def begin(workers: Workers): await workers.start_all()\n"
-            "@after('serve')\n"
-            "async def ends(workers: Workers): await workers.stop_all()\n"
         )
         module = written.load("acme_checks.main", head + source)
         app = module.App("acme", file="acme_checks.main", version="1")
-        assert app.run("serve" if "Server" in source else "work") == 0
+        assert app.run("work") == 0
         return module.SEEN
 
     return made
@@ -170,32 +166,13 @@ async def watch(checks: Checks, app: Run):
         await asyncio.sleep(0.001)
     SEEN.append(was)
     app.stop()
-    await asyncio.sleep(10)
-
-@hook(Draining)
-async def drain(checks: Checks):
-    SEEN[:] = [await checks.ready(), await checks.live(), await checks.started()]
+    try: await asyncio.sleep(10)
+    finally:
+        SEEN[:] = [await checks.ready(), await checks.live(), await checks.started()]
 """)
     assert seen[0] == {"stopping": False}
     assert seen[1] == {}
     assert set(seen[2].values()) <= {True}
-
-
-def test_a_server_that_is_asked_before_the_workers_went_round(run):
-    """They are known before the server answers anybody."""
-    seen = run("""
-@provide(symbol=Server)
-class Mine(Server):
-    def __init__(self, checks: Checks, app: Run): self.checks, self.app = checks, app
-    async def serve(self):
-        SEEN.append(await self.checks.ready())
-        self.app.stop()
-    async def stop(self): ...
-
-@worker(every=5)
-async def poll(): await asyncio.sleep(0.05)
-""")
-    assert seen == [{"worker poll": False}]
 
 
 async def test_no_worker_is_waited_for_when_none_runs(box):

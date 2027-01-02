@@ -24,7 +24,9 @@ from mcp_types import (
     JSONRPCResponse,
 )
 
-from kubed.core import Run, Server
+from kubed.core import Run
+from kubed.server import Server
+from kubed.server.task import answers, ended
 from mcp.server.stdio import stdio_server
 from mcp.shared.dispatcher import coerce_request_id
 from mcp.shared.message import SessionMessage
@@ -88,14 +90,22 @@ class StdioServer(Server):
         self.asked = _Asked(container)
         self._over = asyncio.get_running_loop().create_future()
         self._reads = asyncio.Event()
+        self._task: asyncio.Task[None] | None = None
 
-    async def answering(self) -> None:
-        """Once it reads what the client asks, so after FastMCP's lifespan has begun."""
-        await self._reads.wait()
-
-    async def serve(self) -> None:
+    async def start(self) -> None:
+        """Returns once it reads what the client asks, so after FastMCP's lifespan has
+        begun."""
         if self.wire is None:
             raise Wire.was_taken()
+        self._task = asyncio.create_task(self._until_over(), name="stdio")
+        await answers(self._task, self._reads)
+
+    async def ended(self) -> None:
+        """When the client has left."""
+        if self._task is not None:
+            await ended(self._task)
+
+    async def _until_over(self) -> None:
         serving = asyncio.create_task(self._serve())
         ends = [serving, self._over]
         try:
@@ -128,11 +138,14 @@ class StdioServer(Server):
     async def stop(self) -> None:
         """Takes nothing new, and gives what has begun its time. Then it is as if the
         client had left."""
+        if self._task is None:
+            return
         self.asked.stopping = True
         for each in await self.asked.answered(self.graceful):
             log.error("%s was cut off: the app had to stop", each)
         self._left()
         asyncio.get_running_loop().call_later(_TO_READ, self._end)
+        await self._task
 
     def _end(self) -> None:
         self.output.end()

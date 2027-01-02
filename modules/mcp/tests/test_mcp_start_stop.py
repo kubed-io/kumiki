@@ -13,7 +13,7 @@ async def work():
     await asyncio.sleep(0.6)
     print("worked", file=sys.stderr, flush=True)
 @command
-async def own(server: Server): await server.stop()
+async def own(server: Server, module: ServerModule): await module.stop(server)
 app = App("acme", version="1.2.3")
 for each in sys.argv[2:]:
     try: app.run(each, "--transport", "stdio")

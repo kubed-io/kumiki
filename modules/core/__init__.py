@@ -19,6 +19,7 @@ if TYPE_CHECKING:
         CommandStarting,
         Exit,
     )
+    from .background import Background
     from .container import Container
     from .errors import (
         Conflict,
@@ -31,7 +32,7 @@ if TYPE_CHECKING:
         known,
     )
     from .extensions import Group, Implementations
-    from .interfaces import Server, Worker
+    from .interfaces import Worker
     from .logs.loggers import hold, quiet
     from .logs.section import Logging
     from .modules import Modules
@@ -77,7 +78,6 @@ if TYPE_CHECKING:
         Checks,
         Clients,
         ConfigService,
-        Draining,
         Health,
         Live,
         Ready,
@@ -100,6 +100,7 @@ __all__ = [
     "App",
     "AppArguments",
     "Arguments",
+    "Background",
     "Checks",
     "Client",
     "Clients",
@@ -113,7 +114,6 @@ __all__ = [
     "Connections",
     "Container",
     "Denied",
-    "Draining",
     "Exit",
     "Field",
     "Group",
@@ -137,7 +137,6 @@ __all__ = [
     "RoundStarting",
     "Run",
     "SecretStr",
-    "Server",
     "Setting",
     "SetupError",
     "Started",
@@ -190,7 +189,8 @@ _HOMES = {
     **dict.fromkeys(("App", "CommandEnded", "CommandStarting", "Exit"), "app"),
     **dict.fromkeys(("Checks", "Live", "Ready", "Started"), "serving"),
     **dict.fromkeys(("Clients", "ConfigService", "Health"), "serving"),
-    **dict.fromkeys(("Draining", "RoundEnded", "RoundStarting", "Workers"), "serving"),
+    **dict.fromkeys(("RoundEnded", "RoundStarting", "Workers"), "serving"),
+    "Background": "background",
     "Modules": "modules",
     **dict.fromkeys(("Principal", "acting_as"), "principal"),
     **dict.fromkeys(("public", "requires"), "registry.access"),
@@ -199,7 +199,7 @@ _HOMES = {
     "file": "settings.files",
     "Setting": "settings.held",
     "SecretStr": "settings.secret",
-    **dict.fromkeys(("Server", "Worker"), "interfaces"),
+    "Worker": "interfaces",
     "Logging": "logs.section",
     **dict.fromkeys(("hold", "quiet"), "logs.loggers"),
     **dict.fromkeys(_ERRORS, "errors"),
