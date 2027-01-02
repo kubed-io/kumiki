@@ -13,6 +13,7 @@ All notable changes to `kubed-http` are listed here, in the format of
 
 ### Added
 
+- An app that loads `http` and nothing that reads its config refuses to serve, and says what to load. Otherwise `AUTH_TOKEN` would go unheard.
 - Register an endpoint with `@api.get`, `@api.post`, `@api.put`, `@api.patch` or `@api.delete`, after `from kubed.http import api`, and get FastAPI's own app with all of them from `make_app(container)`. The container fills in what an endpoint needs, a class of your own that nobody registered too.
 - Serve your endpoints with `app.run("serve")`. Installing `kubed-http` is all it takes, and an app without an endpoint opens no port. `HOST`, `PORT`, `GRACEFUL_TIMEOUT`, `OPENAPI`, their flags or `server` in the config file set it. No other command loads FastAPI for it.
 - Answer while other commands run, from `app.run("start")` to `app.run("stop")`. The port is taken when the server starts, and not when something needs it.

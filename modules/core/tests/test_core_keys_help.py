@@ -48,7 +48,7 @@ global flags:
   --retries NUMBER    [env RETRIES, default 0]
   --no-debug          [env DEBUG]
   --broker TEXT       [env AT, default amqp://***@example.com]
-  --config-file TEXT  The config file [env CONFIG_FILE]
+  --config-file TEXT  The config file [env ACME_CONFIG_FILE or CONFIG_FILE]
 """
 
 

@@ -49,9 +49,19 @@ class HttpModule(KubedModule):
         for_probes = self._for_probes()
         if not (for_probes or self._wanted()):
             return None
+        from kubed.core.errors import Miswired
+        from kubed.core.interfaces import ConfigService
+        from kubed.core.settings.there import CodedConfig
+
         from .serving.server import made
 
         box = self.container
+        if type(await box.get(ConfigService)) is CodedConfig:
+            raise Miswired(
+                "nothing reads the config of this app, so AUTH_TOKEN and the like "
+                "would go unheard, and it would be open to everybody: "
+                'app.load("config"), of kubed-config, or a ConfigService of your own'
+            )
         settings = (await box.get(Setting[HttpSettings], "server")).value
         run = await box.get(Run)
         return await made(box, settings, run, for_probes=for_probes)

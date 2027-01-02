@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 import re
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from kubed.core.errors import Invalid, Misconfigured, SetupError, TooLate
@@ -244,12 +244,15 @@ class KubedConfig(ConfigService):
             line.lift({CONFIG_FLAG: FILE})
             if (path := line.settings.get(CONFIG_FLAG) or "").strip():
                 return path, CONFIG_FLAG
-        app = self._container.values.get(Run)
-        for name in [f"{_as_env(app.name)}_{CONFIG_FILE}"] if app else []:
+        for name in self._env_vars():
             if (path := os.environ.get(name, "")).strip():
                 return path, name
-        path = os.environ.get(CONFIG_FILE, "")
-        return path if path.strip() else "", CONFIG_FILE
+        return "", CONFIG_FILE
+
+    def _env_vars(self) -> list[str]:
+        """Those that can name the file, the first one first."""
+        app = self._container.values.get(Run)
+        return [*([f"{_as_env(app.name)}_{CONFIG_FILE}"] if app else []), CONFIG_FILE]
 
     def _texts(self, it: Reads) -> dict[str | int, Any]:
         """The text of each flag of ``it``, and of each word that is for it, which it
@@ -322,7 +325,10 @@ class KubedConfig(ConfigService):
         """What the settings take. Reads none of them."""
         words = self._places.words
         its = [each for n in sorted(words) for each in words[n].values()]
-        return [*its, *(each.input for each in self._places.owned.values())]
+        flags = [each.input for each in self._places.owned.values()]
+        either = " or ".join(self._env_vars())
+        flags = [replace(e, env=either) if e is FILE.input else e for e in flags]
+        return [*its, *flags]
 
     def __setattr__(self, name: str, value: Any) -> None:
         if not name.startswith("_"):

@@ -271,7 +271,7 @@ def test_help_says_what_the_app_is_started_with(started, said):
         global flags:
           --port NUMBER       Where. [env PORT, default 80]
           --tags TEXT...      [env TAGS]
-          --config-file TEXT  The config file [env CONFIG_FILE]""")
+          --config-file TEXT  The config file [env ACME_CONFIG_FILE or CONFIG_FILE]""")
     assert said(app, "show") == ""  # once, and nothing is run after it
 
 
