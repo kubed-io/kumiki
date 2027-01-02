@@ -93,11 +93,11 @@ class Owned(NamedTuple):
 
     @property
     def flag(self) -> str:
-        return self.input.flags[0]
+        return self.input.flags[-1]
 
     @property
     def written(self) -> tuple[str, ...]:
-        return written(self.flag, self.kind)
+        return (*self.input.flags[:-1], *written(self.flag, self.kind))
 
 
 def written(flag: str, kind: str) -> tuple[str, ...]:
@@ -172,7 +172,7 @@ class Arguments:
             if there.isdisjoint(each.written):  # else whoever takes either is told
                 there.update(each.written)
                 dests[flag] = f"k{len(dests)}"
-                _add(parser, (flag,), dests[flag], each.kind)
+                _add(parser, each.input.flags, dests[flag], each.kind)
         read, self.left = parser.parse_known_args(self.left)
         self.owned = owned
         found = {f: vars(read)[dest] for f, dest in dests.items() if dest in read}

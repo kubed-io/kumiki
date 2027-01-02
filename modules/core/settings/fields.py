@@ -19,7 +19,7 @@ from kubed.config.plain.names import _default_arg, _default_env
 from kubed.config.plain.parts import Part, _flag_kind, _shown
 
 from ..errors import Miswired
-from .definition import UNSAID, Definition, NotSet, check_defaults
+from .definition import UNSAID, Definition, NotSet, check_defaults, flags_of
 
 Path = tuple[str, ...]
 Changes = Mapping[Path, Mapping[str, Any]]  # what was said again, by the path below
@@ -266,6 +266,9 @@ def parts_of(
         env = _default_env(path) if env is None else env
         arg = _default_arg(path) if arg is None else arg
     word = arg if type(arg) is int else None
+    short = None
+    if isinstance(arg, str):
+        short, arg = flags_of(arg)
     secret = is_secret(said) or _holds_secret(kind, set())
     made = "make" in how and default is UNSAID
     yield Part(
@@ -280,6 +283,7 @@ def parts_of(
         word,
         file,
         secret,
+        short,
     )
     if group:
         assert inner is not None

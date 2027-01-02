@@ -47,13 +47,21 @@ class CommandEnded:
 
 class Command:
     """Something to call: a function, a method, or an object with ``__call__``. Whoever
-    gets one doesn't care which, and calls it.
+    gets one doesn't care which, and calls it. A parameter asks for one by its name:
+
+        @after("work")
+        async def on_end(stop: Command):   # the command stop, and end_it is end-it
+            await stop()
 
     What it is called with goes first. The rest is found: an input on the command line,
     in its env var or by its default, and a need in the container. The line is checked
     before anything else, so a mistake in it opens nothing. Then the hooks before it are
     called, and only then is what it needs built (RULE-77).
     """
+
+    @staticmethod
+    def __kubed_label__(name: str) -> str:
+        return name.replace("_", "-")
 
     def __init__(
         self,
@@ -206,6 +214,17 @@ def _methods(cls: type, prefixes: tuple[str, ...]) -> list[registry.Classifier]:
     ]
 
 
+def made_by(meanings: Any, name: str) -> Any:
+    """What the command ``name`` is made of by now, which is the same for each of its
+    names. None when there is no such command."""
+    symbol = Annotated[Command, Label(name)]
+    if name not in meanings.labels(Command) or symbol in meanings.overrides:
+        return None
+    meaning = meanings.of(symbol)
+    factory = meaning.recipe.factory if meaning and meaning.recipe else None
+    return getattr(factory, "__kubed_command__", None)
+
+
 def implied(prefix: str) -> registry.Classifier:
     """The command that is there because others have ``prefix`` before their names. It
     takes a word, gets the command of that name, and calls it. It is the core's, so
@@ -328,6 +347,8 @@ class _Made(registry.Classifier):
         give.__annotations__ = {"container": registry.THE_CONTAINER}
         # The classes that are built when it is called, and what each is asked for by.
         give.__kubed_builds__ = ((owner, of),) if owner else ()  # type: ignore[attr-defined]
+        # Another name of the same command has the same here.
+        give.__kubed_command__ = (made, attribute)  # type: ignore[attr-defined]
         # What the container asks a factory: where it is from, and for whom it asks.
         give.__kubed_home__ = made.__module__  # type: ignore[attr-defined]
         give.__module__ = made.__module__

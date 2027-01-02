@@ -13,7 +13,7 @@ from typing import Any, NamedTuple
 from weakref import WeakKeyDictionary
 
 from ..registry import hooks
-from ..registry.running import Command
+from ..registry.running import Command, made_by
 from .meanings import Meanings
 
 
@@ -69,9 +69,15 @@ class Hooks:
         def meant(kind: type, names: hooks.Names) -> bool:
             if kind is not type(moment) or names is None:
                 return kind is type(moment)
-            # A command that was moved is meant by the name that it had as well.
-            now = (self.meanings.followed(Command, name) for name in names)
-            return moment.command in now
+            # A command that was moved is meant by the name that it had as well, and one
+            # with several names by each of them, whichever it was run by.
+            now = [self.meanings.followed(Command, name) for name in names]
+            if moment.command in now:
+                return True
+            its = made_by(self.meanings, moment.command)
+            return its is not None and its in [
+                made_by(self.meanings, name) for name in now
+            ]
 
         for each in self.run:
             if counts(each):

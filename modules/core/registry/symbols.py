@@ -55,9 +55,12 @@ def is_asked(annotation: Any) -> bool:
 
 def by_name(annotation: Any, name: str) -> Any:
     """``annotation`` of the parameter ``name``. A ``Setting[...]`` in it gets that as
-    its label, unless it has one."""
+    its label, unless it has one, and so does a class that says how its are called, as
+    ``Command`` does."""
     if isinstance(annotation, type) and annotation is not Setting:
-        return annotation  # as most are, and every need of every call asks
+        # As most are, and every need of every call asks.
+        called = getattr(annotation, "__kubed_label__", None)
+        return Annotated[annotation, Label(called(name))] if called else annotation
     alone = type_of(annotation) if not is_asked(annotation) else annotation
     parts = typing.get_args(alone) if is_union(alone) else (annotation,)
     if not any(map(is_asked, parts)):

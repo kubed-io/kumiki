@@ -14,7 +14,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from typing import Annotated, Any
 
 from .registry.inputs import Arguments, Input
-from .registry.running import Command
+from .registry.running import Command, made_by
 from .registry.symbols import Label
 
 
@@ -44,7 +44,10 @@ async def usage(
     takes_it = bool(path) and path[-1].takes_words
     lost = word if word and below and not takes_it else None
     full = {word: f"{name} {word}".strip() for word in below}
-    commands = [(word, await _summary(container, full[word])) for word in below]
+    commands = [
+        (", ".join(words), await _summary(container, full[words[0]]))
+        for words in _once(container, full)
+    ]
     places = [] if path else settings.inputs_by_word()
     return "\n".join(
         _said(program, name, path, commands, settings.inputs(), places)
@@ -58,7 +61,11 @@ def usage_of_the_app(container: Any, program: str, runs: Sequence[str]) -> str:
     settings, names = container.meanings.settings, container.names(Command)
     places, path, commands = settings.inputs_by_word(), [], []
     if places:  # one of them may be the name of a command
-        commands = [(n, _first(_get(container, n).doc)) for n in _next_words(names, "")]
+        every = {n: n for n in _next_words(names, "")}
+        commands = [
+            (", ".join(words), _first(_get(container, words[0]).doc))
+            for words in _once(container, every)
+        ]
     elif runs and runs[0] in names:
         path = [_get(container, runs[0])]
     return "\n".join(
@@ -68,6 +75,14 @@ def usage_of_the_app(container: Any, program: str, runs: Sequence[str]) -> str:
 
 def _get(container: Any, name: str) -> Command:
     return container._now(Annotated[Command, Label(name)], (), None)
+
+
+def _once(container: Any, full: dict[str, str]) -> list[list[str]]:
+    """The words, with the names of one command together."""
+    found: dict[Any, list[str]] = {}
+    for word, name in full.items():
+        found.setdefault(made_by(container.meanings, name) or word, []).append(word)
+    return list(found.values())
 
 
 async def _summary(container: Any, name: str) -> str:

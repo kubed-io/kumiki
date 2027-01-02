@@ -20,6 +20,7 @@ class Part(NamedTuple):
     it has no credentials. ``required`` is one that has none at all. ``word`` is the
     number of the word on the line that sets it, in place of a flag, ``file`` whether
     the config file can, and ``sensitive`` whether it is a secret, or has one in it.
+    ``short`` is another way to write its flag, with one letter.
     """
 
     path: str
@@ -33,6 +34,7 @@ class Part(NamedTuple):
     word: int | None = None
     file: bool = True
     sensitive: bool = False
+    short: str | None = None
 
     def ways(self) -> str:
         """All that can set it, for a person: ``HOST, --host, or host in the config

@@ -66,7 +66,7 @@ def two(): SEEN.append("after")
         ('"start", tidy', ["start", "tidy"]),
         ("", ["start", "tidy", "service delete", "service rm"]),
         ("Service.delete", ["service delete", "service rm"]),
-        ('"service rm"', ["service rm"]),
+        ('"service rm"', ["service delete", "service rm"]),  # one command, two names
         ('"strat"', []),
     ],
 )

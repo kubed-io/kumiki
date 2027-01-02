@@ -198,9 +198,9 @@ def setting(
     has no default, so it has to be given. ``make`` is a function that makes one.
 
     - ``doc`` is what ``--help`` and the schema say. ``env`` and ``arg`` state other
-      names, ``arg=1`` is the first word that the app is started with, and ``False``
-      there or for ``file`` says that it can't be set that way. With all three, code
-      does.
+      names, and ``arg="-f --file"`` has a short one too. ``arg=1`` is the first word
+      that the app is started with, and ``False`` there or for ``file`` says that it
+      can't be set that way. With all three, code does.
     - ``read`` is called with a text from any of them and gives the value: a function of
       your own, or ``file``, for what is in a file. ``ge``, ``gt``, ``le``, ``lt``,
       ``multiple_of``, ``min_length``, ``max_length`` and ``pattern`` are limits.
@@ -259,7 +259,15 @@ def only_of_a_class(
         )
 
 
-_FLAG = re.compile(r"--[^-\s=][^\s=]*")
+_FLAG = re.compile(r"(?:(-[^-\s=\d]) )?(--[^-\s=][^\s=]*)")
+
+
+def flags_of(arg: str) -> tuple[str | None, str]:
+    """The two ways to write the flag in ``arg``: with one letter, if it has that, and
+    with its name."""
+    found = _FLAG.fullmatch(arg)
+    assert found is not None
+    return found[1], found[2]
 
 
 def check_how(whose: str, how: Mapping[str, Any]) -> None:
@@ -279,10 +287,10 @@ def check_how(whose: str, how: Mapping[str, Any]) -> None:
         number = type(arg) is int and arg > 0
         if not number and not (isinstance(arg, str) and _FLAG.fullmatch(arg)):
             raise TypeError(
-                f"{whose}: arg={arg!r} is neither a flag, such as '--host', nor the "
-                "number of a word, where the first is 1"
+                f"{whose}: arg={arg!r} is neither a flag, such as '--host' or "
+                "'-H --host', nor the number of a word, where the first is 1"
             )
-        if arg in ("--help", "--version"):  # which every app has
+        if not number and flags_of(str(arg))[1] in ("--help", "--version"):
             raise ValueError(
                 f"{whose}: the flag {arg} is the app's own: state another with arg="
             )

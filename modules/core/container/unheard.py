@@ -19,6 +19,7 @@ from ..registry.inputs import Arguments, Input, flag_of, inputs_of, written
 from ..registry.running import Command
 from ..registry.symbols import Label
 from ..settings.declared import Declared
+from .settings import written_of
 
 if TYPE_CHECKING:
     from .container import Container
@@ -91,7 +92,7 @@ def _known(container: Container) -> set[str] | None:
             except KubedError:  # for whoever asks for it there
                 continue
             for one in parts:
-                known |= set(written(one.arg, one.kind)) if one.arg else set()
+                known |= set(written_of(one))
         elif hasattr(each, "owner"):
             known |= _flags(inputs_of(each.made))
     return known

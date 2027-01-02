@@ -20,7 +20,7 @@ from kubed.config import Config, Field, Key
 from kubed.config.sections.field import Reader, _AsItIs
 
 from ..errors import Miswired
-from .definition import LIMITS, UNSAID
+from .definition import LIMITS, UNSAID, flags_of
 from .fields import (
     Changes,
     Path,
@@ -70,6 +70,8 @@ def _field(
     if isinstance(read, File):
         read = read.for_a(kind)
     field: dict[str, Any] = {k: how[k] for k in _ALIKE if k in how}
+    if isinstance(arg := field.get("arg"), str):
+        field["arg"] = flags_of(arg)[1]  # a short one is for the line alone
     if how.get("sensitive") and not is_secret(Said(kind, {})):
         field.setdefault("references", True)
     marks: list[Any] = [Reader(read)] if read else []

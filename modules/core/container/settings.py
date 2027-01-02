@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ..errors import Missing, Miswired, TooLate
 from ..registry.given import AppArguments
-from ..registry.inputs import Arguments, Input, Owned, written
+from ..registry.inputs import Arguments, Input, Owned
 from ..registry.registry import Classifier
 from ..registry.symbols import asked_of, label_of, name_of, need_of, type_of
 from ..settings.declared import (
@@ -267,7 +267,7 @@ class Settings:
         there = self.there()
         for each in one.inputs:
             self._one_owner(f"env var {each.env}", there.envs.get(each.env or "", {}))
-            for flag in written(each.arg, each.kind) if each.arg else ():
+            for flag in written_of(each):
                 self._one_owner(f"flag {flag}", there.flags.get(flag, {}))
             if each.word is not None:
                 self._one_owner(f"word {each.word}", there.words.get(each.word, {}))
@@ -455,9 +455,15 @@ _FILE = Owned(
 def _input(one: Part) -> Input:
     """``one`` as ``--help`` shows it. None is required of a command: it may come from
     the file, or not be needed at all."""
-    flags, doc = (one.arg,) if one.arg else (), " ".join((one.doc or "").split())
+    flags = tuple(each for each in (one.short, one.arg) if each)
+    doc = " ".join((one.doc or "").split())
     name = one.path if flags else one.path.replace(".", "_")
     return Input(name, one.type, flags, one.env, one.default, doc=doc)
+
+
+def written_of(one: Part) -> tuple[str, ...]:
+    """Every way to write its flag."""
+    return Owned(_input(one), one.kind, "").written if one.arg else ()
 
 
 def _was_read(what: str, flag: str) -> TooLate:

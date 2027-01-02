@@ -13,6 +13,8 @@ All notable changes to `kubed-core` are listed here, in the format of
 
 ### Added
 
+- Need a command by the name of a parameter: `async def on_end(stop: Command)`, in a hook, an endpoint or another command, and `await stop()` runs it with its hooks.
+- Give a setting's flag a short form: `setting("file", dict, default={}, read=file, arg="-f --file")`, and then `app apply -f -`.
 - Keep things of a type of your library's own, such as endpoints or tools, with `record(thing, label, function)`. They count, are replaced, removed and moved as anything else, and `container.records(Tool)` lists them, each with its label as it is now and whether it is the app's.
 - Learn who asks by needing a `Principal`, in an endpoint, a tool, a command or a worker. It is the anonymous admin wherever nobody is checked. `with acting_as(Principal("oidc", "ann", roles={"editor"})):` says who it is in a test.
 - Say who may ask for a function with `@requires("editor")`, `@requires(admin=True)` or `@public`, before or after `@api.get` and `@mcp.tool`, on a method or on a whole class. Whoever serves it checks that.
@@ -112,6 +114,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 
 ### Fixed
 
+- A hook on a command with several names, `@command("serve", "up")`, is called whichever of them it is run by. It was for the one name alone, in silence. `--help` has them in one line.
 - An app that is collected while another event loop runs, as in an `async` test, leaves no warning of Python's.
 - A command's input can be marked in the place of its default, `number: int = Field(arg="number")`, as with FastAPI and Typer. It was taken for code alone, and a word on the line for a mistake.
 - A value that only an env var sets is no longer in the usage line of `--help`.
