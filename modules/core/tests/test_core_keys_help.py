@@ -28,7 +28,7 @@ class Tenant:
     def __init__(self, name: Annotated[str, Field(arg="--tenant")] = "main"): ...
 @command
 def idle(): SEEN.append("ran")
-@before()
+@hook("command:*:before")
 def told(needed: Setting[int]): SEEN.append("hook")
 @commands
 class Service:

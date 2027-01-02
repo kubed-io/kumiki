@@ -35,7 +35,7 @@ curl http://127.0.0.1:8000/hello/bob
 `serve` runs [FastAPI](https://fastapi.tiangolo.com/)'s own app on [uvicorn](https://uvicorn.dev/), until it is told
 to stop, and then finishes what it had begun. The container fills in `greeter`, and the rest comes from the request.
 `/health`, `/started` and `/ready` are there for the
-[probes of Kubernetes](https://kubernetes.io/docs/concepts/workloads/pods/probes/), and `@hook(Ready)` adds a check.
+[probes of Kubernetes](https://kubernetes.io/docs/concepts/workloads/pods/probes/), and `@hook("health:ready")` adds a check.
 With `AUTH_TOKEN` set, only whoever sends that token gets in, and `@public` opens an endpoint to everybody.
 `kubed-http[oidc]` lets people in who signed in with your issuer of
 [OpenID Connect](https://openid.net/developers/how-connect-works/).

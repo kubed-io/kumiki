@@ -1,29 +1,30 @@
-"""``remove(Hook, "connect")``: an app doesn't want a hook that a module brings."""
+"""``remove(Hook, "command:start:before:connect")``: an app doesn't want a hook that a module brings."""
 
 from __future__ import annotations
 
 import pytest
 
-from kubed.core import App, Hook, KubedError
+from kubed.core import App, Hook, Hooks
 
 pytestmark = pytest.mark.unit
 
 MODULE = """
-from kubed.core import KubedModule, after, before, command
+from kubed.core import KubedModule, command, hook
 SEEN = []
-@before("start", "other")
+@hook("command:start:before")
+@hook("command:other:before")
 def connect(): SEEN.append("connects")
-@after("start")
+@hook("command:start:after")
 def goodbye(): SEEN.append("says goodbye")
 def no_hook(): ...
 class RabbitModule(KubedModule):
-    @before("start")
+    @hook("command:start:before")
     def warm(self): SEEN.append("warms")
 """
 SOURCE = """
 import rabbits
 from rabbits import RabbitModule, SEEN
-from kubed.core import App, Container, Hook, KubedModule, before, command, remove
+from kubed.core import App, Container, Hook, KubedModule, command, hook, remove
 @command
 def start(): SEEN.append("start")
 @command
@@ -48,12 +49,20 @@ def started(written):
     ("more", "left"),
     [
         ("", ["connects", "warms", "start", "says goodbye"]),
-        ('remove(Hook, "connect")', ["warms", "start", "says goodbye"]),
-        ('remove(Hook, "RabbitModule.warm")', ["connects", "start", "says goodbye"]),
         (
-            'remove(Hook, "connect")\nremove(Hook, "rabbits.goodbye")',
+            'remove(Hook, "command:start:before:connect")',
+            ["warms", "start", "says goodbye"],
+        ),
+        (
+            'remove(Hook, "command:start:before:warm")',
+            ["connects", "start", "says goodbye"],
+        ),
+        (
+            'remove(Hook, "*:connect")\n'
+            'remove(Hook, "command:start:after:rabbits.goodbye")',
             ["warms", "start"],
         ),
+        ('remove(Hook, "command:start:*")', ["start"]),
     ],
 )
 def test_that_one_is_not_called_any_more(started, more, left):
@@ -62,18 +71,18 @@ def test_that_one_is_not_called_any_more(started, more, left):
     assert seen == left
 
 
-def test_at_no_command_that_it_was_for(started):
-    app, seen = started('remove(Hook, "connect")')
+def test_only_where_it_is_said(started):
+    app, seen = started('remove(Hook, "command:start:before:connect")')
     app.run("other")
-    assert seen == ["other"]
+    assert seen == ["connects", "other"]
 
 
 def test_in_a_command_it_is_for_this_app_alone(started):
     app, seen = started("""
 @command
 def quiet(container: Container):
-    container.remove(Hook, "connect")
-    container.remove(Hook, "warm")
+    container.remove(Hook, "command:start:before:connect")
+    container.remove(Hook, "command:start:before:warm")
 """)
     app.run("quiet")
     app.run("start")
@@ -87,7 +96,7 @@ def quiet(container: Container):
 
 def test_a_module_removes_what_another_brings_and_nothing_of_the_apps(written, started):
     app, seen = started("""
-@before("start")
+@hook("command:start:before")
 def mine(): SEEN.append("mine")
 """)
     carrots = written.load(
@@ -96,9 +105,9 @@ def mine(): SEEN.append("mine")
 from kubed.core import Hook, KubedModule, remove
 class CarrotModule(KubedModule):
     def on_load(self):
-        self.container.remove(Hook, "connect")
-        self.container.remove(Hook, "mine")
-remove(Hook, "goodbye")
+        self.container.remove(Hook, "command:start:before:connect")
+        self.container.remove(Hook, "command:start:before:mine")
+remove(Hook, "command:start:after:goodbye")
 """,
     )
     app.load(carrots.CarrotModule)
@@ -107,46 +116,57 @@ remove(Hook, "goodbye")
 
 
 def test_they_are_listed_and_two_of_one_name_are_told_apart(started):
-    more = "@before('start')\ndef connect(): SEEN.append('the app connects')\n"
+    more = "@hook('command:start:before')\ndef connect(): SEEN.append('the app connects')\n"
     app, seen = started(more)
-    names = [each for each in app.container.names(Hook) if "kubed" not in each]
-    assert names == [
-        "feed.main.connect",
-        "rabbits.RabbitModule.warm",
-        "rabbits.connect",
-        "rabbits.goodbye",
+    assert sorted(app.container.names(Hook, "command:start:*")) == [
+        "command:start:after:goodbye",
+        "command:start:before:connect",
+        "command:start:before:warm",
     ]
-    app.container.remove(Hook, "rabbits.connect")
+    found = app.container._now(Hooks, (), None).find("command:start:before")
+    assert [f"{each.file}.{each.name}" for each in found] == [
+        "rabbits.connect",
+        "rabbits.warm",
+        "feed.main.connect",
+    ]
+    app.container.remove(Hook, "command:start:before:rabbits.connect")
     app.run("start")
     assert seen == ["warms", "the app connects", "start", "says goodbye"]
 
 
 def test_at_the_top_of_a_file_the_apps_own_is_not_meant(started):
     app, seen = started("""
-@before("start")
+@hook("command:start:before")
 def connect(): SEEN.append("the app connects")
-remove(Hook, "connect")
+remove(Hook, "command:start:before:connect")
 """)
     app.run("start")
     assert seen == ["warms", "the app connects", "start", "says goodbye"]
 
 
-def test_one_name_in_two_modules_has_to_say_which(written, started):
-    app, _ = started("remove(Hook, 'connect')")
+@pytest.mark.parametrize(
+    ("name", "left"),
+    [("", ["connects", "carrots"]), ("carrots.", ["connects"]), ("*", [])],
+)
+def test_two_modules_with_one_name_are_not_in_each_others_way(
+    written, started, name, left
+):
+    """Both are called, and each can be removed alone."""
+    removes = f'remove(Hook, "command:start:before:{name}connect")\n' if name else ""
+    app, seen = started(removes)
     other = """
-from kubed.core import KubedModule, before
-@before("start")
-def connect(): ...
+from kubed.core import KubedModule, hook
+from rabbits import SEEN
+@hook("command:start:before")
+def connect(): SEEN.append("carrots")
 class CarrotModule(KubedModule): ...
 """
     app.load(written.load("carrots", other).CarrotModule)
-    with pytest.raises(
-        KubedError, match=r"carrots\.connect and rabbits\.connect: say which"
-    ):
-        app.run("start")
+    app.run("start")
+    assert sorted(seen) == sorted([*left, "warms", "start", "says goodbye"])
 
 
 def test_what_makes_no_sense_is_an_error(started):
     for line in ("remove(Hook)", "__import__('kubed.core').core.move(Hook, 'a', 'b')"):
-        with pytest.raises(TypeError, match="name of"):
+        with pytest.raises(TypeError, match=r"name of|where its name"):
             started(line)

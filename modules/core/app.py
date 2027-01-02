@@ -38,7 +38,6 @@ from typing import Any, TypeVar
 # What the core brings is there.
 from . import parsers, principal, references, serving  # noqa: F401
 from .container.container import Container
-from .container.moments import also
 from .container.plain import package_of
 from .errors import (
     Invalid,
@@ -59,8 +58,6 @@ from .registry.inputs import HELP, Arguments, is_flag, without_values
 from .registry.module import KubedModule
 from .registry.running import (
     Command,
-    CommandEnded,
-    CommandStarting,
     implied,
     name_in,
 )
@@ -69,12 +66,7 @@ from .usage import usage
 
 M = TypeVar("M", bound=KubedModule)
 
-__all__ = [
-    "App",
-    "CommandEnded",
-    "CommandStarting",
-    "Exit",
-]
+__all__ = ["App", "Exit"]
 
 log = logging.getLogger("kubed.core")
 
@@ -535,6 +527,21 @@ def _first_of(errors: list[BaseException]) -> BaseException:
     for error in others:
         also(error, first)
     return first
+
+
+def also(error: BaseException, first: BaseException) -> None:
+    """For an error that came after ``first``, which is raised. It isn't another one
+    when it only says the same. A bug is always said."""
+    if not (again := _said(error)) or not again <= _said(first):
+        log.error("another error, after the first", exc_info=error)
+
+
+def _said(error: BaseException) -> set[str]:
+    """What was foreseen and is in ``error``, or nothing when there is a bug in it."""
+    if isinstance(error, BaseExceptionGroup):
+        each = [_said(one) for one in error.exceptions]
+        return set().union(*each) if all(each) else set()
+    return {str(error)} if isinstance(error, KubedError) else set()
 
 
 def _dropped(runner: asyncio.Runner) -> None:

@@ -8,6 +8,7 @@ import sys
 import types
 import typing
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from typing import Annotated, Any, TypeVar
 
 T = TypeVar("T")
@@ -176,6 +177,17 @@ def label_of(symbol: Any) -> str | None:
         if isinstance(extra, Label):
             return extra.name
     return None
+
+
+def fits(asked: str | None, label: str | None, file: str = "") -> bool:
+    """Whether ``asked`` is for ``label``: it is the same, or a ``*`` in it stands for
+    the rest. Of two that have one name, the ``file`` before it says which, as in
+    ``order:placed:shop.mail``."""
+    if not asked or not label:
+        return False
+    at, _, name = label.rpartition(":")
+    both = label, f"{at}:{file}.{name}"
+    return asked in both or ("*" in asked and any(fnmatchcase(e, asked) for e in both))
 
 
 def name_of(key: Any) -> str:

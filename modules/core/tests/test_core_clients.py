@@ -33,8 +33,8 @@ from __future__ import annotations
 from typing import Annotated
 from broker_sdk import SEEN, Broker, Mail
 from kubed.core import (
-    Client, Command, Container, KubedModule, Label, Setting, before, client,
-    command, each, move, provide, remove, setting, wrap,
+    Client, Command, Container, KubedModule, Label, Setting, client, command, each,
+    hook, move, provide, remove, setting, wrap,
 )
 """
 PLUG = """
@@ -207,7 +207,7 @@ async def slow() -> dict:
     await asyncio.sleep(0.05)
     SEEN.append("slow")
     return {}
-@before("go")
+@hook("command:go:before")
 async def connect_all(container: Container):
     names = await container.all_names(Client)
     await asyncio.gather(*(container.get(Client, name) for name in names))

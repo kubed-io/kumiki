@@ -9,13 +9,13 @@ import inspect
 from collections.abc import Awaitable, Callable, Iterable
 from contextlib import nullcontext
 from dataclasses import dataclass
-from typing import Annotated, Any, ClassVar, TypeVar, overload
+from typing import Annotated, Any, TypeVar, overload
 
 from ..errors import Missing, Miswired
 from ..run import Run
 from . import records, registry
 from .annotations import _parameters, kit_of
-from .hooks import check_called_once, hooked
+from .hooks import check_called_once
 from .inputs import Arguments, Input, input_of
 from .marks import MARKS, Mark, is_static, mark, marked, own_names
 from .symbols import TRANSIENT, Label, label_of, name_of, need_of, place_of, symbol_of
@@ -23,40 +23,33 @@ from .traits import TRAIT, check_trait, is_trait, lent, trait_of
 
 T = TypeVar("T", bound=Callable[..., Any])
 C = TypeVar("C")
-F = TypeVar("F")
 
 
-@dataclass(frozen=True)
-class CommandStarting:
-    """A command is about to run, and nothing that it needs is built. When a hook fails,
-    it doesn't run."""
-
-    command: str
-
-
-@dataclass(frozen=True)
-class CommandEnded:
-    """A command has run. ``error`` is why it failed, and a ``CancelledError`` when it
-    was told to stop, as by a signal, and didn't return by itself."""
-
-    to_the_last: ClassVar[bool] = True
+@dataclass
+class Call:
+    """What goes into a command, which a hook before it can change: in ``given`` is what
+    it was called with and what it takes from the line, by name."""
 
     command: str
-    error: BaseException | None = None
+    given: dict[str, Any]
 
 
 class Command:
     """Something to call: a function, a method, or an object with ``__call__``. Whoever
     gets one doesn't care which, and calls it. A parameter asks for one by its name:
 
-        @after("work")
-        async def on_end(stop: Command):   # the command stop, and end_it is end-it
+        @command
+        async def work(stop: Command):   # the command stop, and end_it is end-it
             await stop()
 
     What it is called with goes first. The rest is found: an input on the command line,
     in its env var or by its default, and a need in the container. The line is checked
-    before anything else, so a mistake in it opens nothing. Then the hooks before it are
-    called, and only then is what it needs built (RULE-77).
+    before anything else, so a mistake in it opens nothing.
+
+    It looks for the hooks ``command:<name>:before`` and hands them the ``Call``. Only
+    then is what it needs built (RULE-77), and it runs. ``command:<name>:after`` are
+    handed what it gave, and can give something else. The first error ends all that, and
+    comes out as it was raised. Each name that it has or had counts.
     """
 
     @staticmethod
@@ -87,21 +80,26 @@ class Command:
         self.doc = doc
 
     async def __call__(self, *args: Any, **given: Any) -> Any:
-        from ..container.moments import between
+        from ..serving.hooks import Hooks
 
         parameters = self._parameters()
         if len(args) > len(parameters):
             raise TypeError(f"{self.name} takes {len(parameters)} arguments")
         given = {**dict(zip([p.name for p in parameters], args, strict=False)), **given}
-        await self._check_line(parameters, given)
+        given |= await self._from_the_line(parameters, given)
         if self.stands_in:
             return await self._run(given)
-        return await between(
-            self._container,
-            lambda: self._run(given),
-            CommandStarting(self.name),
-            lambda error=None: CommandEnded(self.name, error),
-        )
+        box, run = self._container, self._container.values.get(Run)
+        hooks, names = await box.resolve(Hooks), names_of(box.meanings, self.name)
+        with run.ends(False) if run else nullcontext():
+            at = tuple(f"command:{each}:before" for each in names)
+            call = await hooks.run(at, Call(self.name, given))
+            if not isinstance(call, Call):
+                raise TypeError(f"a hook before {self.name} gave {call!r}, and no Call")
+            result = await self._run(call.given)
+        # When the app is told to stop while they run, that cuts none of them off.
+        with run.ends(True) if run else nullcontext():
+            return await hooks.run(tuple(f"command:{n}:after" for n in names), result)
 
     def _parameters(self) -> list[inspect.Parameter]:
         """Those that somebody fills: not the object that a method is called on."""
@@ -131,11 +129,11 @@ class Command:
             need_of(each.annotation)[0] is Arguments for each in self._parameters()
         )
 
-    async def _check_line(
+    async def _from_the_line(
         self, parameters: list[inspect.Parameter], given: dict[str, Any]
-    ) -> None:
-        """Reads all that it takes from the line, which keeps it for whoever is built,
-        and an error when some of it is wrong or something is left."""
+    ) -> dict[str, Any]:
+        """Its own of what is on the line, which keeps the rest for whoever is built.
+        An error when some of it is wrong or something is left."""
         from ..interfaces.config import ConfigService
 
         box = self._container
@@ -146,9 +144,11 @@ class Command:
         needs = [need_of(each.annotation)[0] for each in left]
         for who, inputs in box.meanings.takers(self._builds, needs):
             line.take(who, inputs)
-        line.take(self.name, [each for p in left if (each := input_of(p)) is not None])
+        own = [each for p in left if (each := input_of(p)) is not None]
+        found = line.take(self.name, own)
         if not self.reads_the_line:
             line.end(self.name)
+        return found
 
     async def _run(self, given: dict[str, Any]) -> Any:
         """What it gives. While one that isn't async runs, nothing else does, so a
@@ -211,15 +211,27 @@ def _methods(cls: type, prefixes: tuple[str, ...]) -> list[registry.Classifier]:
     ]
 
 
-def made_by(meanings: Any, name: str) -> Any:
-    """What the command ``name`` is made of by now, which is the same for each of its
-    names. None when there is no such command."""
-    symbol = Annotated[Command, Label(name)]
-    if name not in meanings.labels(Command) or symbol in meanings.overrides:
-        return None
-    meaning = meanings.of(symbol)
-    factory = meaning.recipe.factory if meaning and meaning.recipe else None
-    return getattr(factory, "__kubed_command__", None)
+def names_of(meanings: Any, name: str) -> tuple[str, ...]:
+    """Each name that the command ``name`` has by now, and each that it had before it
+    was moved and that nothing else has since. ``open-the-doors`` is the function
+    ``open_the_doors`` too."""
+
+    def found() -> tuple[str, ...]:
+        there = meanings.there_are(Command)[1].items()
+        tops = {label_of(s): max(traces, key=meanings._rank) for s, traces in there}
+
+        def made(label: Any) -> tuple[Any, Any]:
+            return tops[label].made.made, getattr(tops[label].made, "attribute", "")
+
+        if name not in tops:
+            return (name,)
+        its = [top for label, top in tops.items() if made(label) == made(name)]
+        had = {label_of(symbol) or "" for top in its for symbol in top.had}
+        names = {e for e in had if e not in tops or made(e) == made(name)}
+        also = {each.replace("-", "_") for each in names}
+        return tuple(sorted(names | (also - tops.keys())))
+
+    return meanings.kept((names_of, name), found)
 
 
 def implied(prefix: str) -> registry.Classifier:
@@ -231,7 +243,8 @@ def implied(prefix: str) -> registry.Classifier:
         labels = [each for each in box.names(Command) if each.startswith(f"{prefix} ")]
         # What the classes take for all of their commands can stand before the word.
         for owner in box.meanings.owners(Command, prefix):
-            line.read(prefix, box.meanings.flags_of(owner))
+            if box.meanings.builds(owner, owner):  # a module is there already
+                line.read(prefix, box.meanings.flags_of(owner))
         word = line.word()
         label = f"{prefix} {word}"
         if label not in labels:
@@ -344,8 +357,6 @@ class _Made(registry.Classifier):
         give.__annotations__ = {"container": registry.THE_CONTAINER}
         # The classes that are built when it is called, and what each is asked for by.
         give.__kubed_builds__ = ((owner, of),) if owner else ()  # type: ignore[attr-defined]
-        # Another name of the same command has the same here.
-        give.__kubed_command__ = (made, attribute)  # type: ignore[attr-defined]
         # What the container asks a factory: where it is from, and for whom it asks.
         give.__kubed_home__ = made.__module__  # type: ignore[attr-defined]
         give.__module__ = made.__module__
@@ -413,11 +424,6 @@ def command(*given: Any) -> Any:
         if not hasattr(inner, "__qualname__"):
             raise TypeError(f"@command is for a function or a class, not {inner!r}")
         outer = inner.__qualname__.rpartition(".")[0]
-        if outer.endswith("<locals>"):
-            raise TypeError(
-                f"{place_of(inner)} is defined inside a function, and @command is for "
-                "what a file or a class defines"
-            )
         names = names or (_plain(inner),)
         if outer and not inspect.isclass(inner):
             check_called_once(inner, "@command")
@@ -465,28 +471,17 @@ def commands(*given: Any) -> Any:
     return lambda cls: record(cls, given)
 
 
-def before(*commands: Any) -> Callable[[F], F]:
-    """Has a function, or a method, called before a command runs: ``@before("serve")``,
-    or by the function that is one, ``@before(serve)``. With none it is for every
-    command.
-
-    It is a hook on ``CommandStarting``, so its needs are filled. Nothing that the
-    command needs is built yet, and when this fails, the command doesn't run.
-    """
-    return hooked(CommandStarting, _names_of(commands, "@before"), "@before")
-
-
-def after(*commands: Any) -> Callable[[F], F]:
-    """Has a function, or a method, called after a command ran, as ``before`` does. It
-    is called when the command failed or was told to stop too: a parameter of the type
-    ``CommandEnded`` has the ``error``."""
-    return hooked(CommandEnded, _names_of(commands, "@after"), "@after")
-
-
 def name_in(meanings: Any, made: Any) -> str:
     """What the command that ``made`` is has for a name in one app, and of several the
-    first. ``made`` is what has ``@command``, as for ``before``."""
-    _names_of((made,), "app.run")  # or it is none anywhere
+    first. ``made`` is what has ``@command``."""
+    there = [c for c in list(registry.CLASSIFIERS) if isinstance(c, _Made)]
+    marks = getattr(getattr(made, "__func__", made), MARKS, ())
+    of_a_method = any(mark.kind is Command for mark in marks)
+    if not of_a_method and not any(c.is_made_of(made) for c in there):
+        raise TypeError(
+            f"{place_of(made)} is no command, so far: app.run takes the name of one, "
+            "or what has @command above it"
+        )
     for symbol, traces in meanings.there_are(Command)[1].items():
         if any(t.made.is_made_of(made) for t in traces if isinstance(t.made, _Made)):
             return label_of(symbol) or ""
@@ -494,23 +489,3 @@ def name_in(meanings: Any, made: Any) -> str:
         f"{place_of(made)} is no command of this app: its module isn't loaded, its "
         "class isn't in the container, or it was removed"
     )
-
-
-def _names_of(commands: tuple[Any, ...], said: str) -> frozenset[str] | None:
-    found: set[str] = set()
-    for each in commands:
-        if isinstance(each, str):
-            found.add(each)
-            continue
-        there = [c for c in list(registry.CLASSIFIERS) if isinstance(c, _Made)]
-        names = {label_of(c.given) or "" for c in there if c.is_made_of(each)}
-        if not names:  # a method, whose class may be in the container
-            marks = getattr(getattr(each, "__func__", each), MARKS, ())
-            names = {mark.label for mark in marks if mark.kind is Command}
-        if not names:
-            raise TypeError(
-                f"{place_of(each)} is no command, so far: {said} takes the name of "
-                "one, or what has @command above it"
-            )
-        found |= names
-    return frozenset(found) or None

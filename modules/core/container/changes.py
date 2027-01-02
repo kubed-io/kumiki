@@ -15,7 +15,7 @@ from ..registry import changes
 from ..registry.changes import Change
 from ..registry.module import BRINGING
 from ..registry.registry import Classifier, read_of
-from ..registry.symbols import Label, label_of, name_of, place_of, same, type_of
+from ..registry.symbols import Label, fits, label_of, name_of, place_of, same, type_of
 from .plain import is_candidate
 
 if TYPE_CHECKING:
@@ -32,10 +32,11 @@ class Step(NamedTuple):
     words: bool  # what a label's words begin goes with it, as a command's do
     taken: frozenset[Any] = frozenset()  # where it may not move anything
 
-    def of(self, symbol: Any) -> Any:
-        """What ``symbol`` is after it: another one, or None when it is removed."""
+    def of(self, symbol: Any, file: str = "") -> Any:
+        """What ``symbol``, which ``file`` registers, is after it: another one, or None
+        when it is removed."""
         new, old = self.change.new, label_of(self.change.old)
-        if symbol != self.change.old:
+        if symbol != self.change.old and not fits(old, label_of(symbol), file):
             label = label_of(symbol) or ""
             if not self.words or old is None or not label.startswith(f"{old} "):
                 return symbol
@@ -125,7 +126,7 @@ class Changes:
         for step in self.of(type_of(traced.symbol)):
             if not self._reaches(step, made.file):
                 continue
-            if (symbol := step.of(traced.symbol)) is None:
+            if (symbol := step.of(traced.symbol, made.file)) is None:
                 return traced._replace(gone=step)
             if symbol != traced.symbol:
                 traced = traced._replace(had=(*traced.had, symbol), moved=step)

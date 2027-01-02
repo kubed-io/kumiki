@@ -11,11 +11,19 @@ import logging
 from functools import partial
 from typing import TYPE_CHECKING, NamedTuple
 
-from kubed.core import Background, Container, KubedModule, Run, command, name_of
+from kubed.core import (
+    Background,
+    Container,
+    Hooks,
+    KubedModule,
+    Run,
+    command,
+    name_of,
+)
 from kubed.core.leaving import held
 from kubed.core.run import of_the_app
 
-from .interface import Draining, Server
+from .interface import Server
 
 if TYPE_CHECKING:
     from kubed.core.serving.says import Says
@@ -119,11 +127,17 @@ class ServerModule(KubedModule):
             await self.stop(server)
 
     async def _stop(self, one: Started) -> None:
+        """First it looks for the hooks ``server:draining``, while the server still
+        answers. They are for what has requests wait, which those can't finish by
+        themselves, and for the time until nobody sends any more. So they run side by
+        side, and the server is stopped when each has ended, well or not."""
         one.says.stopping()
         try:
             if one.life.running:
                 try:
-                    await self.container.tell(Draining())
+                    await (await self.container.get(Hooks)).all(
+                        "server:draining", one.server
+                    )
                 finally:
                     await one.server.stop()
         finally:

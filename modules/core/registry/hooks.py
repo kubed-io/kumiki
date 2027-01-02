@@ -1,103 +1,91 @@
-"""``@hook``: what is called when a moment is told.
-
-A moment is a class, defined by whoever tells it. A function is recorded here, for every
-container. A method is only marked, since it is called on an object, and the container
-finds it on those that it has built (RULE-42).
-"""
+"""``@hook``: what somebody may look for by a name, and call."""
 
 from __future__ import annotations
 
 import inspect
 import itertools
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
-from .registry import Recorded
-from .symbols import name_of
+from . import registry
+from .marks import own_names
+from .records import _OfMethod, record
+from .symbols import name_of, place_of
 
 T = TypeVar("T")
-Names = frozenset[str] | None
 
-MARK = "__kubed_hooks__"  # on a method: its moments, each with its number and commands
-
-_NUMBERS = itertools.count()  # within a file, the order that it is written in
+_NUMBERS = itertools.count()
 
 
-class Hook(Recorded):
-    """A function that is called at ``moment``, as it was written or put on a run.
+@dataclass(eq=False)
+class Hook:
+    """What ``@hook`` makes of a function. Its label in the container is where it is
+    looked for, and its own name after that: ``command:start:before:check_rabbit``. For
+    one container alone it goes in as anything does:
 
-    As the kind of a thing it has the function's name for its label, or a method's with
-    its class: ``remove(Hook, "connect")``, ``remove(Hook, "RabbitModule.connect")``."""
-
-    def __init__(
-        self,
-        moment: type,
-        function: Any,
-        names: Names = None,
-        when: Callable[[], bool] | None = None,
-    ) -> None:
-        super().__init__(function)
-        self.moment = moment
-        self.names = names
-        self.when = when
-        self.number = next(_NUMBERS)
-
-
-# Append-only, as CLASSIFIERS is.
-HOOKS: list[Hook] = []
-
-
-def hook(moment: type) -> Callable[[T], T]:
-    """Has a function, or a method, called whenever ``moment`` is told.
-
-    Its parameter of the type ``moment`` gets the moment itself, and its other needs are
-    filled as a factory's are. So a function has its needs built. A method is called
-    only on an object that is built already, and for a class that overrides it, what
-    overrides it is called.
+        container.provide(Annotated[Hook, Label("order:placed:mail")], Hook(mail))
     """
-    check_moment(moment, "@hook")
-    return hooked(moment, None, "@hook")
+
+    function: Callable[..., Any]
+    # Within a file, the order that it is written in.
+    number: int = field(default_factory=lambda: next(_NUMBERS), repr=False)
 
 
-def hooked(moment: type, names: Names, said: str) -> Callable[[T], T]:
-    """``@hook(moment)``, for the commands ``names`` alone when there are any."""
+def hook(*at: str, name: str | None = None) -> Callable[[T], T]:
+    """Has a function called by whoever looks for the name ``at``, which is given whole
+    or in its parts. A method is one when its class is in the container, and a class
+    when it has ``__call__``:
 
-    def record(made: T) -> T:
-        inner = made.__func__ if isinstance(made, (classmethod, staticmethod)) else made
-        check_called_once(inner, said)
-        outer = getattr(inner, "__qualname__", "").rpartition(".")[0]
-        if not hasattr(inner, "__qualname__") or outer.endswith("<locals>"):
-            raise TypeError(
-                f"{name_of(inner)} is defined inside a function, and {said} is for "
-                "what a file or a class defines: use container.hook(...) for it"
-            )
-        if outer:
-            marks = (*vars(inner).get(MARK, ()), (moment, next(_NUMBERS), names))
-            setattr(inner, MARK, marks)
+        @hook("command:start:before")            # before the command start
+        async def check_rabbit(rabbit: Rabbit): ...
+
+        @hook("command", "*", "after")           # after every command
+        def twice(result): return result * 2
+
+    No name means anything by itself: this is called because what runs commands looks
+    for it. ``Hooks`` is for an app that has something of its own to tell.
+
+    Its needs are filled. What is passed goes to the parameter that it fits by its type,
+    or else to the one that the container doesn't fill, if there is one. What it returns
+    takes the place of that, and ``None`` leaves it as it is.
+    """
+    if not at or not all(isinstance(each, str) and each for each in at):
+        raise TypeError(
+            "@hook takes the name that it is looked for by, as in "
+            '@hook("command:start:before")'
+        )
+    if name is not None and (not name or ":" in name):  # or nobody would find it
+        raise TypeError(f"a hook has a name without a colon, and not {name!r}")
+
+    def put(made: T) -> T:
+        its: Any = getattr(made, "__func__", made)
+        if of := inspect.isclass(its):
+            if "__call__" not in own_names(its):
+                raise TypeError(f"{place_of(its)} has no __call__, so it is no hook")
+            its = its.__call__
+        check_called_once(its, "@hook")
+        label = ":".join((*at, name or getattr(made, "__name__", its.__name__)))
+        if of:
+            call = _OfMethod(Hook(its), label, its, made, "__call__", made)  # type: ignore[arg-type]
+            registry.CLASSIFIERS.append(call)
         else:
-            HOOKS.append(Hook(moment, inner, names))
+            record(Hook(made), label, made)  # type: ignore[arg-type]
         return made
 
-    return record
-
-
-def called(function: Any) -> str:
-    """What a hook goes by, with the package or file that it is from."""
-    inner = getattr(function, "__func__", function)
-    return f"{inner.__module__}.{inner.__qualname__}"
-
-
-def check_moment(moment: Any, where: str) -> None:
-    if not inspect.isclass(moment):
-        raise TypeError(
-            f"{where} needs a moment, which is a class, and not {name_of(moment)}"
-        )
+    return put
 
 
 def check_called_once(function: Any, where: str) -> None:
-    """An error for what would be called and do nothing."""
+    """An error for what would be called and do nothing, or would stay for every app
+    each time that a function runs."""
     if inspect.isclass(function) or not callable(function):
         raise TypeError(f"{where} takes a function, not {name_of(function)}")
+    if name_of(function).rpartition(".")[0].endswith("<locals>"):
+        raise TypeError(
+            f"{place_of(function)} is defined inside a function, and {where} is for "
+            "what a file or a class defines"
+        )
     inner = inspect.unwrap(function)
     if inspect.isgeneratorfunction(inner) or inspect.isasyncgenfunction(inner):
         raise TypeError(

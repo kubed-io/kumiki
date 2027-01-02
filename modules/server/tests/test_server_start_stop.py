@@ -21,7 +21,7 @@ import asyncio, contextvars, logging, sys, time
 from typing import Annotated
 from kubed.core import *
 from kubed.core import App
-from kubed.server import Draining, Server, ServerModule, server
+from kubed.server import Server, ServerModule, server
 SEEN = []
 class Lines(Server):
     "Goes on in a task until it is told to stop."
@@ -40,7 +40,7 @@ class Mine(Lines):
     async def go(self): await asyncio.sleep(0.01); raise Unavailable("it is gone")
 """
 SOON = """
-@before("serve")
+@hook("command:serve:before")
 async def soon(run: Run): asyncio.get_running_loop().call_later(0.03, run.stop)
 """
 
@@ -126,9 +126,9 @@ def test_it_is_drained_before_it_is_stopped_and_the_hooks_after_run_last(make):
         MINE,
         SOON,
         """
-        @hook(Draining)
+        @hook("server:draining")
         async def drain(checks: Checks): SEEN.append(await checks.ready())
-        @after("serve")
+        @hook("command:serve:after")
         def last(): SEEN.append("after")
         """,
     )
@@ -265,7 +265,7 @@ def test_an_error_of_its_stop_comes_out_of_that(make, name):
 
 def test_a_hook_that_fails_while_it_drains_keeps_it_from_nothing(make):
     app, module = make(
-        MINE, '@hook(Draining)\ndef bad(): raise Unavailable("no more")\n'
+        MINE, '@hook("server:draining")\ndef bad(): raise Unavailable("no more")\n'
     )
     assert app.run("start") == 0
     with pytest.raises(Unavailable, match="no more"):
@@ -364,7 +364,7 @@ def test_the_line_is_that_of_a_command_of_the_apps_own(process):
 def test_it_is_named_beside_a_worker(process):
     source = MINE + "@worker\nasync def poll(): await asyncio.sleep(60)\n"
     main = """
-    @before("start")
+    @hook("command:start:before")
     async def begin(workers: Workers): await workers.start_all()
     app.run("start")
     """

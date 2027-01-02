@@ -18,7 +18,7 @@ from typing import Annotated, Any
 from .errors import SetupError
 from .interfaces.config import ConfigService
 from .registry.inputs import Arguments, Input
-from .registry.running import Command, made_by
+from .registry.running import Command, names_of
 from .registry.symbols import Label
 
 
@@ -90,7 +90,7 @@ def _once(container: Any, full: dict[str, str]) -> list[list[str]]:
     """The words, with the names of one command together."""
     found: dict[Any, list[str]] = {}
     for word, name in full.items():
-        found.setdefault(made_by(container.meanings, name) or word, []).append(word)
+        found.setdefault(names_of(container.meanings, name), []).append(word)
     return list(found.values())
 
 

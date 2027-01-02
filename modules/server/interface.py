@@ -6,8 +6,7 @@ import asyncio
 import inspect
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Annotated, Any, ClassVar, TypeVar, overload
+from typing import Annotated, Any, TypeVar, overload
 
 from kubed.core import Label, name_of, provide
 
@@ -35,15 +34,6 @@ class Server(ABC):
         It is for a class that can tell, such as one that keeps the task that it goes
         on in. Without it nobody hears of such an end."""
         await asyncio.Event().wait()
-
-
-@dataclass(frozen=True)
-class Draining:
-    """A server was told to stop, and it still answers. Once the hooks on this have run
-    it takes nothing new. So it is for what has requests wait, which they can't finish
-    by themselves, and for the time that it takes until nobody sends any more."""
-
-    last_first: ClassVar[bool] = True
 
 
 @overload

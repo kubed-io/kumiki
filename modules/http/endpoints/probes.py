@@ -70,8 +70,8 @@ def others(container: Container) -> bool:
 
 
 def give_way(app: FastAPI) -> None:
-    """Takes out each that a hook on ``Assembling`` put something else in the place of.
-    FastAPI would serve ours, which came first, and never say so."""
+    """Takes out each that a hook ``http:assembling`` put something else in the place
+    of. FastAPI would serve ours, which came first, and never say so."""
     from starlette.routing import Match, Mount
 
     routes = app.router.routes

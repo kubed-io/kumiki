@@ -13,8 +13,8 @@ MAIN = """
 from typing import Annotated
 from kubed.config import Field
 from kubed.core import (
-    App, Arguments, Command, CommandEnded, CommandStarting, Container, KubedError, Label,
-    KubedModule, Modules, after, before, command, commands, provide,
+    App, Arguments, Call, Command, Container, KubedError, KubedModule, Label,
+    Modules, command, commands, hook, provide,
 )
 SEEN = []
 NAME = Annotated[str, Field(arg="name")]
@@ -46,9 +46,9 @@ def make(written):
 
 def test_before_and_after_go_around_and_nothing_is_built_before_them(make):
     app, module = make("""
-@before("start")
+@hook("command:start:before")
 def one(): SEEN.append("before")
-@after("start")
+@hook("command:start:after")
 def two(): SEEN.append("after")
 """)
     app.run("start")
@@ -61,19 +61,18 @@ def two(): SEEN.append("after")
 @pytest.mark.parametrize(
     ("named", "called"),
     [
-        ('"start"', ["start"]),
-        ("start", ["start"]),
-        ('"start", tidy', ["start", "tidy"]),
-        ("", ["start", "tidy", "service delete", "service rm"]),
-        ("Service.delete", ["service delete", "service rm"]),
-        ('"service rm"', ["service delete", "service rm"]),  # one command, two names
-        ('"strat"', []),
+        (["start"], ["start"]),
+        (["start", "tidy"], ["start", "tidy"]),
+        (["*"], ["start", "tidy", "service delete", "service rm"]),
+        (["service *"], ["service delete", "service rm"]),
+        (["service rm"], ["service delete", "service rm"]),  # one command, two names
+        (["strat"], []),
     ],
 )
 def test_which_command_it_is_for(make, named, called):
+    hooks = "".join(f'@hook("command:{each}:before")\n' for each in named)
     app, module = make(f"""
-@before({named})
-def told(at: CommandStarting): SEEN.append(at)
+{hooks}def told(at: Call): SEEN.append(at)
 """)
     for line in ("start", "tidy", "service delete a", "service rm a"):
         app.run(*line.split())
@@ -86,9 +85,9 @@ def told(at: CommandStarting): SEEN.append(at)
 )
 def test_a_mistake_in_the_line_calls_and_builds_nothing(make, line):
     app, module = make("""
-@before()
+@hook("command:*:before")
 def one(): SEEN.append("before")
-@after()
+@hook("command:*:after")
 def two(): SEEN.append("after")
 """)
     with pytest.raises((Invalid, Missing)):
@@ -96,29 +95,28 @@ def two(): SEEN.append("after")
     assert module.SEEN == []
 
 
-def test_after_is_told_why_it_failed(make):
+def test_after_is_not_called_when_it_failed(make):
     app, module = make("""
 @command
 def broken(): raise KubedError("no")
-@after(broken)
-def told(ended: CommandEnded): SEEN.append(str(ended.error))
+@hook("command:broken:after")
+def told(): SEEN.append("after")
 """)
     with pytest.raises(KubedError, match="no"):
         app.run("broken")
-    assert module.SEEN == ["no"]
+    assert module.SEEN == []
 
 
 def test_when_the_one_before_fails_it_does_not_run(make):
     app, module = make("""
-@before("start")
+@hook("command:start:before")
 def guard(): raise KubedError("not today")
-@after("start")
-def told(ended: CommandEnded): SEEN.append(str(known(ended.error)[0]))
-from kubed.core import known
+@hook("command:start:after")
+def told(): SEEN.append("after")
 """)
     with pytest.raises(KubedError, match="not today"):
         app.run("start")
-    assert module.SEEN == ["not today"]
+    assert module.SEEN == []
 
 
 def test_an_app_makes_its_own_phases(make):
@@ -127,7 +125,7 @@ class Extra(KubedModule):
     def on_load(self): SEEN.append("loaded")
 @command
 def init(modules: Modules): modules.load(Extra)
-@before("init")
+@hook("command:init:before")
 def early(): SEEN.append("before init")
 """)
     assert app.run("init") == 0
@@ -144,7 +142,7 @@ class Brings(KubedModule):
     def tool(self) -> Tool: return Tool()
 @command
 def use(tool: Tool): SEEN.append(type(tool).__name__)
-@before(use)
+@hook("command:use:before")
 def bring(modules: Modules): modules.load(Brings)
 """)
     assert app.run("use") == 0
@@ -157,8 +155,8 @@ def test_a_command_that_another_one_calls_has_its_hooks(make):
 async def both(first: Annotated[Command, Label("tidy")], box: Container):
     await first()
     await (await box.get(Command, "service delete"))("web")
-@before()
-def told(at: CommandStarting): SEEN.append(at.command)
+@hook("command:*:before")
+def told(at: Call): SEEN.append(at.command)
 """)
     app.run("both")
     names = ["both", "tidy", "tidy", "service delete"]
@@ -168,10 +166,10 @@ def told(at: CommandStarting): SEEN.append(at.command)
 def test_the_methods_of_a_module_can_be_hooks(make):
     app, module = make("""
 class Watch(KubedModule):
-    @before("start")
+    @hook("command:start:before")
     def one(self): SEEN.append("before")
-    @after()
-    async def two(self, ended: CommandEnded): SEEN.append(ended.command)
+    @hook("command:*:after")
+    async def two(self): SEEN.append("after")
 """)
     app.run("start")
     assert "before" not in module.SEEN  # it isn't loaded
@@ -180,21 +178,19 @@ class Watch(KubedModule):
     app.run("start")
     app.run("tidy")
     assert [
-        *("before", "start", "start"),
-        *("tidy", "tidy"),
+        *("before", "start", "after"),
+        *("tidy", "after"),
     ] == module.SEEN
 
 
-def test_what_is_no_command_is_said_at_once(make):
-    with pytest.raises(TypeError, match=r"\bplain .* is no command"):
-        make("def plain(): ...\n@before(plain)\ndef told(): ...")
+def test_what_yields_is_said_at_once(make):
     with pytest.raises(TypeError, match="yields"):
-        make("@after('start')\ndef told(): yield")
+        make("@hook('command:start:after')\ndef told(): yield")
 
 
 def test_the_cores_own_command_has_them_too(make):
     app, module = make("""
-@before("schema")
+@hook("command:schema:before")
 def warm(db: Db): SEEN.append("warm")
 """)
     app.run("schema")

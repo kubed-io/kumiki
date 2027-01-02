@@ -47,20 +47,20 @@ def plugin(folder: str | os.PathLike[str], *, namespace: str | None = None) -> N
     name can't be in one app. The folder is read when the server is put together.
 
     One that only the config knows goes in by a hook: ``it.plugins.add(folder)`` at
-    ``mcp.Assembling``.
+    ``mcp:assembling``.
     """
     caller = sys._getframe(1)
     if caller.f_code.co_name != "<module>":
         # It would stay for every app in the process, each time the function runs.
         raise TypeError(
             f"plugin({os.fspath(folder)!r}) is for the top of a file, and it is in "
-            f"{caller.f_code.co_name}. In a hook on mcp.Assembling it is "
+            f"{caller.f_code.co_name}. In a hook mcp:assembling it is "
             "it.plugins.add(folder)"
         )
     if "://" in (written := os.fspath(folder)):
         raise ValueError(
-            f"{written} is no folder. What is fetched goes in by a hook on "
-            "mcp.Assembling: it.plugins.add(address), after it.plugins.add_loader(...)"
+            f"{written} is no folder. What is fetched goes in by a hook "
+            "mcp:assembling: it.plugins.add(address), after it.plugins.add_loader(...)"
         )
     there = Path(caller.f_globals.get("__file__") or "").absolute().parent
     found = there / written
@@ -97,7 +97,7 @@ def library(cls: C) -> C:
     The container makes it when a client first reads something of it, with what it
     needs, and ``Flows`` is a need like any other. An error that it raises is answered
     as one of a tool is. One that only the config knows goes in by a hook:
-    ``it.libraries.add(flows)`` at ``mcp.Assembling``.
+    ``it.libraries.add(flows)`` at ``mcp:assembling``.
     """
     from ..resources import Library, describe
 

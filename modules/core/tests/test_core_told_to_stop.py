@@ -18,7 +18,6 @@ import asyncio, os, signal, sys, threading, time
 from kubed.core import *
 from kubed.core import App
 def say(what): print(what, flush=True)
-def how(at): return type(at.error).__name__
 """
 MAIN = """
 app = App("acme", version="1")
@@ -61,13 +60,13 @@ def told(tmp_path):
 
 HOLDS = """
 @command
-async def hold():
-    say("up")
-    await asyncio.sleep(60)
+async def hold(run: Run):
+    async def up(): say("up"); await asyncio.sleep(60)
+    await run.hold(up)
 """
 HANGS = {
     "a hook before": """
-        @before("go")
+        @hook("command:go:before")
         async def first():
             say("up")
             try: await asyncio.sleep(60)
@@ -91,14 +90,14 @@ HANGS = {
     """,
     "a hook after": """
         @command
-        async def go(): say("up"); await asyncio.sleep(60)
-        @after(go)
+        async def go(run: Run): say("up"); await run.hold(asyncio.Event().wait)
+        @hook("command:go:after")
         async def last(): say("hangs"); await asyncio.sleep(60)
     """,
     "a hook after that isn't async": """
         @command
-        async def go(): say("up"); await asyncio.sleep(60)
-        @after(go)
+        async def go(run: Run): say("up"); await run.hold(asyncio.Event().wait)
+        @hook("command:go:after")
         def last(): say("hangs"); time.sleep(60)
     """,
     "what it finishes": """
@@ -149,37 +148,41 @@ def test_what_never_ends_goes_on_until_a_second_signal(told, where, second):
 
 def test_the_hooks_after_it_run_and_then_the_next_command(told):
     source = HOLDS + textwrap.dedent("""
-    @after(hold)
-    async def one(at: CommandEnded):
-        say(how(at))
+    @hook("command:hold:after")
+    async def one():
         async with asyncio.TaskGroup() as group:  # it isn't cancelled itself
             group.create_task(asyncio.sleep(0.1))
         say("one")
-    @after(hold)
+    @hook("command:hold:after")
     def two(): say("two")
     @command
     async def other(): await asyncio.sleep(0.05); say("other")
     """)
     said, code = told(source, "hold", up=signal.SIGTERM)
-    assert said == ["up", "CancelledError", "one", "two", "143"]
+    assert said == ["up", "one", "two", "0"]
     assert code == 0
     said, _ = told(source, "hold", "other", up=signal.SIGINT)
-    assert said == ["up", "CancelledError", "one", "two", "other", "0"]
+    assert said == ["up", "one", "two", "other", "0"]
+
+
+def test_one_that_holds_nothing_is_cut_off_and_no_hook_after_it_runs(told):
+    source = NEXT + '@hook("command:go:after")\ndef last(): say("last")\n'
+    assert told(source, "go", up=signal.SIGTERM) == (["up", "143"], 0)
 
 
 def test_a_signal_in_a_hook_before_lets_the_command_not_begin(told):
     source = """
-    @before("go")
+    @hook("command:go:before")
     async def first(): say("first"); await asyncio.sleep(60)
-    @before("go")
+    @hook("command:go:before")
     def second(): say("second")
     @command
     def go(): say("go")
-    @after(go)
-    async def last(at: CommandEnded): await asyncio.sleep(0.05); say(how(at))
+    @hook("command:go:after")
+    def last(): say("last")
     """
     said, _ = told(source, "go", first=signal.SIGTERM)
-    assert said == ["first", "CancelledError", "143"]
+    assert said == ["first", "143"]
 
 
 def test_a_signal_in_a_hook_after_cuts_nothing_off(told):
@@ -188,22 +191,21 @@ def test_a_signal_in_a_hook_after_cuts_nothing_off(told):
     def go(): ...
     @command
     def bad(): raise Unavailable("no")
-    @after()
+    @hook("command:*:after")
     async def one():
         say("one")
         await asyncio.sleep(0.3)
         say("whole")
-    @after()
-    async def two(at: CommandEnded): await asyncio.sleep(0.05); say(how(at))
+    @hook("command:*:after")
+    async def two(): await asyncio.sleep(0.05); say("two")
     """
     said, _ = told(source, "go", one=signal.SIGTERM)
-    assert said == ["one", "whole", "NoneType", "0"]
+    assert said == ["one", "whole", "two", "0"]
     main = """
     try: App("acme", version="1").run("bad")
     except Unavailable as error: say(error)
     """
-    said, _ = told(source, main=main, one=signal.SIGTERM)
-    assert said == ["one", "whole", "Unavailable", "no"]
+    assert told(source, main=main)[0] == ["no"]  # since it failed
 
 
 def test_what_a_hook_after_it_begins_can_be_told(told):
@@ -212,11 +214,11 @@ def test_what_a_hook_after_it_begins_can_be_told(told):
     def go(): ...
     @command
     async def hold(): say("up"); await asyncio.sleep(60)
-    @after(go)
+    @hook("command:go:after")
     async def one(hold: Command):
         try: await hold()
         except asyncio.CancelledError: say("told")
-    @after("waits")
+    @hook("command:waits:after")
     async def two(run: Run):
         await run.hold(up)
         say("held")
@@ -227,7 +229,7 @@ def test_what_a_hook_after_it_begins_can_be_told(told):
     assert told(source, "go", up=signal.SIGTERM)[0] == ["up", "told", "0"]
     assert told(source, "waits", up=signal.SIGTERM)[0][:2] == ["up", "held"]
     source += """
-    @after("short")
+    @hook("command:short:after")
     async def three(): say("three"); await asyncio.sleep(0.3); say("whole")
     @command
     def short(): ...
@@ -244,7 +246,7 @@ def test_a_stop_waits_for_no_hook_of_another_task(told):
     source = """
     @command
     def asked(): ...
-    @after(asked)
+    @hook("command:asked:after")
     async def slow():
         say("slow")
         try: await asyncio.sleep(60)
@@ -259,27 +261,24 @@ def test_a_stop_waits_for_no_hook_of_another_task(told):
 @pytest.mark.parametrize(
     ("command", "says"),
     [
-        ("def go(): say('up'); time.sleep(0.5)", ["CancelledError", "last", "143"]),
+        ("def go(): say('up'); time.sleep(0.5)", ["143"]),
         # It ends by itself before it can hear of it.
-        ("async def go(): say('up'); time.sleep(0.5)", ["NoneType", "last", "0"]),
-        (
-            "async def go(): say('up'); time.sleep(0.5); raise OSError",
-            ["OSError", "last"],
-        ),
+        ("async def go(): say('up'); time.sleep(0.5)", ["last", "0"]),
+        ("async def go(): say('up'); time.sleep(0.5); raise OSError", []),
     ],
 )
 def test_a_signal_while_the_command_holds_the_loop_up_cuts_no_hook(told, command, says):
     source = f"""
     @command
     {command}
-    @after(go)
-    async def last(at: CommandEnded):
-        say(how(at))
+    @hook("command:go:after")
+    async def last():
         await asyncio.sleep(0.1)
         say("last")
     """
     said, _ = told(source, "go", up=signal.SIGTERM)
     assert said[: 1 + len(says)] == ["up", *says]
+    assert ("last" in said) is ("last" in says)
 
 
 @pytest.mark.parametrize("runs", ["await asyncio.sleep(0)", "time.sleep(0)"])
@@ -301,13 +300,13 @@ def test_two_signals_at_the_same_moment_are_two(told, runs):
 
 def test_in_another_thread_code_tells_it_and_a_signal_is_somebody_elses(told):
     source = HOLDS + textwrap.dedent("""
-    @after(hold)
+    @hook("command:hold:after")
     async def last(): await asyncio.sleep(0.05); say("last")
     @command
     async def tells(run: Run):
         threading.Timer(0.1, run.stop).start()
-        await asyncio.sleep(60)
-    @after(tells)
+        await run.hold(asyncio.Event().wait)
+    @hook("command:tells:after")
     async def told(): await asyncio.sleep(0.05); say("told")
     """)
     main = """
@@ -326,17 +325,17 @@ def test_in_another_thread_code_tells_it_and_a_signal_is_somebody_elses(told):
     assert (said, code) == (["told", "up", "mine", "mine", "last"], 0)
 
 
-def test_a_round_that_is_cut_off_has_ended_too(told):
+def test_a_round_that_is_cut_off_calls_no_hook_after_it(told):
     source = """
     @worker
     async def waits(): say("up"); await asyncio.sleep(60)
-    @hook(RoundEnded)
-    async def ended(at: RoundEnded): await asyncio.sleep(0.05); say(how(at))
+    @hook("worker:*:after")
+    def ended(): say("ended")
     @command
     async def go(workers: Workers): await workers.run()
     """
     said, code = told(source, "go", up=signal.SIGTERM)
-    assert said == ["up", "CancelledError", "0"]
+    assert said == ["up", "0"]
     assert code == 0
 
 

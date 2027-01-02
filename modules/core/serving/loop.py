@@ -6,16 +6,14 @@ import asyncio
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
-from functools import partial
 from time import monotonic
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any
 
-from ..container.moments import between
 from ..errors import KubedError, Unavailable, known, level_of
 from ..interfaces.worker import Worker
 from ..registry.symbols import held_by
 from ..waiting import beside
+from .hooks import Hooks
 from .rounds import Rounds
 
 if TYPE_CHECKING:
@@ -26,28 +24,13 @@ log = logging.getLogger("kubed.core")
 _AFTER_A_FAILURE = 1.0  # seconds, for a worker that keeps no time of its own
 
 
-@dataclass(frozen=True)
-class RoundStarting:
-    """A worker is about to go round. When a hook fails, the round has failed."""
-
-    worker: str
-
-
-@dataclass(frozen=True)
-class RoundEnded:
-    """A worker has gone round. ``error`` is why it failed, and a ``CancelledError``
-    when the worker was told to stop while it waited."""
-
-    to_the_last: ClassVar[bool] = True
-
-    worker: str
-    error: BaseException | None = None
-
-
 class Loop(Worker):
     """Calls ``function`` round after round, with its needs filled for each. A round
     that fails is logged, and the next one comes. The needs are built on the event loop,
-    and only the function is called in a thread, when it isn't async."""
+    and only the function is called in a thread, when it isn't async.
+
+    It looks for the hooks ``worker:<name>:before`` and ``worker:<name>:after`` in each
+    round, and hands them its name. A round whose hook fails has failed."""
 
     def __init__(
         self,
@@ -95,11 +78,7 @@ class Loop(Worker):
         rounds, box = self._rounds, self._container
         seen: set[type] = set()  # errors foreseen since the last round that worked
         rounds.every = every or 0.0
-
-        def goes(kwargs: dict[str, Any]) -> Any:
-            return beside(
-                self._function, f"a round of the worker {self.name}", **kwargs
-            )
+        hooks, says = await box.resolve(Hooks), f"a round of the worker {self.name}"
 
         while not self._over.is_set():
             at, pause = monotonic(), 0.0
@@ -115,12 +94,9 @@ class Loop(Worker):
                         return
                     rounds.needs_met()
                     with self._waiting(not self._finishes):
-                        await between(
-                            box,
-                            partial(goes, kwargs),
-                            RoundStarting(self.name),
-                            lambda error=None: RoundEnded(self.name, error),
-                        )
+                        await hooks.run(f"worker:{self.name}:before", self.name)
+                        await beside(self._function, says, **kwargs)
+                        await hooks.run(f"worker:{self.name}:after", self.name)
                 if rounds.failed:
                     said = "%s works again, after %d rounds"
                     log.info(said, self.name, rounds.failed)
@@ -145,8 +121,7 @@ class Loop(Worker):
         every = self._every
         if callable(every):
             with self._waiting():
-                async with self._container.in_call():
-                    every = held_by(await self._container.call(every))
+                every = held_by(await self._container.call(every))
             if not isinstance(every, int | float) or not every > 0:
                 raise ValueError(
                     f"every of the worker {self.name} gave {every!r}, and not a number "

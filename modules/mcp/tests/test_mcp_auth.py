@@ -365,7 +365,7 @@ def test_public_on_a_method_that_is_both_is_for_the_endpoint(make, serving):
 def test_a_mark_that_fastmcp_wouldnt_hear_is_an_error(make, mark):
     app, _ = make(
         f"""
-        @hook(mcp.Assembling)
+        @hook("mcp:assembling")
         def more(it: mcp.Assembling):
             @{mark}
             def late() -> str: return "x"

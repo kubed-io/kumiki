@@ -19,7 +19,7 @@ import abc
 from dataclasses import dataclass
 from typing import Annotated, Protocol
 from kubed.config import Field
-from kubed.core import Host, after, command, commands, provide, trait_of, traits
+from kubed.core import Host, command, commands, hook, provide, trait_of, traits
 NAME = Annotated[str, Field(arg="name")]
 SEEN = []
 
@@ -258,7 +258,7 @@ def test_a_hook_of_a_trait_is_one_of_the_class(make, capsys):
     app, _ = make("""
 class Flushed:
     def __init__(self, of: Host[object]): ...
-    @after("thing go")
+    @hook("command:thing go:after")
     def flush(self): print("flushed")
 @commands
 @traits(Flushed)

@@ -11,12 +11,12 @@ from importlib.metadata import version
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .interface import Draining, Server, server
+    from .interface import Server, server
     from .module import ServerModule
 
 __version__ = version("kubed-server")
 
-__all__ = ["Draining", "Server", "ServerModule", "server"]
+__all__ = ["Server", "ServerModule", "server"]
 
 
 def __getattr__(name: str):

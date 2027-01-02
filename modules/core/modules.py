@@ -70,7 +70,7 @@ class Modules:
                 f"{place_of(cls)} loads what loads it again while it is made. That "
                 "belongs in on_load, when it is there"
             )
-        meanings, hooks = self.container.meanings, self.container.hooks
+        meanings = self.container.meanings
         token = BRINGING.set(cls)
         self._making.add(cls)
         try:
@@ -84,7 +84,6 @@ class Modules:
         except BaseException as error:
             self.loaded.pop(cls, None)
             meanings.forget(cls)
-            hooks.forget(cls)
             error.add_note(f"While loading {place_of(cls)}")
             raise
         finally:
@@ -139,5 +138,5 @@ def _check(cls: type[KubedModule]) -> None:
     if inspect.iscoroutinefunction(cls.on_load):
         raise Miswired(
             f"on_load of {place_of(cls)} is async, and nothing waits when a module is "
-            "loaded. A method with @before() can be"
+            "loaded. A method with @hook(...) can be"
         )

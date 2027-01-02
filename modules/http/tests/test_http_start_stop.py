@@ -19,7 +19,7 @@ from contextlib import asynccontextmanager
 from kubed.core import *
 from kubed.core import App, KubedError
 from kubed.http import Assembling, api
-from kubed.server import Draining, Server, ServerModule
+from kubed.server import Server, ServerModule
 PORT = os.environ["PORT"]
 def say(*what): print(*what, flush=True)
 def ask(path, **given):
@@ -43,7 +43,7 @@ async def stop_it(run: Run) -> int: run.stop(); return 3
 async def work(): await asyncio.to_thread(ask, "hi")
 @command
 async def nap(): await asyncio.sleep(0.3)
-@hook(Draining)
+@hook("server:draining")
 def draining(): say("draining")
 app = App("acme", version="1")
 def run(*words):
@@ -133,7 +133,7 @@ def test_a_port_that_is_taken_is_said_once_and_can_be_had_later(process, command
 
 
 LIFE = """
-@hook(Assembling)
+@hook("http:assembling")
 def put(http: Assembling):
     @asynccontextmanager
     async def life(app):
@@ -146,7 +146,7 @@ def put(http: Assembling):
 
 def test_a_signal_during_the_start(process):
     main = """
-    @hook(Assembling)
+    @hook("http:assembling")
     def soon(http: Assembling): signals(0.3)
     run("start")
     run("nap")
@@ -178,7 +178,7 @@ def test_who_waits_no_longer_for_the_start_leaves_nothing_of_it(process):
 
 def test_a_lifespan_that_fails_comes_out_of_start(process):
     said, _, err = process("""
-    @hook(Assembling)
+    @hook("http:assembling")
     def put(http: Assembling):
         @asynccontextmanager
         async def life(app): raise Unavailable("no db"); yield

@@ -24,8 +24,6 @@ What is registered on a container is that container's own and comes before all o
 
 What is kept for more than one asker, a singleton or a session, is built in a task of
 its own (RULE-38).
-
-``tell`` calls the hooks of a moment: ``hooks.py`` says which, and in what order.
 """
 
 from __future__ import annotations
@@ -49,11 +47,9 @@ from time import monotonic
 from typing import TYPE_CHECKING, Annotated, Any, TypeVar
 
 from ..errors import Missing, Miswired, known
-from ..leaving import uncancelled
 from ..registry import registry
 from ..registry.annotations import _parameters, is_kit, takes_the_rest
 from ..registry.changes import Change
-from ..registry.hooks import Hook, check_called_once, check_moment
 from ..registry.inputs import Arguments, input_of, inputs_of
 from ..registry.module import BRINGING
 from ..registry.registry import shared_and_yields, yields
@@ -64,6 +60,7 @@ from ..registry.symbols import (
     Label,
     Recipe,
     all_of,
+    fits,
     is_asked,
     label_of,
     name_of,
@@ -74,11 +71,9 @@ from ..registry.symbols import (
 )
 from ..registry.traits import has_trait, make, trait_of
 from ..run import of_the_app
-from ..waiting import never_awaited
 from .all import get_all, get_all_now, shortest, why_not_all
 from .changes import being_built
 from .each import NoSuchName, One, all_names, settings_of
-from .hooks import Found, Hooks
 from .meanings import Meaning, Meanings
 from .plain import may_be_missing
 from .strict import Strict
@@ -312,7 +307,6 @@ class Container(_Keeper):
         self.values = self.meanings.values
         self.overrides = self.meanings.overrides
         self.sessions: dict[tuple[Any, Any], _Session] = {}
-        self.hooks = Hooks(self.meanings)
         self.locks: dict[Any, threading.RLock] = {}  # build_now's, one for each key
         self.making: dict[Any, None] = {}  # what build_now calls a factory for
 
@@ -436,28 +430,31 @@ class Container(_Keeper):
             self.meanings.check(key, asker)
         return await self.resolve(key, (), asker)
 
-    def names(self, kind: Any) -> list[str]:
-        """The labels that there are of ``kind``. Loads and reads nothing, so those that
-        an ``@each`` lists aren't among them: ``all_names`` has those too."""
-        if kind is Hook:
-            return [*self.hooks.names(self._there())]
-        return self.meanings.labels(kind)
+    def names(self, kind: Any, pattern: str | None = None) -> list[str]:
+        """The labels that there are of ``kind``, or those that fit a ``pattern``, such
+        as ``start:*``. Loads and reads nothing, so those that an ``@each`` lists aren't
+        among them: ``all_names`` has those too."""
+        labels = self.meanings.labels(kind)
+        return [e for e in labels if pattern is None or fits(pattern, e)]
 
     async def all_names(self, kind: Any) -> list[str]:
         """The labels that there are of ``kind``, with those of every ``@each``, whose
         settings are read for it. None of what they are for is built."""
         return await all_names(self, kind)
 
-    async def get_all(self, kind: TypeForm[T]) -> dict[str, T]:
+    async def get_all(
+        self, kind: TypeForm[T], pattern: str | None = None
+    ) -> dict[str, T]:
         """All things of type ``kind`` by label, and the one without a label under
         ``""``. Each that nobody has asked for before is built, one after another, and
-        the first that fails ends it. Empty when there is none.
+        the first that fails ends it. Empty when there is none. With a ``pattern``, such
+        as ``start:*``, they are those whose label fits it.
 
         What ``get`` gives for the type and a label is what is here. So a class that
         ``@provide`` has under itself isn't among those of its interface. Whoever is
         run needs them all by ``redis: dict[str, Redis]``.
         """
-        return await get_all(self, kind)
+        return await get_all(self, kind, pattern=pattern)
 
     def records(self, kind: type[T], *, use: bool = False) -> list[Record[T]]:
         """Everything that a library recorded of its type ``kind``: each ``label`` as it
@@ -650,18 +647,14 @@ class Container(_Keeper):
         path,
         check=None,
         meaning: Meaning | None = None,
-        told: Any = None,
         given: Mapping[str, Any] | None = None,
         who: str = "",
     ) -> dict[str, Any]:
-        """``factory``'s needs, resolved; any other parameter must have a default. A
-        hook's own parameter gets ``told``, the moment. What is ``given`` by name is
-        nothing to resolve."""
+        """``factory``'s needs, resolved; any other parameter must have a default. What
+        is ``given`` by name is nothing to resolve."""
         kwargs = dict(given or {})
-        for name, wanted in self._asked(factory, meaning, told, kwargs):
-            if wanted is told and told is not None:
-                kwargs[name] = told
-            elif wanted is registry.THE_CONTAINER:
+        for name, wanted in self._asked(factory, meaning, kwargs):
+            if wanted is registry.THE_CONTAINER:
                 kwargs[name] = self
             elif wanted is None:
                 kwargs[name] = None
@@ -703,13 +696,11 @@ class Container(_Keeper):
         self,
         factory: Any,
         meaning: Meaning | None,
-        told: Any = None,
         given: Mapping[str, Any] | None = None,
     ) -> Iterator[tuple[str, Any]]:
         """The parameters of ``factory`` that are ours to fill, each with the symbol to
         fill it with, or None for one that may be ``None`` and that nothing fills. A
-        wrapper's own is with the meaning of the one below, and a hook's with what it is
-        ``told``."""
+        wrapper's own is with the meaning of the one below."""
         # A list: what is resolved is added to what is given.
         parameters = [p for p in _parameters(factory) if p.name not in (given or ())]
         below = meaning.below if meaning else None
@@ -729,9 +720,6 @@ class Container(_Keeper):
             if input_of(parameter) is not None:
                 continue  # it has a default, or this wouldn't be reached
             wanted, optional = need_of(parameter.annotation)
-            if told is not None and wanted is type(told):
-                yield parameter.name, told
-                continue
             if below and wanted == meaning.wraps:
                 yield parameter.name, below
                 continue
@@ -860,89 +848,19 @@ class Container(_Keeper):
 
     async def call(self, fn: Any, /, **given: Any) -> Any:
         """``fn`` called as a factory is: its registered-type parameters resolved, but
-        for what is ``given``."""
-        needs = await self._arguments(fn, (), self._refuse_session, given=given)
-        return await _made(fn, needs)
+        for what is ``given``. It is a part of the call that is open, and else has one
+        of its own."""
+        call = _CALL.get()
+        inside = call is not None and call.container is self
+        async with nullcontext() if inside else self.in_call():
+            check = None if inside else self._refuse_session
+            return await _made(fn, await self._arguments(fn, (), check, given=given))
 
     def _refuse_session(self, wanted: Any) -> None:
         if self.lifetime_of(wanted) == SESSION:  # no request, so no session value
             raise Missing(
                 f"{self._named(wanted)} is a {SESSION}: it resolves only inside a call"
             )
-
-    def hook(
-        self, moment: type, function: Any, *, when: Callable[[], bool] | None = None
-    ) -> None:
-        """Has ``function`` called at ``moment`` in this container alone, before what
-        ``@hook`` registers for all. With ``when`` it is there only while that is true,
-        so that whoever asks first whether there is a hook isn't told of one that has
-        nothing to do."""
-        check_moment(moment, "container.hook")
-        check_called_once(function, "container.hook")
-        never_awaited(when, "container.hook: when=")
-        self.hooks.add(Hook(moment, function, when=when), BRINGING.get())
-
-    async def tell(self, moment: Any) -> None:
-        """Calls every hook of ``moment``'s type, one after another, each with its needs
-        filled and ``moment`` among them.
-
-        First come this container's own, then the modules' and then the app's, and the
-        other way round for a moment whose class says ``last_first`` (RULE-41). A method
-        is called on what is built: whatever is kept here, and the transients of the
-        call that tells (RULE-42). All are called, and then the errors come as one
-        ``ExceptionGroup``, for whoever tells to decide what they mean (RULE-40).
-
-        When whoever tells is cancelled, that ends it. But for a moment whose class says
-        ``to_the_last`` it ends only the hook that runs, and the rest are still called.
-        """
-        errors: list[BaseException] = []
-        cut: asyncio.CancelledError | None = None
-        called: dict[tuple[int, str], Found] = {}
-        while found := self.hooks.next(moment, self._there(), called):
-            called[found.key] = found
-            task = asyncio.current_task()
-            cancels = task.cancelling() if task else 0
-            try:
-                await self._tell_one(found.function, moment)
-            except asyncio.CancelledError as error:
-                if task is None or task.cancelling() > cancels:
-                    # Whoever tells is cancelled, and not something in the hook.
-                    if not getattr(moment, "to_the_last", False):
-                        raise
-                    uncancelled()
-                    cut = error
-                    continue
-                cancelled = RuntimeError(f"{place_of(found.function)} was cancelled")
-                cancelled.__cause__ = error
-                errors.append(cancelled)
-            except GeneratorExit:
-                raise
-            except BaseException as error:  # noqa: BLE001 - the next is called all the same
-                error.add_note(f"In the hook {place_of(found.function)}")
-                errors.append(error)
-        if errors:
-            # It is an ExceptionGroup, unless something in it is no Exception.
-            raise BaseExceptionGroup(f"hooks of {name_of(type(moment))} failed", errors)
-        if cut is not None:
-            raise cut
-
-    async def _tell_one(self, function: Any, moment: Any) -> Any:
-        call = _CALL.get()
-        inside = call is not None and call.container is self
-        async with nullcontext() if inside else self.in_call():
-            check = None if inside else self._refuse_session
-            return await _made(
-                function, await self._arguments(function, (), check, told=moment)
-            )
-
-    def _there(self) -> list[Any]:
-        """All that is built, for its methods that are hooks."""
-        call = _CALL.get()
-        kept = [self.values, self.overrides, self.built]
-        kept += [session.built for session in self.sessions.values()]
-        if call is not None and call.container is self:
-            kept.append(call.built)
-        return [thing for things in kept for thing in things.values()]
 
     def needs_of(self, fn: Any) -> Needs:
         """The parameters of ``fn`` that this container fills, each with its symbol, for

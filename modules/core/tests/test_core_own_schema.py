@@ -45,9 +45,9 @@ def test_it_is_hooked_moved_and_removed(make, said):
     app, module = make(
         PAGE
         + """
-@before("schema")
+@hook("command:schema:before")
 def early(): SEEN.append("before")
-@after("schema")
+@hook("command:schema:after")
 def late(): SEEN.append("after")
 """
     )

@@ -2,7 +2,7 @@
 
 What asks is an edge: ``kubed.http`` has an endpoint for each. What is asked is the same
 whatever the edge is, so it is here: the workers that were started, the clients that are
-made, and the app's own checks, which are hooks on a moment.
+made, and the app's own checks, which are hooks that it looks for.
 """
 
 from __future__ import annotations
@@ -10,18 +10,16 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
-from functools import partial
 from typing import Any
 
 from ..container.container import Container
 from ..errors import KubedError, Unavailable, known, level_of
 from ..interfaces.worker import OfWorker
 from ..registry.registry import provide
-from ..registry.symbols import name_of
 from ..run import Run, of_the_app
 from .clients import Clients
 from .health import Health, all_answer
+from .hooks import Hooks
 from .workers import started
 
 log = logging.getLogger("kubed.core")
@@ -31,36 +29,7 @@ log = logging.getLogger("kubed.core")
 WITHIN = 0.8
 
 
-@dataclass(frozen=True)
-class Live:
-    """Somebody asks whether the app is alive. A hook that raises says that it isn't,
-    and then it is killed and started again. So it is for what only that can mend, and
-    never for something outside that is down."""
-
-
-@dataclass(frozen=True)
-class Started:
-    """Somebody asks whether the app has finished starting. A hook that raises says that
-    it hasn't. Once all is well, nobody asks again. Who doesn't start in time is killed,
-    so it is never for something outside that is down."""
-
-
-@dataclass(frozen=True)
-class Ready:
-    """Somebody asks whether the app can do its work now. A hook that raises, or returns
-    ``False``, says that it can't:
-
-        @hook(Ready)
-        async def has_room(disk: Disk):
-            if disk.free() < 1_000_000:
-                raise Unavailable("the disk is full")
-
-    What it needs is built for it, a client too. The workers that were started, and the
-    clients that are made, are asked anyway.
-    """
-
-
-_SAID = {Live: "alive", Started: "started", Ready: "ready"}
+_SAID = {"live": "alive", "started": "started", "ready": "ready"}
 
 
 @provide
@@ -73,36 +42,50 @@ class Checks:
             found = await checks.ready()
             ...
 
+    The app's own are hooks. One that raises, or returns ``False``, says that it isn't
+    well. What it needs is built for it, a client too:
+
+        @hook("health:ready")
+        async def has_room(disk: Disk):
+            if disk.free() < 1_000_000:
+                raise Unavailable("the disk is full")
+
+    ``health:ready`` is whether the app can do its work now. ``health:live`` is whether
+    it is alive, and if not it is killed and started again. So it is for what only that
+    can mend, and never for something outside that is down. Nor is ``health:started``,
+    whether it has finished starting: who doesn't in time is killed too, and once all is
+    well nobody asks again.
+
     All are asked at once, and one that doesn't answer ``within`` so many seconds isn't
     well. Whoever asks while the same is being asked gets the same answer.
     """
 
-    def __init__(self, container: Container, clients: Clients) -> None:
-        self._container, self._clients = container, clients
-        self._asking: dict[type, asyncio.Task[dict[str, bool]]] = {}
-        self._left: dict[type, dict[asyncio.Task[Health], str]] = {
-            moment: {} for moment in _SAID
+    def __init__(self, container: Container, clients: Clients, hooks: Hooks) -> None:
+        self._container, self._clients, self._hooks = container, clients, hooks
+        self._asking: dict[str, asyncio.Task[dict[str, bool]]] = {}
+        self._left: dict[str, dict[asyncio.Task[Health], str]] = {
+            what: {} for what in _SAID
         }
-        self._seen: dict[type, dict[str, set[type]]] = {}  # what the log has by now
+        self._seen: dict[str, dict[str, set[type]]] = {}  # what the log has by now
         self._started = False
 
     async def live(self, *, within: float = WITHIN) -> dict[str, bool]:
         """Nothing but the app's own checks: that this runs says the rest."""
-        return await self._shared(Live, within)
+        return await self._shared("live", within)
 
     async def started(self, *, within: float = WITHIN) -> dict[str, bool]:
         """Whether each worker that was started has been round once, well or not, and
-        the hooks on ``Started``, until all of it was so. After that it is empty.
+        the hooks ``health:started``, until all of it was so. After that it is empty.
         Nothing outside the app has a say: whoever asks may kill what doesn't start, and
         that mends none."""
-        return {} if self._started else await self._shared(Started, within)
+        return {} if self._started else await self._shared("started", within)
 
     async def ready(self, *, within: float = WITHIN) -> dict[str, bool]:
         """Each worker that was started and each client that is made, unless it was
-        stopped, and each hook on ``Ready``. An app that is told to stop isn't ready,
-        whatever they say."""
+        stopped, and each hook ``health:ready``. An app that is told to stop isn't
+        ready, whatever they say."""
         if not self._stopping:
-            found = await self._shared(Ready, within)
+            found = await self._shared("ready", within)
             if not self._stopping:
                 return found
         return {"stopping": False}
@@ -112,44 +95,37 @@ class Checks:
         run = self._container.values.get(Run)  # the one under way: this is for all
         return run is not None and run.told
 
-    async def _shared(self, moment: type, within: float) -> dict[str, bool]:
+    async def _shared(self, what: str, within: float) -> dict[str, bool]:
         """One that gives up doesn't end it for the others. It has nothing of whoever
         asked first, such as their trace or what was built for their request."""
-        asking = self._asking.get(moment)
+        asking = self._asking.get(what)
         if asking is None:
-            asking = asyncio.create_task(
-                self._ask(moment, within), context=of_the_app()
-            )
-            self._asking[moment] = asking
-            asking.add_done_callback(lambda _: self._asking.pop(moment, None))
+            asking = asyncio.create_task(self._ask(what, within), context=of_the_app())
+            self._asking[what] = asking
+            asking.add_done_callback(lambda _: self._asking.pop(what, None))
         await asyncio.wait([asking])
         return dict(asking.result())
 
-    async def _ask(self, moment: type, within: float) -> dict[str, bool]:
+    async def _ask(self, what: str, within: float) -> dict[str, bool]:
         wrong: dict[str, BaseException | None] = {}
-        asks = [all_answer(self._hooks(moment), within, self._left[moment])]
-        if moment is not Live:
+        own: dict[str, Callable[[], Any]] = {}
+        for each in self._hooks.find(f"health:{what}"):
+            own[_free(each.name, own)] = each
+        asks = [all_answer(own, within, self._left[what])]
+        if what != "live":
             for name, worker in started(self._container):
-                is_wrong = worker.wrong if moment is Ready else worker.not_yet
+                is_wrong = worker.wrong if what == "ready" else worker.not_yet
                 wrong[_free(f"worker {name}", wrong)] = is_wrong()
-        if moment is Ready:
+        if what == "ready":
             asks.append(self._of_clients(within))
         for answers in await asyncio.gather(*asks):
             for name, health in answers.items():
                 wrong[name] = health.error
-        self._log(moment, wrong)
+        self._log(what, wrong)
         found = {name: error is None for name, error in wrong.items()}
-        if moment is Started and all(found.values()):
+        if what == "started" and all(found.values()):
             self._started = True
         return found
-
-    def _hooks(self, moment: type) -> dict[str, Callable[[], Any]]:
-        box, told = self._container, moment()
-        asks: dict[str, Callable[[], Any]] = {}
-        for each in box.hooks.all(told, box._there()):
-            name = name_of(each.function).rpartition("<locals>.")[2]
-            asks[_free(name, asks)] = partial(box._tell_one, each.function, told)
-        return asks
 
     async def _of_clients(self, within: float) -> dict[str, Health]:
         found = {}
@@ -164,11 +140,11 @@ class Checks:
             found[f"client {name}"] = health
         return found
 
-    def _log(self, moment: type, wrong: dict[str, BaseException | None]) -> None:
+    def _log(self, what: str, wrong: dict[str, BaseException | None]) -> None:
         """Why something isn't well, each kind of error once until it is well. Not by
         its text, which can have a counter in it."""
-        before = self._seen.get(moment, {})
-        now = self._seen[moment] = {}
+        before = self._seen.get(what, {})
+        now = self._seen[what] = {}
         for name, error in wrong.items():
             seen = before.get(name, set())
             if error is None:
@@ -181,7 +157,7 @@ class Checks:
                 # That a round failed is in the log already, and so is that it began.
                 place = logging.INFO if isinstance(error, OfWorker) else logging.WARNING
                 levels = [level_of(each, place) for each in foreseen or [error]]
-                log.log(max(levels), "not %s: %s", _SAID[moment], name, exc_info=error)
+                log.log(max(levels), "not %s: %s", _SAID[what], name, exc_info=error)
             now[name] = seen | kinds
 
 

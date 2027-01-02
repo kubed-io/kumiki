@@ -61,11 +61,6 @@ def worker(function: Any = None, /, *, every: Any = None, finish: bool = True) -
 
             mark(function, Mark(Worker, inner.__name__, made))
             return function
-        if "." in getattr(function, "__qualname__", "."):
-            raise TypeError(
-                f"{place_of(function)} is defined inside a function, and @worker is "
-                "for what a file or a class defines"
-            )
         registry.CLASSIFIERS.append(_Made(function, function.__name__, every, finish))
         return function
 

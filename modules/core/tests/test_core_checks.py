@@ -14,14 +14,13 @@ from kubed.core import (
     Client,
     Clients,
     Container,
+    Hook,
     Label,
-    Live,
-    Ready,
     Run,
-    Started,
     Unavailable,
+    hook,
 )
-from kubed.core.registry import hooks
+from kubed.core.registry import registry
 from kubed.core.serving import rounds as rounds_file
 from kubed.core.serving.rounds import Late, NotYet, RoundFailed, Rounds
 
@@ -30,7 +29,7 @@ pytestmark = pytest.mark.unit
 
 @pytest.fixture(autouse=True)
 def registered(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(hooks, "HOOKS", list(hooks.HOOKS))
+    monkeypatch.setattr(registry, "CLASSIFIERS", list(registry.CLASSIFIERS))
 
 
 @pytest.fixture
@@ -259,20 +258,25 @@ async def test_a_client_that_can_not_be_ended_is_asked_once_until_it_has(box, wr
 # --- The app's own --------------------------------------------------------------------
 
 
+def check(box: Container, what: str, function, name: str = "") -> None:
+    at = Label(f"health:{what}:{name or function.__name__}")
+    box.provide(Annotated[Hook, at], Hook(function))
+
+
 async def test_a_check_has_its_needs_and_raises_or_returns_false(box, said):
     box.provide(list, room := [1])
     asked = []
 
-    async def has_room(room: list, moment: Ready):
-        asked.append(moment)
+    async def has_room(room: list):
+        asked.append(room)
         if not room:
             raise Unavailable("the disk is full")
 
-    box.hook(Ready, has_room)
-    box.hook(Ready, lambda: len(room) < 5)
+    check(box, "ready", has_room)
+    check(box, "ready", lambda: len(room) < 5)
     checks = await box.get(Checks)
     assert await checks.ready() == {"has_room": True, "<lambda>": True}
-    assert asked == [Ready()]
+    assert asked == [room]
     room.clear()
     assert await checks.ready() == {"has_room": False, "<lambda>": True}
     room.extend(range(9))
@@ -295,7 +299,7 @@ async def test_a_wrong_check_fails_alone_and_is_said_once(box, said, error):
         raise asyncio.CancelledError
 
     for each in (wrong, missing, cancelled, lambda: None):
-        box.hook(Live, each)
+        check(box, "live", each)
     checks = await box.get(Checks)
     for _ in range(3):
         assert list((await checks.live()).values()) == [False, False, False, True]
@@ -310,7 +314,7 @@ async def test_why_is_said_again_when_it_is_something_else(box, said):
         if (error := errors.pop(0)) is not None:
             raise error
 
-    box.hook(Ready, flaky)
+    check(box, "ready", flaky)
     checks = await box.get(Checks)
     while errors:
         await checks.ready()
@@ -322,8 +326,8 @@ async def test_one_that_hangs_costs_the_others_nothing(box):
     async def hangs():
         await asyncio.Event().wait()
 
-    box.hook(Ready, hangs)
-    box.hook(Ready, _fine)
+    check(box, "ready", hangs)
+    check(box, "ready", _fine)
     checks = await box.get(Checks)
     async with asyncio.timeout(1):
         found = await checks.ready(within=0.02)
@@ -344,8 +348,8 @@ async def test_one_that_can_not_be_ended_is_asked_once_until_it_has(box):
             except asyncio.CancelledError:
                 continue
 
-    box.hook(Ready, stubborn)
-    box.hook(Live, type("", (), {"stubborn": staticmethod(_fine)}).stubborn)
+    check(box, "ready", stubborn)
+    check(box, "live", _fine, "stubborn")
     checks = await box.get(Checks)
     for _ in range(4):
         assert await checks.ready(within=0.01) == {"stubborn": False}
@@ -358,11 +362,6 @@ async def test_one_that_can_not_be_ended_is_asked_once_until_it_has(box):
 async def test_a_check_of_another_moment_by_the_same_name_is_another(box):
     """Else one that hangs for /ready would have the app killed."""
 
-    def named(made):
-        made.__qualname__ = "disk"
-        return made
-
-    @named
     async def one():
         while True:
             try:
@@ -371,8 +370,8 @@ async def test_a_check_of_another_moment_by_the_same_name_is_another(box):
             except asyncio.CancelledError:
                 continue
 
-    box.hook(Ready, one)
-    box.hook(Live, named(lambda: None))
+    check(box, "ready", one, "disk")
+    check(box, "live", lambda: None, "disk")
     checks = await box.get(Checks)
     assert await checks.ready(within=0.01) == {"disk": False}
     assert await checks.live() == {"disk": True}
@@ -385,7 +384,7 @@ async def test_two_who_ask_at_once_share_it_and_one_may_give_up(box):
         asked.append(who.get())
         await asyncio.sleep(0.03)
 
-    box.hook(Ready, slow)
+    check(box, "ready", slow)
     checks = await box.get(Checks)
     who.set("the first")
     first = asyncio.create_task(checks.ready())
@@ -408,8 +407,8 @@ async def test_started_asks_its_own_hooks_until_they_were_well_once(box):
     def down():
         raise Unavailable("the router is away")
 
-    box.hook(Ready, down)  # which is no reason to start the app again
-    box.hook(Started, warm)
+    check(box, "ready", down)  # which is no reason to start the app again
+    check(box, "started", warm)
     checks = await box.get(Checks)
     assert await checks.started() == {"warm": False}
     there["warm"] = True
@@ -440,21 +439,20 @@ async def slow(checks: Checks, app: Run):
 
 async def test_one_that_is_told_to_stop_while_it_is_asked_is_not_ready(box):
     box.provide(Run, run := Run("acme"))
-    box.hook(Ready, run.stop)
+    check(box, "ready", run.stop)
     checks = await box.get(Checks)
     assert await checks.ready() == {"stopping": False}
 
 
-async def test_a_method_is_asked_once_its_object_is_there(box):
-    class Disk:
-        def check(self):
-            return False
-
-    Disk.check.__qualname__ = "Disk.check"
-    Disk.__qualname__ = "Disk"
-    hooks.hook(Ready)(Disk.check)
+async def test_a_method_is_asked_of_each_object_that_there_is(box):
     checks = await box.get(Checks)
     assert await checks.ready() == {}
     box.provide(Annotated[Disk, Label("a")], Disk())
     box.provide(Annotated[Disk, Label("b")], Disk())
-    assert await checks.ready() == {"Disk.check": False, "Disk.check 2": False}
+    assert await checks.ready() == {"check": False, "check 2": False}
+
+
+class Disk:
+    @hook("health:ready")
+    def check(self):
+        return False

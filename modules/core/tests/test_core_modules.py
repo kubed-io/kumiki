@@ -7,7 +7,15 @@ import importlib
 import pytest
 from entrypoint_dists import dist
 
-from kubed.core import App, Command, Container, KubedError, KubedModule, Modules
+from kubed.core import (
+    App,
+    Command,
+    Container,
+    Hooks,
+    KubedError,
+    KubedModule,
+    Modules,
+)
 from kubed.core.errors import BrokenExtension, Missing, Miswired
 
 pytestmark = pytest.mark.unit
@@ -24,14 +32,14 @@ class Extra: ...
 # A package with its module in module.py, two files, and a sub-module that it doesn't list.
 BROKER = {
     "broker.module": """
-        from kubed.core import KubedModule, after, before
+        from kubed.core import KubedModule, hook
         from test_core_modules import SEEN
         from . import client, orm, extra
         class Broker(KubedModule):
             def on_load(self): SEEN.append("on_load")
-            @before()
+            @hook("command:*:before")
             async def start(self): SEEN.append("starting")
-            @after("send")
+            @hook("command:send:after")
             def sent(self): SEEN.append("sent")
     """,
     "broker.client": """
@@ -60,7 +68,7 @@ BROKER = {
     """,
 }
 MAIN = """
-from kubed.core import App, Container, Modules, before, command
+from kubed.core import App, Container, Modules, command, hook
 from sdk import Client, Extra, Orm
 @command
 def idle(): return "idle"
@@ -140,9 +148,8 @@ async def test_two_apps_share_nothing_but_what_was_imported(make):
         await one.container.get(second.Own)
     three = App("three", file="acme.main", autoload=False)
     SEEN.clear()
-    from kubed.core import CommandStarting
-
-    await three.container.tell(CommandStarting("x"))  # and nobody else's hooks
+    hooks = await three.container.get(Hooks)
+    await hooks.run("command:x:before")  # and nobody else's hooks
     assert SEEN == []
 
 
@@ -150,7 +157,7 @@ async def test_two_apps_share_nothing_but_what_was_imported(make):
     "source",
     [
         """
-@before("send")
+@hook("command:send:before")
 async def choose(modules: Modules): modules.load("broker")
 """,
         """
@@ -229,7 +236,7 @@ def test_a_failed_load_takes_back_its_own_and_nothing_else(make, written):
         "plug",
         """
         from typing import Annotated
-        from kubed.core import CommandStarting, Label, KubedModule, Modules, before
+        from kubed.core import Hook, KubedModule, Label, Modules, hook
         from sdk import Extra
         from test_core_modules import SEEN
         class Bad(KubedModule):
@@ -238,9 +245,10 @@ def test_a_failed_load_takes_back_its_own_and_nothing_else(make, written):
                 self.container.provide(Annotated[Extra, Label("a")], "a")
                 self.container.provide(Annotated[Extra, Label("b")], "b")
                 self.container.set_default(Extra, "a")
-                self.container.hook(CommandStarting, told)
+                at = Label("command:*:before:told")
+                self.container.provide(Annotated[Hook, at], Hook(told))
                 raise ValueError("no")
-            @before()
+            @hook("command:*:before")
             def too(self): SEEN.append("bad")
         def told(): SEEN.append("bad")
         """,

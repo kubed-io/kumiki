@@ -18,20 +18,20 @@ class Flows:
     def flows(self): return type(self.db).__name__
 """
 TASKS = """
-from kubed.core import before, command
+from kubed.core import command, hook
 @command
 def migrate(): return "migrated"
-@before("migrate")
+@hook("command:migrate:before")
 def check(): print("checked")
 """
 BILLING = """
-from kubed.core import KubedModule, before, command, service
+from kubed.core import KubedModule, command, hook, service
 class Billing(KubedModule): ...
 @service
 class Invoices:
     @command
     def invoices(self): return "paid"
-@before()
+@hook("command:*:before")
 def count(): print("counted")
 """
 

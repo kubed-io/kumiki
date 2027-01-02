@@ -12,7 +12,7 @@ from .module import KubedModule
 from .records import record
 from .references import reference
 from .registry import Classifier, provide, wrap
-from .running import Command, after, before, command, commands
+from .running import Call, Command, command, commands
 from .service import service
 from .symbols import (
     SESSION,
@@ -33,6 +33,7 @@ __all__ = [
     "TRANSIENT",
     "AppArguments",
     "Arguments",
+    "Call",
     "Classifier",
     "Client",
     "Command",
@@ -41,8 +42,6 @@ __all__ = [
     "KubedModule",
     "Label",
     "Recipe",
-    "after",
-    "before",
     "client",
     "command",
     "commands",

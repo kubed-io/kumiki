@@ -19,18 +19,18 @@ class ServerModule(KubedModule):
 
 SOURCE = """
 from server_of import SEEN
-from kubed.core import Command, CommandEnded, after, before, command, move, remove
+from kubed.core import Command, command, hook, move, remove
 
-@before("up")
+@hook("command:up:before")
 def first(): SEEN.append("before up")
 
-@after("serve")
-def then(ended: CommandEnded): SEEN.append(f"after serve, as {ended.command}")
+@hook("command:serve:after")
+def then(): SEEN.append("after serve")
 
 @command("one", "two")
 def both(): SEEN.append("both")
 
-@after(both)
+@hook("command:one:after")
 def by_function(): SEEN.append("after both")
 
 @command
@@ -54,10 +54,10 @@ def shop(written):
 def test_a_hook_on_one_name_is_for_each(shop, name):
     app, seen = shop()
     app.run(name)
-    assert seen == ["before up", "serves", f"after serve, as {name}"]
+    assert seen == ["before up", "serves", "after serve"]
 
 
-def test_by_the_function_and_not_for_another_command(shop):
+def test_by_the_first_name_and_not_for_another_command(shop):
     app, seen = shop()
     for each in ("one", "two", "other"):
         app.run(each)
@@ -69,7 +69,7 @@ def test_a_name_that_the_app_gives_another_command_is_no_alias_any_more(shop):
     own = '@command("serve")\ndef own(): SEEN.append("own")\n'
     app, seen = shop(own)
     app.run("serve")
-    assert seen == ["own", "after serve, as serve"]
+    assert seen == ["own", "after serve"]
     seen.clear()
     app.run("up")
     assert seen == ["before up", "serves"]
@@ -85,7 +85,7 @@ def test_one_that_is_moved_is_still_one_of_its_names(shop):
     app, seen = shop('move(Command, "serve", "open")')
     for each in ("open", "up"):
         app.run(each)
-        assert seen == ["before up", "serves", f"after serve, as {each}"]
+        assert seen == ["before up", "serves", "after serve"]
         seen.clear()
 
 
@@ -101,16 +101,16 @@ def test_a_hook_goes_by_the_functions_name_too(shop, name):
     app, seen = shop(f"""
 @command
 def open_the_doors(): SEEN.append("open")
-@after({name!r})
+@hook("command:{name}:after")
 def last(): SEEN.append("last")
 move(Command, "serve", "by_hand")       # an underscore that somebody wrote stays
-@before("by_hand")
+@hook("command:by_hand:before")
 def early(): SEEN.append("early")
-@before("no_such")
+@hook("command:no_such:before")
 def never(): SEEN.append("never")
 """)
     app.run("open-the-doors")
     assert seen == ["open", "last"]
     seen.clear()
     app.run("by_hand")
-    assert seen == ["before up", "early", "serves", "after serve, as by_hand"]
+    assert seen == ["before up", "early", "serves", "after serve"]

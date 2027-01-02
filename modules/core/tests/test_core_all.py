@@ -426,7 +426,7 @@ def test_a_command_a_hook_and_a_worker_have_them(app, capsys):
 class Shape: ...
 @provide
 def round() -> Annotated[Shape, Label("round")]: return Shape()
-@before("go")
+@hook("command:go:before")
 def begin(shapes: dict[str, Shape]): SEEN.append(["hook", *shapes])
 @command
 async def go(shapes: dict[str, Shape], poll: Annotated[Worker, Label("poll")]):

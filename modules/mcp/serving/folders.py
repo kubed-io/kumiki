@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Any
 
 from kubed.core import Container, Setting, hook, provide
 from kubed.core.errors import Missing, Miswired
-from kubed.server import Draining
 
 from .records import McpLibrary, McpPlugin
 
@@ -38,10 +37,10 @@ else:
                     fresh.add(folder)
                 plugins.serve(fresh)
 
-            @before("serve")
+            @hook("command:serve:before")
             async def begin(server: Server, workers: Workers):
                 await workers.start("refresh")
-            @after("serve")
+            @hook("command:serve:after")
             async def finish(workers: Workers): await workers.stop("refresh")
 
         Requests read one set or the other, and the clients are told that there is
@@ -77,7 +76,7 @@ class Folders:
         if self._server is None:
             raise Missing(
                 "no MCP server is put together yet, so there is nothing to put a "
-                "plugin in: ask for this in a hook on mcp.Assembling, or after that, "
+                "plugin in: ask for this in a hook mcp:assembling, or after that, "
                 "as a command does that needs the Server first"
             )
         self._refuse_late()
@@ -145,7 +144,7 @@ class Folders:
                 content.plugins.on_serve = self._told.changed
         self._ready = True
 
-    @hook(Draining)
+    @hook("server:draining")
     def end_waits(self) -> None:
         if self._stop is not None:
             self._stop.record()
@@ -155,8 +154,8 @@ class Folders:
         if self._ready:
             raise Miswired(
                 "the MCP server was put together without plugins, and takes none "
-                "while it serves. Say that they come later, in a hook on "
-                "mcp.Assembling: it.plugins is enough"
+                "while it serves. Say that they come later, in a hook "
+                "mcp:assembling: it.plugins is enough"
             )
 
     def _tools(self) -> None:

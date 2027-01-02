@@ -239,7 +239,7 @@ class Gone(Around): ...
 @mcp.instructions
 def about() -> str: return "The module's."
 class Plug(KubedModule):
-    @hook(mcp.Assembling)
+    @hook("mcp:assembling")
     def more(self, it: mcp.Assembling):
         it.server.tool(lambda: "hi", name="plugs")
 """
@@ -270,7 +270,7 @@ def test_middlewares_instructions_and_the_moment(make, serving, written):
         async def no() -> str: return ""
         @mcp.instructions
         async def about(limit: Setting[int]) -> str: return f"At most {{limit}}."
-        @hook(mcp.Assembling)
+        @hook("mcp:assembling")
         def last(it: mcp.Assembling):
             SEEN.append(it.server.instructions)
             it.server.instructions += " Ask."
@@ -328,7 +328,7 @@ def test_who_puts_nothing_in_opens_no_port(make, written):
         from kubed import mcp
         from kubed.core import KubedModule, hook
         class Watch(KubedModule):
-            @hook(mcp.Assembling)
+            @hook("mcp:assembling")
             def watch(self, it: mcp.Assembling): ...
         """,
     )
@@ -371,7 +371,7 @@ def x(): ...
 class Counts: ...
 @mcp.instructions
 def about() -> str: ...
-@hook(mcp.Assembling)
+@hook("mcp:assembling")
 def more(it: mcp.Assembling): ...
 @command
 def idle(): ...

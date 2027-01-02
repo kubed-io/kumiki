@@ -16,7 +16,7 @@ from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocketDisconnect
 
-from kubed.core import Run, SetupError
+from kubed.core import Hooks, Run, SetupError
 from kubed.core.errors import level_of
 from kubed.core.principal import WHO
 from kubed.server import Server
@@ -55,7 +55,7 @@ async def made(
     await container.get(SignIn)  # what is wrong with it is said before anything else
     http = put_together(container, **about)
     had = _served_by(http.app)
-    await container.tell(http)
+    await (await container.get(Hooks)).run("http:assembling", http)
     if not (for_probes or others(container) or _served_by(http.app) != had):
         return None
     give_way(http.app)

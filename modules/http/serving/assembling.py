@@ -1,4 +1,4 @@
-"""``Assembling``: the moment when something can still be put in the app."""
+"""``Assembling``: an app while something can still be put in it."""
 
 from __future__ import annotations
 
@@ -11,10 +11,11 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class Assembling:
-    """The FastAPI app has every endpoint, and doesn't serve yet. What a hook puts in it
-    is served: a route, a middleware, or a handler for an error.
+    """What the hooks ``http:assembling`` are handed. The FastAPI app has every
+    endpoint, and doesn't serve yet. What they put in it is served: a route, a
+    middleware, or a handler for an error.
 
-        @hook(Assembling)
+        @hook("http:assembling")
         def pages(http: Assembling):
             http.app.mount("/pages", StaticFiles(directory="pages"))
 

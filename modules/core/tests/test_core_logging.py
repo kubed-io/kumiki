@@ -21,8 +21,8 @@ HEAD = """
 import logging
 from typing import Annotated
 from kubed.core import (
-    App, Field, KubedModule, Label, Logging, Run, Setting, Unavailable,
-    before, command, hold, provide, quiet, remove, setting, worker,
+    App, Field, KubedModule, Label, Logging, Run, Setting, Unavailable, command,
+    hold, hook, provide, quiet, remove, setting, worker,
 )
 log = logging.getLogger("acme.poll")
 """
@@ -381,7 +381,7 @@ def test_an_app_that_removes_it_has_python_as_it_is(said):
 
 def test_an_apps_hook_has_the_last_word(said):
     hook = """
-@before()
+@hook("command:*:before")
 def own():
     logging.getLogger().handlers[-1].setFormatter(logging.Formatter("mine %(message)s"))
 """

@@ -735,11 +735,11 @@ async def test_a_word_that_others_begin_with_is_one_thing(make, load):
 
 
 HOOKED = """
-from kubed.core import CommandEnded, CommandStarting, after, before
-@before({name!r})
-def {where}_first(told: CommandStarting): BUILT.append(("{where}", told.command))
-@after({name!r})
-def {where}_last(told: CommandEnded): BUILT.append(("{where}", told.command))
+from kubed.core import Call, hook
+@hook("command:{name}:before")
+def {where}_first(told: Call): BUILT.append(("{where}", told.command))
+@hook("command:{name}:after")
+def {where}_last(): BUILT.append(("{where}", "after"))
 """
 
 
@@ -756,14 +756,14 @@ def test_a_hook_is_for_a_command_by_either_name(make, sdk, own):
     )
     assert app.run("hello") == 0
     if own:  # and then the old name is the app's own command
-        assert sdk.BUILT == [("app", "hello")] * 2
+        assert sdk.BUILT == [("app", "hello"), ("app", "after")]
         assert app.run("hi") == 0
-        assert sdk.BUILT[2:] == [("plug", "hi")] * 2
+        assert sdk.BUILT[2:] == [("plug", "hi"), ("plug", "after")]
         return
-    told = [("plug", "hello"), ("app", "hello")]
-    assert [*told, *told] == sdk.BUILT
+    told = [(where, what) for what in ("hello", "after") for where in ("plug", "app")]
+    assert told == sdk.BUILT
     assert app.run("hi") == 0
-    assert [*told, *told] * 2 == sdk.BUILT
+    assert told * 2 == sdk.BUILT
 
 
 def test_a_hook_on_a_command_of_a_group_that_was_moved(make, sdk):
@@ -776,7 +776,7 @@ def test_a_hook_on_a_command_of_a_group_that_was_moved(make, sdk):
     assert app.run("aws", "find") == 0
     assert app.run("ecs", "find") == 0
     assert app.run("aws", "scale") == 0
-    assert sdk.BUILT == [("plug", "aws find")] * 4
+    assert sdk.BUILT == [("plug", "aws find"), ("plug", "after")] * 2
 
 
 def test_a_command_whose_class_was_removed(make, capsys):

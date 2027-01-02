@@ -121,7 +121,7 @@ def test_a_call_under_way_is_answered_when_it_stops(start, number):
 
 
 def test_what_takes_too_long_is_cut_off_before_anything_is_closed(start):
-    client = start("@after()\ndef close(db: Db): print('closed')")
+    client = start("@hook('command:*:after')\ndef close(db: Db): print('closed')")
     client.greet()
     client.call(2, seconds=60)
     client.send("ping", 3)
@@ -358,7 +358,7 @@ def test_what_fastmcp_logs_is_in_our_form_and_at_our_level(start, words, lines):
 # --- Which server ---------------------------------------------------------------------
 
 SAYS = """
-@after()
+@hook("command:*:after")
 def say():
     heavy = {"fastapi", "fastmcp", "uvicorn", "pydantic"} & set(sys.modules)
     print("loaded", *sorted(heavy), file=sys.stderr)
@@ -396,7 +396,7 @@ def test_without_kubed_http_it_is_standard_input(start):
 
 WORKER = """
 import sys
-from kubed.core import App, KubedError, Run, Workers, after, command, hook, worker
+from kubed.core import App, KubedError, Run, Workers, command, hook, worker
 from kubed import mcp
 @worker(every=0.01)
 async def go(run: Run): run.stop()
@@ -421,7 +421,7 @@ def test_an_app_with_nothing_of_mcp_does_not_serve_it(start):
 
 def test_a_hook_alone_is_served_when_it_puts_something_in(start):
     hook = """
-    @hook(mcp.Assembling)
+    @hook("mcp:assembling")
     def more(it: mcp.Assembling):
         if "{it}" == "tool": it.server.tool(lambda: "hi", name="greet")
     """

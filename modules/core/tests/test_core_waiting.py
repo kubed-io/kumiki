@@ -61,8 +61,9 @@ BOTH = {
     "a command": "@command\nDEF go(): SEEN.append('called')",
     "a command class": "@command('go')\nclass Go:\n DEF __call__(self): SEEN.append('called')",
     "a hook before": GO.format("", "1")
-    + "@before('go')\nDEF f(): SEEN.append('called')",
-    "a hook after": GO.format("", "1") + "@after('go')\nDEF f(): SEEN.append('called')",
+    + "@hook('command:go:before')\nDEF f(): SEEN.append('called')",
+    "a hook after": GO.format("", "1")
+    + "@hook('command:go:after')\nDEF f(): SEEN.append('called')",
     "a factory": "@provide\nDEF thing() -> Thing: SEEN.append('called'); return Thing()"
     + NEEDS_THING,
     "a wrapper": "@provide\ndef thing() -> Thing: return Thing()\n@wrap\nDEF f(thing: Thing) -> Thing:\n"
@@ -81,7 +82,7 @@ BOTH = {
     + GO.format("c: Clients, thing: Thing", "await c.ping_all()"),
     "@reference": "@reference('x')\nDEF f(uri): SEEN.append('called'); return uri"
     + GO.format("r: References", "await r.get('x://a')"),
-    "a check": "@hook(Ready)\nDEF f(): SEEN.append('called')"
+    "a check": "@hook('health:ready')\nDEF f(): SEEN.append('called')"
     + GO.format("c: Checks", "await c.ready()"),
     "@worker": "@worker\nDEF f(run: Run): SEEN.append('called'); run.stop()"
     + GO.format("w: Workers", "await w.run()"),
@@ -115,7 +116,6 @@ NEVER = {
     "Worker.end": _extends(Worker, "end"),
     "Worker.wrong": _extends(Worker, "wrong"),
     "Worker.not_yet": _extends(Worker, "not_yet"),
-    "container.hook(when=)": lambda made: Container().hook(App, print, when=made),
     **{
         f"ConfigService.{each}": _extends(ConfigService, each)
         for each in ("get", "set", "register", "names", "schema", "parse", "take")
@@ -273,7 +273,7 @@ async def test_what_it_hands_on_is_awaited_on_the_loop():
 
 PROCESS = """
 import threading, time
-from kubed.core import App, Workers, before, command, worker
+from kubed.core import App, Workers, command, hook, worker
 @worker(every=60{more})
 def hangs(): print("begun", flush=True); BEGUN.set(); time.sleep(600)
 BEGUN = threading.Event()
@@ -300,7 +300,7 @@ app.run("go")
             "import os, signal\n"
             "def kill():\n"
             "    while True: os.kill(os.getpid(), signal.SIGTERM); time.sleep(0.3)\n"
-            "@before('stop')\n"
+            "@hook('command:stop:before')\n"
             "def soon(): threading.Thread(target=kill, daemon=True).start()\n"
             "while True: app.run('stop')",
             128 + 15,

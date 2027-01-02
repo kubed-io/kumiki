@@ -47,9 +47,9 @@ class Shop:
 @command
 async def check(shop: Shop, loud: Annotated[bool, Field(arg="--loud")] = False):
     return f"{shop.its.name} is {await shop.router.ask()}" + "!" * loud
-@before("check")
+@hook("command:check:before")
 def first(): SEEN.append("before")
-@after("check")
+@hook("command:check:after")
 def last(): SEEN.append("after")
 @worker
 async def poll():
@@ -116,7 +116,7 @@ async def test_what_is_wrong_comes_out(testing, shop, main):
         await app.run_async("check")
     with pytest.raises(Missing, match="nope"):
         await app.run_async("nope")
-    assert main.SEEN == ["before", "after"]
+    assert main.SEEN == ["before"]
 
 
 class TestInAClass:

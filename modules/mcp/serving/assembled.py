@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Annotated, Any
 
-from kubed.core import Label, name_of, place_of
+from kubed.core import Hooks, Label, name_of, place_of
 from kubed.core.errors import Miswired
 from kubed.core.registry.access import access_of
 
@@ -24,9 +24,9 @@ if TYPE_CHECKING:
 async def assembled(
     container: Container, server: FastMCP, *, checked: bool = False
 ) -> bool:
-    """Fills ``server`` and tells ``Assembling``. It says whether there is anything in
-    it to ask for: a hook may have had nothing to put in. ``checked`` is that of
-    ``put_in``."""
+    """Fills ``server`` and calls the hooks ``mcp:assembling``. It says
+    whether there is anything in it to ask for: a hook may have had nothing to put in.
+    ``checked`` is that of ``put_in``."""
     # FastMCP sets a level of its own when it is imported, over the one of the settings.
     logging.getLogger("fastmcp").setLevel(logging.NOTSET)
     theirs = len(server.providers)
@@ -45,7 +45,8 @@ async def assembled(
         else:
             server.instructions = said
     await folders.put_in()
-    await container.tell(Assembling(server, folders))
+    hooks = await container.get(Hooks)
+    await hooks.run("mcp:assembling", Assembling(server, folders))
     await folders.get_ready()
     own = server.local_provider
     there = [

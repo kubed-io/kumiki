@@ -164,7 +164,7 @@ def test_what_is_for_everybody_anyway_is_no_warning(app_of, served, said):
         assert http.get("/open").json() == 1
     assert not said("whoever reaches")
     hooked = (
-        "@hook(Assembling)\nasync def more(made: Assembling):\n"
+        "@hook('http:assembling')\nasync def more(made: Assembling):\n"
         '    made.app.add_route("/raw", lambda r: PlainTextResponse("x"))'
     )
     for other in (ME, hooked):
@@ -382,7 +382,7 @@ async def live(ws: WebSocket): await _live(ws)
 @public
 async def heard(ws: WebSocket): await _live(ws)
 
-@hook(Assembling)
+@hook("http:assembling")
 def more(http: Assembling):
     app, here = http.app, str(pathlib.Path(__file__).parent)
     app.add_route("/hooked", plain)
@@ -504,7 +504,7 @@ def test_a_folder_at_the_root_is_closed_under_the_well_known_too(app_of, served)
     app, _ = app_of(
         """
         import pathlib
-        @hook(Assembling)
+        @hook("http:assembling")
         def more(http: Assembling):
             here = str(pathlib.Path(__file__).parent)
             http.app.mount("/", StaticFiles(directory=here))
@@ -555,7 +555,7 @@ def test_what_replaces_a_probe_or_the_document_is_closed(app_of, served):
         """
         @api.get("/ready")
         async def ready(): return "why it isn't"
-        @hook(Assembling)
+        @hook("http:assembling")
         def more(http: Assembling):
             @http.app.get("/started")
             async def started(): return "since when"
@@ -674,7 +674,7 @@ class Odd(APIRouter):
         its = scope["path"].startswith("/odd")
         return (Match.FULL if its else Match.NONE), {}
 
-@hook(Assembling)
+@hook("http:assembling")
 def more(http: Assembling):
     app = http.app
     app.add_route("/hooked", requires("editor")(plain))
@@ -822,7 +822,7 @@ def test_the_apps_own_cors_answers_before_it_too(app_of, served):
         ME
         + """
 from starlette.middleware.cors import CORSMiddleware
-@hook(Assembling)
+@hook("http:assembling")
 def cors(http: Assembling):
     http.app.add_middleware(CORSMiddleware, allow_origins=["https://app.example.com"])
 """

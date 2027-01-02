@@ -25,6 +25,7 @@ from ..registry import registry
 from ..registry.annotations import _parameters, file_of, takes_the_rest
 from ..registry.clients import Client, ClientOf
 from ..registry.givers import GIVERS, Giver, owner_of
+from ..registry.hooks import Hook
 from ..registry.inputs import Input, inputs_of
 from ..registry.marks import SELF
 from ..registry.module import BRINGING, modules_of
@@ -56,6 +57,7 @@ from .strict import Strict, implied_by
 log = logging.getLogger("kubed.core")
 
 G = TypeVar("G", bound=Giver)
+T = TypeVar("T")
 
 
 class Meaning(NamedTuple):
@@ -115,7 +117,7 @@ class Meanings:
         self._counted: tuple[Any, dict[str, bool]] = (None, {})
         self._there: tuple[Any, list[Classifier]] = (None, [])
         self._found: tuple[Any, dict[Any, Meaning | None]] = (None, {})
-        self._in_words: tuple[Any, dict[Any, Any]] = (None, {})
+        self._done: tuple[Any, dict[Any, Any]] = (None, {})
 
     def state(self) -> Any:
         """What decides which classifiers are this one's. It only ever grows, but for a
@@ -224,7 +226,7 @@ class Meanings:
         self.changed()
 
     def changed(self) -> None:
-        self._found = self._in_words = (None, {})
+        self._found = self._done = (None, {})
         self.changes.changed()
         self.eaches.changed()
         for each in self._givers:
@@ -659,15 +661,19 @@ class Meanings:
         """The symbols of the type ``bare`` that are this container's own, and what else
         is registered, by the symbol that it has by now."""
         own = [s for s in (*self.values, *self.recipes) if type_of(s) == bare]
-        if not self.in_words(bare):
+        if bare is not Hook and not self.in_words(bare):
             return own, self._registered_now(bare)
         # Help asks for each command, and each time it would be all of them again. Of
         # other types, one that couldn't be read can be by now.
-        if self._in_words[0] != (state := self.state()):
-            self._in_words = state, {}
-        if bare not in (kept := self._in_words[1]):
-            kept[bare] = self._registered_now(bare)
-        return own, kept[bare]
+        return own, self.kept(bare, lambda: self._registered_now(bare))
+
+    def kept(self, key: Any, work: Callable[[], T]) -> T:
+        """What ``work`` gives, which is done once until something changes here."""
+        if self._done[0] != (state := self.state()):
+            self._done = state, {}
+        if key not in (done := self._done[1]):
+            done[key] = work()
+        return done[key]
 
     def _registered_now(self, bare: Any) -> dict[Any, list[Traced]]:
         found: dict[Any, list[Traced]] = {}

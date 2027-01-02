@@ -268,7 +268,7 @@ def test_a_key_that_a_hook_loads_is_known_to_the_file(
     app, _ = make(
         """
 setting("modules", list[str], default=[])
-@before()
+@hook("command:*:before")
 def choose(modules: Setting[list[str]], loader: Modules):
     import importlib
     for name in modules: loader.load(importlib.import_module(name).Plug)
@@ -370,7 +370,7 @@ def test_a_hook_loads_a_module_too_late_for_its_flags(make, written):
     written.write("plug", HEAD + RABBIT)
     app, _ = make(
         PAGE
-        + "@before()\ndef more(modules: Modules):\n    import plug\n    modules.load(plug.Plug)\n"
+        + "@hook('command:*:before')\ndef more(modules: Modules):\n    import plug\n    modules.load(plug.Plug)\n"
         + "@command\ndef idle(): ..."
     )
     with pytest.raises(Invalid, match="--rabbitmq-url"):

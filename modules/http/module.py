@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Annotated, Any
 
 from kubed.core import (
+    Hooks,
     KubedModule,
     Label,
     Modules,
@@ -24,7 +25,6 @@ from kubed.server import Server, ServerModule
 from .auth.sign_in import SignIn, sign_in_of
 from .endpoints.endpoints import Endpoint
 from .endpoints.probes import others
-from .serving.assembling import Assembling
 from .serving.settings import HttpSettings
 
 if TYPE_CHECKING:
@@ -42,12 +42,14 @@ class HttpModule(KubedModule):
         quiet("kubed.http.requests", at_debug=True)
 
     @provide(symbol=Annotated[Server, Label("http")])
-    async def http(self) -> HttpServer | None:
+    async def http(self, hooks: Hooks) -> HttpServer | None:
         """None when there is nothing to serve over HTTP, so that an app with workers
         alone opens no port because this is installed. It is known only now: a hook
         before the command can still have loaded a module with endpoints."""
         for_probes = self._for_probes()
-        if not (for_probes or self._wanted()):
+        # An endpoint, or somebody who may put something in.
+        wanted = others(self.container) or hooks.find("http:assembling")
+        if not (for_probes or wanted):
             return None
         from kubed.core.errors import Miswired
         from kubed.core.interfaces import ConfigService
@@ -70,13 +72,6 @@ class HttpModule(KubedModule):
     async def sign_in(self) -> SignIn | None:
         """None when nobody is checked. It is asked for by what serves HTTP alone."""
         return await sign_in_of(self.container)
-
-    def _wanted(self) -> bool:
-        """Whether there is an endpoint, or somebody who may put something in."""
-        box = self.container
-        things = [*box.values.values(), *box.built.values()]
-        asked: Any = Assembling(None, {})  # type: ignore[arg-type]
-        return bool(others(box) or box.hooks.next(asked, things, {}))
 
     def _for_probes(self) -> bool:
         """Whether an app with workers and no endpoint answers the probes. It does when

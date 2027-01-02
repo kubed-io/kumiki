@@ -19,6 +19,7 @@ from ..registry.symbols import (
     TRANSIENT,
     Label,
     all_of,
+    fits,
     label_of,
     name_of,
     symbol_of,
@@ -33,7 +34,11 @@ _SHORTEST = (TRANSIENT, SESSION, SINGLETON)
 
 
 async def get_all(
-    container: Container, kind: Any, path: tuple[Any, ...] = (), asker: Any = None
+    container: Container,
+    kind: Any,
+    path: tuple[Any, ...] = (),
+    asker: Any = None,
+    pattern: str | None = None,
 ) -> dict[str, Any]:
     if label_of(kind) is not None:
         raise TypeError(f"all of a type have no one label, and this is {name_of(kind)}")
@@ -42,6 +47,7 @@ async def get_all(
     found = {
         label: await container.resolve(symbol, path, asker)
         for label, symbol in _symbols(container, kind, labels).items()
+        if pattern is None or fits(pattern, label)
     }
     return _there(found)
 

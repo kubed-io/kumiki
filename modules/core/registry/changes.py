@@ -37,7 +37,7 @@ class Change(Recorded):
     def moves(cls, kind: Any, old: str | None, new: str | None, **how: Any) -> Change:
         _check(kind, "move")
         if kind is Hook:
-            raise TypeError("a hook has the name of its function, and isn't moved")
+            raise TypeError("a hook is where its name is looked for, and isn't moved")
         if label_of(kind) is not None:
             raise TypeError(f"move takes a type and two labels, not {name_of(kind)}")
         if old == new:
@@ -60,9 +60,8 @@ def remove(kind: Any, label: str | None = None) -> None:
     registers under that symbol itself isn't meant, and so takes its place. A command
     goes with those whose names begin with its words.
 
-    A hook goes by its function's name, ``remove(Hook, "connect")``, and a method by its
-    class too, ``remove(Hook, "RabbitModule.connect")``. When two have one name, the
-    file goes before it, as ``container.names(Hook)`` has them.
+    ``remove(Hook, "start:*")`` is for every label that fits it. When two packages have
+    a hook of one name, the file before it says which: ``start:rabbit_pkg.connect``.
 
     It is for the top of a file. ``container.remove`` is for one app alone.
     """

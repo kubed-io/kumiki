@@ -31,7 +31,7 @@ async def wipe() -> str:
     SEEN.append(1)
     return "wiped"
 
-@hook(Assembling)
+@hook("http:assembling")
 def more(http: Assembling):
     async def live(ws: WebSocket):
         await ws.accept()

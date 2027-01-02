@@ -14,7 +14,7 @@ from kubed.core import App, Label, Worker
 
 SOURCE = """
 import asyncio
-from kubed.core import RoundEnded, hook, worker
+from kubed.core import hook, worker
 SEEN = []
 
 @worker(every=60, finish=False)
@@ -29,17 +29,17 @@ async def finishes():
     await asyncio.sleep(0.2)
     SEEN.append("finished")
 
-@hook(RoundEnded)
-def ended(round: RoundEnded):
-    SEEN.append(type(round.error).__name__)
+@hook("worker:*:after")
+def ended(worker):
+    SEEN.append(worker)
 """
 
 
 @pytest.mark.parametrize(
     ("name", "then"),
     [
-        ("hangs", ["begun", "CancelledError"]),
-        ("finishes", ["begun", "finished", "NoneType"]),
+        ("hangs", ["begun"]),
+        ("finishes", ["begun", "finished", "finishes"]),
     ],
 )
 async def test_what_stopping_does_to_a_round(written, name, then):

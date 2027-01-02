@@ -6,14 +6,22 @@ pydantic.
 
 from __future__ import annotations
 
-from importlib.util import find_spec
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
-from kubed.core import KubedModule, Modules, Run, Setting, hook, provide
+from kubed.core import (
+    Hook,
+    Hooks,
+    KubedModule,
+    Label,
+    Modules,
+    Run,
+    Setting,
+    hook,
+    provide,
+)
 from kubed.core.errors import Misconfigured, Missing
-from kubed.server import Draining, Server, ServerModule
+from kubed.server import Server, ServerModule
 
-from .serving.assembling import Assembling
 from .serving.folders import Folders, Plugins  # noqa: F401 - they are registered there
 from .serving.records import McpLibrary, McpPlugin
 from .serving.settings import Transport
@@ -31,24 +39,17 @@ class McpModule(KubedModule):
 
     def on_load(self) -> None:
         self.container.values[Modules].load(ServerModule)
-        if find_spec("kubed.http") is not None:
-            from kubed.http.serving.assembling import Assembling as Http
 
-            async def put_inside(http: Any) -> None:
-                await self._put_inside(http)
+    @provide(symbol=Annotated[Hook, Label("http:assembling:put_inside")])
+    def inside(self, hooks: Hooks) -> Hook | None:
+        """None when there is nothing to ask for, so that no port is opened for it."""
+        return Hook(self._put_inside) if self._wanted(hooks) else None
 
-            put_inside.__annotations__["http"] = Http
-            self.container.hook(Http, put_inside, when=self._wanted)
-
-    def _wanted(self) -> bool:
+    def _wanted(self, hooks: Hooks) -> bool:
         """Whether there is something to ask for, or somebody who may put it in."""
         box = self.container
         kinds = (McpTool, McpResource, McpPrompt, McpPlugin, McpLibrary)
-        if any(box.names(kind) for kind in kinds):
-            return True
-        things = [*box.values.values(), *box.built.values()]
-        asked: Any = Assembling(None)  # type: ignore[arg-type]
-        return box.hooks.next(asked, things, {}) is not None
+        return any(map(box.names, kinds)) or bool(hooks.find("mcp:assembling"))
 
     async def _transport(self) -> Transport:
         has_http = "http" in self.container.names(Server)
@@ -81,17 +82,17 @@ class McpModule(KubedModule):
         box = self.container
         return await box.get(SignIn) if box.knows(SignIn) else None
 
-    @hook(Draining)
+    @hook("server:draining")
     def end_listening(self) -> None:
         if self.stop is not None:
             self.stop.record()
 
     @provide(symbol=Server)
-    async def server(self) -> Server | None:
+    async def server(self, hooks: Hooks) -> Server | None:
         """The one server of an app. On standard input it is MCP's own, and else it is
         the one that is there without this, which MCP is a part of when it is HTTP."""
         box = self.container
-        if self._wanted() and await self._transport() == "stdio":
+        if self._wanted(hooks) and await self._transport() == "stdio":
             from .serving.stdio import GRACEFUL, made
 
             # It is that of kubed-http, which an app on standard input may not have.

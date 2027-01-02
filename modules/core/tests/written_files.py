@@ -11,7 +11,7 @@ from types import ModuleType
 
 import pytest
 
-from kubed.core.registry import changes, hooks, registry
+from kubed.core.registry import changes, registry
 from kubed.core.registry import module as modules
 
 
@@ -45,7 +45,6 @@ def written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Written
     monkeypatch.setattr(changes, "CHANGES", list(changes.CHANGES))
     monkeypatch.setattr(registry, "APPS", set(registry.APPS))
     monkeypatch.setattr(modules, "MODULES", list(modules.MODULES))
-    monkeypatch.setattr(hooks, "HOOKS", list(hooks.HOOKS))
     monkeypatch.setattr(registry, "TRAITED", list(registry.TRAITED))
     monkeypatch.setattr(registry, "MARKED", list(registry.MARKED))
     monkeypatch.syspath_prepend(str(tmp_path))

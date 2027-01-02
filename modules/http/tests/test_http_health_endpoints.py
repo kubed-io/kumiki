@@ -25,16 +25,15 @@ import asyncio, sys
 from kubed.core import *
 from kubed.core import App
 from kubed.http import Assembling, Endpoint, api
-from kubed.server import Draining
 SEEN = []
 """
 API = "@api.get('/hi')\nasync def hi(): return 'hi'\n"
 WORKER = """
 @worker(every=0.01)
 async def poll(): SEEN.append(1)
-@before("serve")
+@hook("command:serve:before")
 async def begin(workers: Workers): await workers.start_all()
-@after("serve")
+@hook("command:serve:after")
 async def ends(workers: Workers): await workers.stop_all()
 """
 
@@ -83,7 +82,7 @@ def test_what_fails_is_named_and_why_is_for_the_log(make, serving, caplog):
     app, module = make(
         API,
         """
-        @hook(Ready)
+        @hook("health:ready")
         async def has_room():
             if not SEEN: raise Unavailable("no room", detail="on /dev/secret")
         """,
@@ -113,7 +112,7 @@ def test_while_it_stops_it_is_alive_and_not_ready(make, serving):
     app, module = make(
         API,
         """
-        @hook(Draining)
+        @hook("server:draining")
         async def drain():
             while len(SEEN) < 1: await asyncio.sleep(0.01)
         """,
@@ -134,7 +133,7 @@ def test_while_it_stops_it_is_alive_and_not_ready(make, serving):
 def test_an_endpoint_of_the_apps_own(make, serving):
     app, _ = make(
         """
-        @hook(Ready)
+        @hook("health:ready")
         def one(): raise Unavailable("no")
 
         @api.get("/ready")
@@ -176,7 +175,7 @@ def test_what_a_hook_puts_in_goes_before_it(make, serving, put_in):
         from fastapi import APIRouter
         from starlette.responses import PlainTextResponse
 
-        @hook(Assembling)
+        @hook("http:assembling")
         def mine(http: Assembling):
             {put_in}
             http.app.get("/{{page}}")(lambda page: page)
@@ -235,7 +234,7 @@ def test_it_opens_no_port_without_the_probes(make, caplog, monkeypatch):
 
 
 def test_an_app_with_nothing_has_nothing_to_serve_all_the_same(make):
-    app, _ = make("@hook(Ready)\ndef one(): ...", load="http")
+    app, _ = make("@hook('health:ready')\ndef one(): ...", load="http")
     with pytest.raises(KubedError, match="serve needs a Server, and there is none"):
         app.run("serve")
 
@@ -264,7 +263,7 @@ def test_the_loop_is_asked_by_a_real_process(tmp_path):
         port = free.getsockname()[1]
     (tmp_path / "acme.py").write_text(
         HEAD
-        + "@hook(Ready)\nasync def hangs(): await asyncio.Event().wait()\n"
+        + "@hook('health:ready')\nasync def hangs(): await asyncio.Event().wait()\n"
         + WORKER
         + "if __name__ == '__main__':\n"
         "    app = App('acme', version='1')\n"

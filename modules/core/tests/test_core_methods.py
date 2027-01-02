@@ -414,13 +414,13 @@ def test_with_commands_a_method_has_one_name(make):
     assert app.container.names(Command) == ["schema", "validate", "flow go", "flow"]
 
 
-def test_a_hook_can_mean_it_by_the_method(make):
+def test_a_hook_means_it_by_its_name(make):
     app, module = make("""
         @service
         class Flow:
             @command
             def go(self): SEEN.append("go")
-        @before(Flow.go)
+        @hook("command:go:before")
         def first(): SEEN.append("first")
     """)
     assert app.run("go") == 0

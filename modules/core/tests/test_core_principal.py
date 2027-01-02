@@ -82,7 +82,7 @@ async def work(workers: Workers):
     with acting_as(Principal("oidc", "ann")):  # as a request that starts it
         await workers.start("go")
     await workers.run()
-@hook(RoundStarting)
+@hook("worker:*:before")
 def before_it(who: Principal): SEEN.append(who)
 """
     )

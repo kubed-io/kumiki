@@ -40,7 +40,7 @@ outer.include_router(inner, prefix="/inner")
 @outer.get("/three")
 async def three(): ...
 
-@hook(Assembling)
+@hook("http:assembling")
 def more(http: Assembling):
     http.app.include_router(outer, prefix="/closed")
     http.app.include_router(public(APIRouter(routes=[*inner.routes])), prefix="/public")
@@ -133,7 +133,7 @@ def test_an_app_with_a_way_of_its_own_says_that_it_is_closed(app_of, served):
 def test_a_route_that_comes_later_is_said_too(app_of, served):
     app, _ = app_of(
         """
-        @hook(Assembling)
+        @hook("http:assembling")
         def more(http: Assembling):
             http.app.openapi()
             http.app.add_api_route("/late", lambda: "in")

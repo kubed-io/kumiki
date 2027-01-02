@@ -192,7 +192,7 @@ async def test_the_config_says_which_folders(make, monkeypatch) -> None:
     app, _ = make(
         """
         setting("folders", list[str], default=[])
-        @hook(mcp.Assembling)
+        @hook("mcp:assembling")
         def more(it: mcp.Assembling, folders: Setting[list[str]]):
             for each in folders: it.plugins.add(each, namespace="demo")
         """
@@ -207,7 +207,7 @@ async def test_an_app_with_neither_has_nothing_of_it(make) -> None:
         setting("folders", list[str], default=[])
         @mcp.tool
         def one() -> int: return 1
-        @hook(mcp.Assembling)
+        @hook("mcp:assembling")
         def more(it: mcp.Assembling, folders: Setting[list[str]]):
             for each in folders: it.plugins.add(each)
         """
@@ -362,7 +362,7 @@ async def test_what_fails_while_a_library_is_made_says_nothing(make, caplog) -> 
 
 
 SWAP = """
-@hook(mcp.Assembling)
+@hook("mcp:assembling")
 def later(it: mcp.Assembling): it.plugins
 @mcp.tool
 def swap(folder: str, plugins: mcp.Plugins) -> int:
@@ -449,7 +449,7 @@ class Guard(Middleware):
         return result
 @mcp.tool
 def t() -> str: return "ok"
-@hook(mcp.Assembling)
+@hook("mcp:assembling")
 def named(it: mcp.Assembling): it.delivery.header_prefix = "Acme"
 """
     )
@@ -487,7 +487,7 @@ async def test_the_instructions_can_depend_on_who_asks(make) -> None:
 def test_the_delivery_is_a_key_of_the_config(make, monkeypatch, tmp_path, by) -> None:
     app, _ = make(
         """
-        @hook(mcp.Assembling)
+        @hook("mcp:assembling")
         def keep(it: mcp.Assembling): it.plugins; SEEN.append(it)
         @command
         async def look(container: Container):
@@ -518,7 +518,7 @@ class Other(Library):
     scheme = "other"
     @item("x")
     def x(self, caller): return "x"
-@hook(mcp.Assembling)
+@hook("mcp:assembling")
 def more(it: mcp.Assembling): it.libraries.add(Other())
 """
     )
@@ -532,7 +532,7 @@ async def test_a_hook_adds_a_library_that_the_container_made(make) -> None:
     app, module = make(
         NOTES.replace("@mcp.library", "@service")
         + """
-@hook(mcp.Assembling)
+@hook("mcp:assembling")
 def more(it: mcp.Assembling, notes: Notes): it.libraries.add(notes)
 """
     )
@@ -547,7 +547,7 @@ STDIO = (
     + """
 from pathlib import Path
 import sys
-@hook(mcp.Assembling)
+@hook("mcp:assembling")
 def later(it: mcp.Assembling): it.plugins
 @worker(every=0.3)
 async def refresh(plugins: mcp.Plugins):
@@ -561,9 +561,9 @@ class Jobs(Library):
     async def settled(self, caller, name):
         print("waiting", file=sys.stderr, flush=True)
         return asyncio.Event().wait()
-@before("serve")
+@hook("command:serve:before")
 async def begin(server: Server, workers: Workers): await workers.start_all()
-@after("serve")
+@hook("command:serve:after")
 async def finish(workers: Workers): await workers.stop_all()
 sys.exit(App("acme", file=__name__, version="1").run("serve", *sys.argv[2:]))
 """

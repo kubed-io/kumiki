@@ -20,8 +20,8 @@ HEAD = """
 from __future__ import annotations
 import asyncio, collections.abc, sys, time
 from kubed.core import (
-    App, Command, CommandEnded, Container, Exit, KubedError, Run,
-    Unavailable, Workers, after, before, command, commands, provide, worker,
+    App, Command, Container, Exit, KubedError, Run, Unavailable, Workers, command,
+    commands, hook, provide, worker,
 )
 SEEN = []
 
@@ -203,12 +203,12 @@ def test_an_error_before_serves_nothing(make):
     assert module.SEEN == ["open"]
 
 
-def test_an_error_within_comes_out_of_it_and_finally_still_runs(make):
+def test_an_error_within_comes_out_of_it_and_finally_still_runs_but_no_hook(make):
     app, module = make("""
         @worker(every=60)
         def bad(port: int): ...
-        @after("serve")
-        def ended(at: CommandEnded): SEEN.append(type(at.error).__name__)
+        @hook("command:serve:after")
+        def ended(): SEEN.append("after")
         @command
         async def serve(workers: Workers):
             try:
@@ -218,7 +218,7 @@ def test_an_error_within_comes_out_of_it_and_finally_still_runs(make):
     """)
     with pytest.raises(TypeError, match="'port'"):
         once(app, "serve")
-    assert module.SEEN == ["finally", "Miswired"]
+    assert module.SEEN == ["finally"]
 
 
 def test_an_error_within_is_the_apps_though_it_is_caught(make):

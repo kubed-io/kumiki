@@ -35,10 +35,10 @@ async def check(name: Annotated[str, Field(arg="--name")] = "you"):
     "Says who it is."
     print("checks")
     return f"it is {name}"
-@before("check")
+@hook("command:check:before")
 def first(): SEEN.append("before")
-@after("check")
-async def last(ended: CommandEnded): SEEN.append(type(ended.error).__name__)
+@hook("command:check:after")
+async def last(): SEEN.append("last")
 @command
 def code(): return Exit.FAILED
 @command
@@ -51,8 +51,8 @@ async def hold(run: Run):
     await run.hold(waits)
     await asyncio.sleep(0.01)
     SEEN.append("finished")
-@after("hold")
-async def after_it(ended: CommandEnded):
+@hook("command:hold:after")
+async def after_it():
     await asyncio.sleep(0.01)
     SEEN.append("after")
 @command
@@ -153,7 +153,7 @@ async def test_app_run_in_a_loop_says_what_to_do(make):
     with pytest.raises(RuntimeError, match=r"await app\.run_async\(\.\.\.\)"):
         app.run("check")
     assert await app.run_async("check") == 0
-    assert module.SEEN == ["before", "NoneType"]
+    assert module.SEEN == ["before", "last"]
 
 
 async def test_whoever_calls_it_has_nothing_of_the_app(make):
@@ -193,7 +193,7 @@ async def test_it_ends_well_when_it_is_cancelled(make):
 
 async def test_its_hooks_after_it_are_not_cut_off(make):
     app, module = make(
-        "@after('code')\nasync def slow():\n"
+        "@hook('command:code:after')\nasync def slow():\n"
         "    SEEN.append('slow'); await asyncio.sleep(0.05); SEEN.append('whole')"
     )
     goes = asyncio.create_task(app.run_async("code"))
@@ -359,7 +359,7 @@ class Service:
 class Box:
     @command("in-box")
     async def lid(self): SEEN.append("lid")
-@before("service find")
+@hook("command:service find:before")
 def sees(): SEEN.append("sees")
 def plain(): ...
 """
@@ -380,7 +380,7 @@ def test_it_is_the_command_that_it_is_here(make, capsys):
     assert app.run(module.Service.find, "web") == app.run(module.Box.lid) == 0
     assert asyncio.run(app.run_async(module.Up)) == 0
     its = ["up web", "up y", "sees", "find web", "lid", "up x"]
-    assert module.SEEN == ["before", "NoneType", *its]  # noqa: SIM300
+    assert module.SEEN == ["before", "last", *its]  # noqa: SIM300
     assert app.run(module.Service.find, "--help") == 0
     assert "usage: acme service find NAME" in capsys.readouterr().out
 

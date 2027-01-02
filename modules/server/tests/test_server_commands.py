@@ -12,7 +12,7 @@ from app_ends import again
 
 from kubed.core import App, Command, KubedError, KubedModule
 from kubed.core.errors import Missing
-from kubed.server import Draining, Server, ServerModule
+from kubed.server import Server, ServerModule
 
 pytestmark = pytest.mark.unit
 
@@ -25,7 +25,7 @@ import asyncio, sys
 from typing import Annotated
 from kubed.core import *
 from kubed.core import App, Field
-from kubed.server import Draining, Server, ServerModule, server
+from kubed.server import Server, ServerModule, server
 SEEN = []
 class Lines(Server):
     "Has nothing to do once it has started."
@@ -101,9 +101,9 @@ def test_each_is_replaced_renamed_removed_and_hooked_as_any_other(make, capsys):
         """
         move(Command, "serve", "breakfast")
         remove(Command, "start")
-        @before("breakfast")
+        @hook("command:breakfast:before")
         def first(): SEEN.append("before")
-        @after("breakfast")
+        @hook("command:breakfast:after")
         def last(): SEEN.append("after")
         @command
         async def stop(server: Server): SEEN.append("own")
@@ -142,7 +142,7 @@ def test_a_module_that_comes_late_brings_its_server(make, written):
     late = HEAD + "class Late(KubedModule): ...\n" + MINE
     written.load("late", late)
     app, module = make(
-        '@before("serve")\ndef bring(modules: Modules):\n'
+        '@hook("command:serve:before")\ndef bring(modules: Modules):\n'
         "    import late; modules.load(late.Late)\n"
     )
     assert app.run("serve") == 0
@@ -205,15 +205,15 @@ def test_a_command_or_a_hook_gets_one_and_calls_it_with_its_hooks(make):
         @server
         class Mine(Lines):
             async def ended(self): await asyncio.Event().wait()
-        @before("stop")
+        @hook("command:stop:before")
         def first(): SEEN.append("before")
         @command
         async def work(start: Command):
             await start()
             SEEN.append("work")
-        @after("work")
+        @hook("command:work:after")
         async def ends(stop: Command): await stop()
-        @hook(Draining)
+        @hook("server:draining")
         def draining(): SEEN.append("draining")
     """)
     assert app.run("work") == 0
@@ -282,5 +282,4 @@ def test_what_has_the_decorator_has_to_be_one(make):
 
 def test_what_the_module_is():
     assert issubclass(ServerModule, KubedModule)
-    assert Draining().last_first
     assert Server.__abstractmethods__ == {"start", "stop"}

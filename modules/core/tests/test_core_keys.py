@@ -23,9 +23,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Annotated
 from kubed.core import (
-    App, Command, CommandStarting, Container, Field, Host, KubedModule, Label,
-    Modules, Run, Setting, Workers, after, before, command, commands, hook, move,
-    provide, remove, setting, traits, worker, wrap,
+    App, Call, Command, Container, Field, Host, KubedModule, Label, Modules, Run,
+    Setting, Workers, command, commands, hook, move, provide, remove, setting,
+    traits, worker, wrap,
 )
 SEEN = []
 """
@@ -453,7 +453,7 @@ class Loud:
 @traits(Loud)
 class Poster:
     def __init__(self, description: Setting[str]): ...
-@before()
+@hook("command:*:before")
 def first(description: Setting[str]): SEEN.append(("hook", description.value))
 @command
 def show(poster: Poster, description: Setting[str]): return f"{poster.shout()} {description}"
@@ -468,7 +468,7 @@ from acme.main import SEEN
 class Plug(KubedModule):
     @provide
     def size(self, description: Setting[str]) -> Annotated[int, Label("size")]: return len(description)
-    @after()
+    @hook("command:*:after")
     def last(self, description: Setting[str]): SEEN.append(("module", description.value))
 """,
     )

@@ -73,7 +73,7 @@ def test_it_goes_before_every_other_place(app, said, monkeypatch, tmp_path):
 @pytest.mark.parametrize("how", ["before", "command"])
 def test_in_a_hook_and_in_a_command(make, said, how):
     source = {
-        "before": "@before('show')\nasync def early(config: ConfigService): config.set('server', {'port': 9})",
+        "before": "@hook('command:show:before')\nasync def early(config: ConfigService): config.set('server', {'port': 9})",
         "command": """
 @command
 async def outer(config: ConfigService, box: Container):
@@ -286,7 +286,7 @@ def test_a_key_that_one_app_declares_while_it_runs(make, monkeypatch):
     app, _ = make(
         SOURCE
         + """
-@before("it")
+@hook("command:it:before")
 def declare(config: ConfigService):
     config.register(setting("sizes", list[int], default=[1], env="ALL_SIZES"))
 @command

@@ -14,7 +14,7 @@ pytestmark = pytest.mark.unit
 
 SOURCE = """
 import asyncio, sys
-from kubed.core import App, after, command, service
+from kubed.core import App, Run, command, hook, service
 
 def say(*what): print(*what, flush=True)
 
@@ -31,10 +31,10 @@ class Site:
         say("port", self.listens.sockets[0].getsockname()[1])
 
     @command
-    async def serve(self):
-        await asyncio.Event().wait()  # until a signal
+    async def serve(self, run: Run):
+        await run.hold(asyncio.Event().wait)  # until a signal
 
-    @after("serve")
+    @hook("command:serve:after")
     async def shutdown(self):
         self.listens.close()
         await asyncio.wait(self.busy)
@@ -68,7 +68,7 @@ def test_phases_of_its_own_and_an_answer_that_is_finished(tmp_path, number):
             process.send_signal(number)
             assert asks.recv(100) == b"hello"
         said, err = process.communicate(timeout=10)
-    assert (said, process.returncode) == ("closed\n", 128 + number)
+    assert (said, process.returncode) == ("closed\n", 0)
     assert err == ""
     with socket.socket() as again:  # the port is free
         again.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

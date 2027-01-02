@@ -100,7 +100,7 @@ def test_a_websocket_is_asked_about_too(app_of, served):
     app, _ = app_of(
         KEYS
         + """
-@hook(Assembling)
+@hook("http:assembling")
 def more(http: Assembling):
     async def live(ws: WebSocket):
         await ws.accept()

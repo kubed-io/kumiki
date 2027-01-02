@@ -93,7 +93,7 @@ def test_an_app_with_nothing_has_nothing_to_serve(make):
 
 
 def test_a_hook_that_puts_nothing_in_opens_no_port_either(make):
-    app, module = make("@hook(Assembling)\ndef watch(): SEEN.append(1)")
+    app, module = make("@hook('http:assembling')\ndef watch(): SEEN.append(1)")
     with pytest.raises(KubedError, match="serve needs a Server, and there is none"):
         app.run("serve")
     assert module.SEEN == [1]
@@ -103,7 +103,7 @@ def test_a_page_that_a_hook_puts_in_is_enough(make, serving, tmp_path):
     (tmp_path / "index.html").write_text("hello")
     app, _ = make(
         f"""
-        @hook(Assembling)
+        @hook("http:assembling")
         def put_in(http: Assembling): http.app.frontend("/", directory={str(tmp_path)!r})
         """
     )
@@ -166,7 +166,7 @@ async def test_a_port_is_taken_before_anything_is_served_on_it():
 # --- Whose endpoints ------------------------------------------------------------------
 
 MODULE = """
-from kubed.core import KubedModule, before, hook
+from kubed.core import KubedModule, hook
 from kubed.http import Assembling, api
 @api.get("/whose/{it}")
 async def whose(it: str): return "the module's"
@@ -175,7 +175,7 @@ async def metrics(): return "metrics"
 @api.get("/app/{rest:path}")
 async def rest(rest: str): return "rest"
 class Plug(KubedModule):
-    @hook(Assembling)
+    @hook("http:assembling")
     def more(self, http: Assembling):
         http.app.add_api_route("/more", lambda: "more")
 """
@@ -250,7 +250,7 @@ def test_a_module_that_a_hook_loads_late_still_has_its_endpoints(
     written.write("plug.module", MODULE)
     app, _ = make(
         """
-        @before("serve")
+        @hook("command:serve:before")
         def choose(modules: Modules):
             from plug.module import Plug
             modules.load(Plug)
@@ -267,7 +267,7 @@ from starlette.middleware.cors import CORSMiddleware
 class Service:
     name = "service"
 class TooMany(KubedError): ...
-@hook(Assembling)
+@hook("http:assembling")
 async def put_in(http: Assembling, service: Service):
     @http.app.get("/put")
     def put(): return service.name
@@ -309,16 +309,16 @@ def test_a_lifespan_that_fails_ends_the_app_with_its_error(make, where, caplog):
             if {where!r} == "start": raise Unavailable("it can't")
             yield
             raise Unavailable("it can't")
-        @hook(Assembling)
+        @hook("http:assembling")
         def put_in(http: Assembling):
             http.app.router.lifespan_context = life
         @worker(every=0.3)
         async def stops(run: Run, seen=[]):
             seen.append(1)
             if len(seen) > 1: run.stop()
-        @before("serve")
+        @hook("command:serve:before")
         async def begin(workers: Workers): await workers.start_all()
-        @after("serve")
+        @hook("command:serve:after")
         async def ends(workers: Workers): await workers.stop_all()
         @api.get("/x")
         async def x(): ...
@@ -339,7 +339,7 @@ def test_the_line_of_a_request_has_no_token(make, serving, caplog):
         from starlette.responses import PlainTextResponse
         @api.get("/reset/{token}")
         async def reset(token: str): ...
-        @hook(Assembling)
+        @hook("http:assembling")
         def put_in(http: Assembling):
             http.app.mount("/files", lambda scope, receive, send:
                 PlainTextResponse("x")(scope, receive, send))
@@ -415,7 +415,7 @@ def test_what_is_mounted_does_not_say_how_a_bug_of_the_app_is_answered(make, ser
         async def fails(scope, receive, send):
             scope["app"] = inner
             raise ValueError
-        @hook(Assembling)
+        @hook("http:assembling")
         def put_in(http: Assembling): http.app.mount("/in", fails)
         """
     )

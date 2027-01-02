@@ -23,8 +23,8 @@ from __future__ import annotations
 import asyncio, contextvars, signal, sys, time
 from collections.abc import AsyncIterator
 from kubed.core import (
-    App, CommandEnded, CommandStarting, Container, Exit, RoundEnded, RoundStarting,
-    Run, Worker, Workers, after, before, command, hook, provide, worker, KubedError,
+    App, Call, Command, Container, Exit, KubedError, Run, Worker, Workers, command, hook,
+    provide, worker,
 )
 SEEN = []
 
@@ -44,9 +44,9 @@ AROUND = """
 async def hold(run: Run):
     await run.hold(asyncio.Event().wait)
     SEEN.append("held")
-@before("hold")
+@hook("command:hold:before")
 async def begin(workers: Workers): await workers.start_all()
-@after("hold")
+@hook("command:hold:after")
 async def stop_them(workers: Workers): await workers.stop_all()
 """
 MODULE = """
@@ -229,18 +229,16 @@ async def test_get_is_by_type_and_by_name(make):
 
 def test_a_command_is_told_before_and_after(make):
     app, module = make("""
-        @hook(CommandStarting)
-        def before(at: CommandStarting): SEEN.append(at)
-        @hook(CommandEnded)
-        def after(at: CommandEnded): SEEN.append(at)
+        @hook("command:*:before")
+        def before(at: Call): SEEN.append(at)
+        @hook("command:*:after")
+        def after(result): SEEN.append(result)
         @command
-        def bad(): raise ValueError
+        def good(a=1): return a + 1
     """)
-    with pytest.raises(ValueError):
-        once(app, "bad")
+    once(app, "good")
     starting, ended = module.SEEN
-    assert (starting.command, ended.command) == ("bad", "bad")
-    assert isinstance(ended.error, ValueError)
+    assert (starting.command, starting.given, ended) == ("good", {}, 2)
 
 
 # -- workers ---------------------------------------------------------------------------
@@ -250,19 +248,17 @@ def test_a_worker_goes_round_and_a_failed_round_is_not_the_end(make, caplog):
     app, module = make("""
         class Pace: seconds = 0.01
         def pace(pace: Pace) -> float: return pace.seconds
-        @hook(RoundEnded)
-        def ended(at: RoundEnded): SEEN.append((at.worker, type(at.error)))
+        @hook("worker:*:after")
+        def ended(worker: str): SEEN.append(worker)
+        ROUNDS = []
         @worker(every=pace)
         async def poll(app: Run):
-            if len(SEEN) == 2: app.stop()
-            if len(SEEN) == 1: raise ValueError("no answer")
+            ROUNDS.append(1)
+            if len(ROUNDS) == 3: app.stop()
+            if len(ROUNDS) == 2: raise ValueError("no answer")
     """)
     once(app, "work")
-    assert [
-        ("poll", type(None)),
-        ("poll", ValueError),
-        ("poll", type(None)),
-    ] == module.SEEN
+    assert module.SEEN == ["poll", "poll"]  # and not after the one that failed
     assert "a round of the worker poll failed" in caplog.text
 
 
@@ -383,8 +379,6 @@ def test_the_commands_own_error_is_the_one_that_comes_out(make, caplog):
         async def lease() -> AsyncIterator[Lease]:
             try: yield Lease()
             finally: raise RuntimeError("from the lease")
-        @hook(CommandEnded)
-        def after(): raise RuntimeError("from the hook")
         @command
         def go(feed: Feed, lease: Lease): raise Bad("first") from KeyError("its cause")
     """)
@@ -392,8 +386,7 @@ def test_the_commands_own_error_is_the_one_that_comes_out(make, caplog):
         app.run("go")
     assert isinstance(raised.value.__cause__, KeyError)
     assert module.SEEN == ["open"]
-    for where in ("the lease", "the hook"):
-        assert f"from {where}" in caplog.text
+    assert "from the lease" in caplog.text
 
 
 @pytest.mark.parametrize("where", ["worker", "factory", "command"])
@@ -414,8 +407,11 @@ def test_leaving_from_anywhere_ends_in_order(make, where):
             {leaves["command"]}
             await run.hold(asyncio.Event().wait)
             SEEN.append("held")
-        before("go")(begin)
-        after("go")(stop_them)
+        hook("command:go:before")(begin)
+        @command
+        async def whole(go: Command, workers: Workers, run: Run):
+            try: await go()
+            finally: await run.finish(workers.stop_all())
         @worker(every=60)
         async def poll(app: Run):
             await asyncio.sleep(0.05)
@@ -424,7 +420,7 @@ def test_leaving_from_anywhere_ends_in_order(make, where):
             app.stop()
     """,
     )
-    assert once(app, "go") == 3
+    assert once(app, "whole") == 3
     assert {
         "worker": ["open", "held"],
         "factory": ["open", "finished"],
@@ -559,15 +555,18 @@ def test_a_bug_beside_what_was_foreseen_is_a_bug(make):
         ('ExceptionGroup("", [Unavailable("no link"), ValueError("no link")])', 1),
     ],
 )
-def test_an_error_of_a_hook_after_it_is_another_when_it_says_more(
+def test_an_error_of_what_it_had_is_another_when_it_says_more(
     make, caplog, raises, said
 ):
     app, _ = make(f"""
-        from kubed.core import Unavailable, after
+        from kubed.core import Unavailable
+        class Lease: ...
+        @provide(lifetime="transient")
+        async def lease() -> AsyncIterator[Lease]:
+            try: yield Lease()
+            finally: raise {raises}
         @command
-        def go(): raise Unavailable("no link")
-        @after(go)
-        def clean(): raise {raises}
+        def go(lease: Lease): raise Unavailable("no link")
     """)
     with pytest.raises(KubedError, match="no link"):
         once(app, "go")
@@ -642,7 +641,7 @@ def until(process: subprocess.Popen, said: str) -> None:
 
 def test_a_second_signal_ends_it_at_once(start):
     process = start("""
-        @after("work")
+        @hook("command:work:after")
         async def forever():
             SEEN.append("stopping")
             await asyncio.sleep(60)

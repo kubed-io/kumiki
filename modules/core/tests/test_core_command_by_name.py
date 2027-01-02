@@ -10,7 +10,7 @@ from kubed.core.errors import Missing
 SOURCE = """
 from __future__ import annotations
 from typing import Annotated
-from kubed.core import Command, KubedModule, Label, after, before, command, service
+from kubed.core import Command, KubedModule, Label, command, hook, service
 SEEN = []
 
 @service
@@ -21,13 +21,13 @@ class DoorModule(KubedModule):
     @command("stop")
     async def close_it(self, door: Door): SEEN.append("stop")
 
-@before("stop")
+@hook("command:stop:before")
 def first(): SEEN.append("before stop")
 
 @command
 async def work(): SEEN.append("work")
 
-@after("work")
+@hook("command:work:after")
 async def on_end(stop: Command): await stop()
 
 @command("end-it")

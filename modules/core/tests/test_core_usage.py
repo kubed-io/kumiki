@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Annotated, Literal
 from kubed.config import Field
 from kubed.core import (
-    App, Arguments, Command, Container, Host, Setting, before, command, commands,
+    App, Arguments, Command, Container, Host, Setting, command, commands, hook,
     remove, traits,
 )
 remove(Setting, "logging")  # whose flags are in every help
@@ -60,7 +60,7 @@ class Task:
     ecs: Ecs
     @command
     def run(self): ...
-@before()
+@hook("command:*:before")
 def told(): SEEN.append("hook")
 @command
 def kinds(

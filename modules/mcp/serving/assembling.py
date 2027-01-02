@@ -1,4 +1,4 @@
-"""``Assembling``: the moment when something can still be put in the MCP server."""
+"""``Assembling``: the MCP server while something can still be put in it."""
 
 from __future__ import annotations
 
@@ -16,11 +16,11 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class Assembling:
-    """FastMCP's own server has every tool, resource and prompt, its middlewares and its
-    instructions, and doesn't answer yet. It is told once for a server, over HTTP and on
-    standard input alike.
+    """What the hooks ``mcp:assembling`` are handed. FastMCP's own server has every
+    tool, resource and prompt, its middlewares and its instructions, and doesn't answer
+    yet. They are called once for a server, over HTTP and on standard input alike.
 
-        @hook(mcp.Assembling)
+        @hook("mcp:assembling")
         def more(it: mcp.Assembling, apps: Apps):
             for each in apps.tools:
                 it.server.add_tool(made_of(each))
