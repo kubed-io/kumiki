@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from kubed.core import App, Hook, KubedError, Modules
+from kubed.core import App, Hook, KubedError
 
 pytestmark = pytest.mark.unit
 
@@ -80,7 +80,7 @@ def quiet(container: Container):
     assert seen == ["start", "says goodbye"]
     seen.clear()
     again = App("feed", file="feed.main", autoload=False, args=[])
-    again.load(app.container.values[Modules].asked_for.copy().pop())
+    again.load(next(m for m in app.modules.loaded if m.__name__ == "RabbitModule"))
     again.run("start")
     assert seen == ["connects", "warms", "start", "says goodbye"]
 

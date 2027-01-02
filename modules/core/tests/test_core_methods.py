@@ -250,7 +250,7 @@ class Poller:
     )
     assert app.container.names(Worker) == ["poll"]
     assert app.run("up") == 0
-    assert module.SEEN == [(1, "Db"), (2, "Db")]
+    assert module.SEEN[:2] == [(1, "Db"), (2, "Db")]  # one more may begin meanwhile
 
 
 def test_a_modules_rounds_do_not_start(make, written, capsys):

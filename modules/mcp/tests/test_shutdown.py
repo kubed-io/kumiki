@@ -93,8 +93,11 @@ def served(*args: str, script: Path = SERVER, **env: str) -> Iterator[Served]:
         while True:
             assert process.poll() is None, _stderr(process)
             try:
-                socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
-                break
+                with socket.create_connection(("127.0.0.1", port), timeout=0.5) as it:
+                    if (
+                        it.getsockname() != it.getpeername()
+                    ):  # Linux can join it to itself
+                        break
             except OSError:
                 assert time.monotonic() < deadline, "the server never listened"
                 time.sleep(0.05)
