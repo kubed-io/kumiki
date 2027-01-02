@@ -108,18 +108,18 @@ def test_what_wants_the_real_thing_says_so():
         region.value = "x"  # type: ignore
 
 
-def test_what_has_parts_is_json_of_its_settings_alone(started):
+def test_what_has_parts_is_json_of_its_settings_alone(started, testing):
     app, _ = started("--hosts", "a", "--hosts", "é")
-    get = app._the_runner().run
-    assert str(get(app.container.get(Setting, "hosts"))) == '["a","é"]'
-    server = get(app.container.get(Setting, "server"))
+    get = testing(app).get_now
+    assert str(get(Setting, "hosts")) == '["a","é"]'
+    server = get(Setting, "server")
     assert json.loads(str(server)) == {
         "host": "127.0.0.1",
         "login": {"user": "bob", "password": STARS, "key": STARS},
         "more": [],
         "by_path": STARS,
     }
-    assert str(get(app.container.get(Setting, "folder"))) == "/tmp"
+    assert str(get(Setting, "folder")) == "/tmp"
 
 
 def test_what_json_has_no_word_for():
@@ -193,7 +193,7 @@ async def test_where_code_set_it(started, tmp_path):
 # --- Secrets ---------------------------------------------------------------------------
 
 
-def test_no_secret_is_printed_whatever_its_type(started, capsys, caplog):
+def test_no_secret_is_printed_whatever_its_type(started, testing, capsys, caplog):
     app, _ = started(
         "--token",
         "s3cret-a",
@@ -204,9 +204,9 @@ def test_no_secret_is_printed_whatever_its_type(started, capsys, caplog):
         "--server-more",
         '{"password": "s3cret-d", "key": "s3cret-e"}',
     )
-    get = app._the_runner().run
+    get = testing(app).get_now
     for name in ("token", "server"):
-        found = get(app.container.get(Setting, name))
+        found = get(Setting, name)
         for text in (str(found), repr(found), f"{found}", f"{found:>20}"):
             assert "s3cret" not in text
     server = app.config.server

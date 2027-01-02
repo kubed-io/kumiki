@@ -25,6 +25,8 @@ classifiers = [
 authors = [{ name = "kubed-io" }]
 maintainers = [{ name = "kubed-io" }]
 dependencies = [
+  # The fixture `testing` takes its App.
+  "kubed-core>=0.1.dev0",
   # The server is built on it, and it brings FastMCP's client for tests.
   "kubed-mcp>=0.1.dev0",
   "pytest",
@@ -38,6 +40,10 @@ dependencies = [
 
 [project.scripts]
 kubed-devtools = "kubed.devtools.app:cli"
+
+# The fixture `testing`, in every suite that has this installed.
+[project.entry-points.pytest11]
+kubed = "kubed.devtools.testing.plugin"
 
 [build-system]
 requires = ["setuptools>=77.0.3", "setuptools_scm[toml]>=8"]
@@ -60,7 +66,7 @@ git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--mat
 # The module's folder is the package, so nothing sits between it and the code. Each folder of
 # code is listed: setuptools implies none. `kubed` itself is a namespace, and never listed.
 package-dir = { "kubed.devtools" = "." }
-packages = ["kubed.devtools"]
+packages = ["kubed.devtools", "kubed.devtools.testing"]
 include-package-data = false
 
 [tool.setuptools.package-data]

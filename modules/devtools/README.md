@@ -41,6 +41,74 @@ and point the client at it:
 }
 ```
 
+## Test an app
+
+The fixture `testing` is there once this is installed. With an app in `shop.py`:
+
+```python
+import sys
+
+from kubed.core import App, command, service
+
+
+class Router:
+    async def ask(self) -> str:
+        raise OSError("the real one, which a test doesn't want")
+
+
+@service
+class Shop:
+    def __init__(self, router: Router):
+        self.router = router
+
+
+@command
+async def check(shop: Shop):
+    return await shop.router.ask()
+
+
+if __name__ == "__main__":
+    sys.exit(App("shop", version="1").run(*sys.argv[1:]))
+```
+
+this is `test_shop.py`, which `uv run pytest` runs:
+
+```python
+import pytest
+from kubed.core import App
+
+from shop import Router, Shop
+
+
+class FakeRouter:
+    async def ask(self) -> str:
+        return "all is well"
+
+
+@pytest.fixture
+def app(testing):
+    return testing(App("shop", file="shop"), {Router: FakeRouter()})
+
+
+@pytest.mark.asyncio
+async def test_what_it_gives(app):
+    shop = await app.get(Shop)
+    assert await shop.router.ask() == "all is well"
+    assert await app.call("check") == "all is well"
+
+
+def test_its_exit_code(app, capsys):
+    assert app.run("check") == 0
+    assert capsys.readouterr().out == "all is well\n"
+```
+
+- **Settings** go by name: `testing(app, server={"port": 0})`. `env={"PORT": "0"}` is for a test of the
+  env vars themselves.
+- **Nothing of whoever runs the tests counts:** not their env vars, config file or arguments.
+- **What a test leaves running is stopped,** such as a server after `await app.call("start")`. Your fakes
+  are left alone.
+- **Make the `App` in the test,** or in a fixture of its own as here, and not at the top of a file.
+
 ## The whole server
 
 This file is all of it:

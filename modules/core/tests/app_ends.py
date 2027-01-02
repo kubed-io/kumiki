@@ -11,29 +11,10 @@ import pytest
 from kubed.config.module import ConfigModule
 from kubed.core.logs.section import Logging
 from kubed.core.registry import registry
+from kubed.devtools.testing.ending import end_now as end
 
 # The core's own setting, for a test that has those of its own alone.
 OURS = next(c for c in registry.CLASSIFIERS if getattr(c, "definition", 0) is Logging)
-
-
-def end(app: Any) -> None:
-    """Stops what goes on beside the commands, in the app's own loop, and ends that."""
-
-    async def all_of_it() -> None:
-        from kubed.core import Workers
-
-        await (await app.container.get(Workers)).stop_all()
-        for each in [*app._run.beside]:
-            each.told = True
-            await each.cut()
-
-    runner = app._the_runner()
-    try:
-        runner.run(all_of_it())
-    finally:
-        runner.close()
-        app._drop.detach()
-        app._runner = app._drop = None
 
 
 def once(app: Any, *words: str, **given: Any) -> int:

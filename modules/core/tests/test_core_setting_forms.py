@@ -649,7 +649,7 @@ def checked(server: Server) -> Server:
         app.config.server  # noqa: B018
 
 
-def test_many_by_the_class_of_a_module(started):
+def test_many_by_the_class_of_a_module(started, testing):
     app, main = started(
         PLUG
         + """
@@ -658,8 +658,8 @@ setting("boxes", dict[str, Box], default={"a": {"size": 2}})
 def boxes(boxes: Setting[dict[str, Box]]): return boxes
 """
     )
-    get = app.container.get(main.Shelf, "a")
-    assert app._the_runner().run(get).box is app.config.boxes["a"]
+    shelf = testing(app).get_now(main.Shelf, "a")
+    assert shelf.box is app.config.boxes["a"]
 
 
 # --- What it costs -------------------------------------------------------------------
@@ -738,13 +738,11 @@ def test_the_label_of_one():
 # --- In the place of the value ---------------------------------------------------------
 
 
-def test_what_is_put_in_for_the_class_is_what_everybody_has(started):
+def test_what_is_put_in_for_the_class_is_what_everybody_has(started, testing):
     app, main = started()
     made = main.Server()
     made.host = "example.com"
-    app.container.provide(main.Server, made)
-    app.container.provide(main.REGION, "here")
-    page = app._the_runner().run(app.container.get(main.Page))
+    page = testing(app, {main.Server: made, main.REGION: "here"}).get_now(main.Page)
     assert page.server is made is app.config.server is app.config[main.Server]
     assert (page.region, page.many.value, app.config.region) == ("here",) * 3
 
