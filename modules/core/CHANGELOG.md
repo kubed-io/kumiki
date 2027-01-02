@@ -14,6 +14,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 ### Added
 
 - Clean up in an `@after` hook and have it finish: a first signal doesn't cut it off, and a second one ends the process.
+- Put a hook on a command by its function's name as well: `@after("open_the_doors")` is for `open-the-doors`.
 - Ask for help with `-h` too. So no flag of your app can be that.
 - Need a command by the name of a parameter: `async def on_end(stop: Command)`, in a hook, an endpoint or another command, and `await stop()` runs it with its hooks.
 - Give a setting's flag a short form: `setting("file", dict, default={}, read=file, arg="-f --file")`, and then `app apply -f -`.

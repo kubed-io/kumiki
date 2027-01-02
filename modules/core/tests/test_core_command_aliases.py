@@ -94,3 +94,23 @@ def test_the_help_has_them_in_one_line(shop, capsys):
     app.run("--help")
     lines = [" ".join(each.split()) for each in capsys.readouterr().out.splitlines()]
     assert "serve, up Serves" in lines and "one, two" in lines
+
+
+@pytest.mark.parametrize("name", ["open_the_doors", "open-the-doors"])
+def test_a_hook_goes_by_the_functions_name_too(shop, name):
+    app, seen = shop(f"""
+@command
+def open_the_doors(): SEEN.append("open")
+@after({name!r})
+def last(): SEEN.append("last")
+move(Command, "serve", "by_hand")       # an underscore that somebody wrote stays
+@before("by_hand")
+def early(): SEEN.append("early")
+@before("no_such")
+def never(): SEEN.append("never")
+""")
+    app.run("open-the-doors")
+    assert seen == ["open", "last"]
+    seen.clear()
+    app.run("by_hand")
+    assert seen == ["before up", "early", "serves", "after serve, as by_hand"]

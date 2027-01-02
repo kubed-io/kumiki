@@ -62,6 +62,14 @@ class Hooks:
         found = {each.key: each for each in self._of(moment, things)}
         return sorted(found.values(), key=lambda each: each.order)
 
+    def _command(self, name: str) -> str:
+        """What the command ``name`` is called by now. ``open_the_doors`` is also the
+        function of that name, whose command is ``open-the-doors``."""
+        now = self.meanings.followed(Command, name)
+        if "_" in now and now not in self.meanings.labels(Command):
+            return self.meanings.followed(Command, Command.__kubed_label__(now))
+        return now
+
     def _of(self, moment: Any, things: Iterable[Any]) -> Iterator[Found]:
         def counts(each: hooks.Hook) -> bool:
             return meant(each.moment, each.names) and (not each.when or each.when())
@@ -71,7 +79,7 @@ class Hooks:
                 return kind is type(moment)
             # A command that was moved is meant by the name that it had as well, and one
             # with several names by each of them, whichever it was run by.
-            now = [self.meanings.followed(Command, name) for name in names]
+            now = [self._command(name) for name in names]
             if moment.command in now:
                 return True
             its = made_by(self.meanings, moment.command)
