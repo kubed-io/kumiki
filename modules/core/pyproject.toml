@@ -25,10 +25,9 @@ classifiers = [
 authors = [{ name = "kubed-io" }]
 maintainers = [{ name = "kubed-io" }]
 dependencies = [
-  # A group's union of config models is annotated with a pydantic Field.
+  # The inputs of a command are turned into the types of its parameters, and what it
+  # gives is printed as JSON. It is loaded when one of these happens.
   "pydantic>=2.12,<3",
-  # A connection's env:// and file:// reads, its masking and its errors.
-  "kubed-config>=0.1.dev0",
 ]
 
 [build-system]
@@ -58,7 +57,6 @@ packages = [
   "kubed.core.container",
   "kubed.core.registry",
   "kubed.core.extensions",
-  "kubed.core.resources",
   "kubed.core.serving",
   "kubed.core.logs",
   "kubed.core.settings",

@@ -13,7 +13,7 @@ one.
 
 | Library | Import | Holds |
 | --- | --- | --- |
-| `modules/config` | `kubed.config` | the config loader, from quick-mcp |
+| `modules/config` | `kubed.config` | the module that reads an app's settings: the command line, env vars, the config file and secrets. And the config loader, from quick-mcp |
 | `modules/core` | `kubed.core` | `App`, which runs the commands of an app, the container, hooks, the modules that an app loads, workers and clients, and the interfaces of the config |
 | `modules/devtools` | `kubed.devtools` | the dev tools, and the MCP server that serves [`plugin/`](plugin) |
 | `modules/http` | `kubed.http` | endpoints on FastAPI, the server for them and the answers to errors; and from quick-mcp routes' records, their OpenAPI document and the probes |

@@ -47,7 +47,6 @@ if TYPE_CHECKING:
     from mcp_types import TextContent
 
     from kubed.config import Config, ConfigError, Field, NoDecode, Source, config
-    from kubed.core import Connection, ConnectionProvider, Connections
 
     from .app import QuickMCP
     from .cli.cli import Cli, Command, Refused
@@ -57,6 +56,7 @@ if TYPE_CHECKING:
         StoreSettings,
     )
     from .components.components import Component, Readiness
+    from .container.connections import Connection, ConnectionProvider, Connections
     from .container.inject import Inject, lookup
     from .delivery.delivery import Delivery
     from .logs import LoggingSettings, Logs
@@ -142,9 +142,9 @@ _LAZY: dict[str, str] = {
     "Component": ".components.components",
     "Config": "kubed.config",
     "ConfigError": "kubed.config",
-    "Connection": "kubed.core",
-    "ConnectionProvider": "kubed.core",
-    "Connections": "kubed.core",
+    "Connection": ".container.connections",
+    "ConnectionProvider": ".container.connections",
+    "Connections": ".container.connections",
     "Context": "fastmcp.server.context",
     "Delivery": ".delivery",
     "DeliverySettings": ".components.builtins",

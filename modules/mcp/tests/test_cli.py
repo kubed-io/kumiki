@@ -21,7 +21,6 @@ from pydantic import AliasChoices, BaseModel, RootModel, SecretStr, create_model
 from typing_extensions import TypedDict
 from vault_provider import Vault
 
-from kubed.core.resources.connections import PROVIDERS
 from kubed.mcp import (
     Cli,
     Command,
@@ -37,6 +36,7 @@ from kubed.mcp import (
     load_config,
 )
 from kubed.mcp.cli import Invocation
+from kubed.mcp.container.connections import PROVIDERS
 
 pytestmark = pytest.mark.unit
 

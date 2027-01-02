@@ -53,7 +53,7 @@ def test_what_the_core_brings(parsers, name, text):
     ("name", "text", "said"),
     [
         ("json", '{"s3cret": ', "it isn't JSON: line 1, column 12"),
-        ("toml", "a = 1\ns3cret = ", "it isn't TOML: line 2, column "),
+        ("toml", "a = 1\ns3cret = =", "it isn't TOML: line 2, column "),
         ("yaml", "a: 1\ns3cret: [", "it isn't YAML: line "),
         ("yaml", "when: 2020-02-30", "it isn't YAML"),
     ],

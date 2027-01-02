@@ -14,13 +14,12 @@ from kubed.config.masking.urls import _userinfo_masked
 from kubed.config.references.opened import _read_opened
 from kubed.config.references.readers import _ReadFailed
 from kubed.config.references.resolver import PREFIXES, SCHEME, Resolver
-
-from ..errors import NotFound
-from ..extensions import Group
-from ..extensions.groups import _dist
+from kubed.core.errors import NotFound
+from kubed.core.extensions import Group
+from kubed.core.extensions.groups import _dist
 
 if TYPE_CHECKING:
-    from ..container import Container
+    from kubed.core import Container
 
 # ENT-14: no base, as ConnectionProvider is a protocol, and no scheme_attr, as a
 # provider is picked by name.

@@ -239,7 +239,7 @@ def test_health_lists_registered_prefixes() -> None:  # HLT-4, HLT-11
 def test_health_counts_a_held_reference_and_reads_nothing(tmp_path) -> None:
     from vault_provider import Vault
 
-    from kubed.core.resources.connections import PROVIDERS
+    from kubed.mcp.container.connections import PROVIDERS
 
     for kept in (Vault.ANSWERS, Vault.BUILT, Vault.READS):
         kept.clear()

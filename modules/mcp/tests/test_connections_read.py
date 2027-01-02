@@ -18,13 +18,11 @@ from kubed.config import ConfigError
 from kubed.config.references.resolver import Resolver
 from kubed.core import (
     SINGLETON,
-    Connection,
-    Connections,
     Container,
     NotFound,
     Recipe,
 )
-from kubed.core.resources.connections import PROVIDERS
+from kubed.mcp.container.connections import PROVIDERS, Connection, Connections
 
 pytestmark = pytest.mark.unit
 

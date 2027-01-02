@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 import sys
-from difflib import get_close_matches
 from typing import TYPE_CHECKING, Any
 
 from kubed.core.errors import Misconfigured, Missing, Miswired, TooLate
@@ -161,6 +160,8 @@ class ByCode:
     def _check_new(self, name: str, below: list[str]) -> None:
         """An error when ``name``, which no setting has, is hardly meant as a new one:
         another is called nearly the same, or a module that isn't loaded has it."""
+        from difflib import get_close_matches
+
         meanings, names = self.meanings, self.meanings.labels(Setting)
         said = f"there is no setting {name!r} to set"
         for each in list(registry.CLASSIFIERS):

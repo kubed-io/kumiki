@@ -39,8 +39,6 @@ from kubed.core import (
     SESSION,
     SINGLETON,
     TRANSIENT,
-    Connection,
-    Connections,
     Group,
     Implementations,
     Recipe,
@@ -54,6 +52,7 @@ from .components.builtins import (
     _builtin_components,
 )
 from .components.components import Component, _start_all, _stop_all, _what
+from .container.connections import Connection, Connections
 from .container.container import _HINTS, SERVING, Container
 from .content import add_content
 from .delivery.delivery import (

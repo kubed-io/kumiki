@@ -538,8 +538,7 @@ def _of(imports: dict[str, set[str]], *names: str) -> dict[str, list[str]]:
 
 
 def test_the_core_knows_nobody_who_reads_settings():
-    found = _of(_imports(CORE, "kubed.core"), "kubed.config")
-    assert set(found) == {"resources/connections.py"}  # which is quick-mcp's
+    assert _of(_imports(CORE, "kubed.core"), "kubed.config") == {}
 
 
 def test_the_container_and_the_registry_know_no_setting():

@@ -11,8 +11,6 @@ from importlib.metadata import version
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from kubed.config import Field
-
     from .app import (
         App,
         CommandEnded,
@@ -72,8 +70,8 @@ if TYPE_CHECKING:
         wrap,
     )
     from .registry.access import public, requires
+    from .registry.field import Field
     from .registry.parsers import parser
-    from .resources import Connection, ConnectionProvider, Connections
     from .run import Run
     from .serving import (
         Checks,
@@ -109,9 +107,6 @@ __all__ = [
     "CommandStarting",
     "ConfigService",
     "Conflict",
-    "Connection",
-    "ConnectionProvider",
-    "Connections",
     "Container",
     "Denied",
     "Exit",
@@ -209,17 +204,14 @@ _HOMES = {
     **dict.fromkeys(_ERRORS, "errors"),
     "Container": "container",
     **dict.fromkeys(("Group", "Implementations"), "extensions"),
-    **dict.fromkeys(("Connection", "ConnectionProvider", "Connections"), "resources"),
-    "Field": "kubed.config",
+    "Field": "registry.field",
 }
 
 
 def __getattr__(name: str):
     if name not in _HOMES:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    home = _HOMES[name]
-    home = home if home.startswith("kubed.") else f"{__name__}.{home}"
-    value = getattr(import_module(home), name)
+    value = getattr(import_module(f"{__name__}.{_HOMES[name]}"), name)
     globals()[name] = value
     return value
 

@@ -27,7 +27,6 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Put a plain class of your app in the container with `@service`. One is shared by all, and one that takes a flag is built for each call.
 - Let a method be what your library records: `record(thing, label, method)` works for a dataclass that holds the method, and the thing is handed out with a function that needs the object. `container.needs_of` fills that like any other need, and `self` is never an argument.
 - Build what you ask for, and what it needs, with `Container` (singleton, session and transient lifetimes), and load installed extensions with `Group`.
-- Register backends by URL prefix and read from them with `Connections`, through providers installed beside your code.
 - Have several of one type, and ask for one by its label: `Annotated[Redis, Label("cache")]`. `Container.set_default` says which one the type alone means.
 - Register a class or a function where it is defined, with `@provide`. Every container then builds it when it is asked for.
 - Replace what a module registers with your app's own, whichever is loaded first: `Container(app="my_app")`.
@@ -48,6 +47,7 @@ All notable changes to `kubed-core` are listed here, in the format of
 - Take a word by its position: `setting("entrypoint", default="breakfast", arg=1)`, and `app.run(app.config.entrypoint)` runs what `python main.py dinner` says. `--help` shows it. A word that `app.run(*sys.argv[1:])` has as a command can't be a setting's too, and that is an error.
 - Say where a value can't come from: `setting("region", default="north", env=False, file=False)` leaves the flag, and `arg=False` takes that away too. Then code alone sets it.
 - Declare a setting for one app while it runs, with `config.register(setting("region", default="north"))`. It takes a class with `@setting` too.
+- Install `kubed-core` with nothing but pydantic beside it. An app that reads settings depends on `kubed-config` itself.
 - Run an app without `kubed-config`: each setting has the default that the code gives it, and its log and its `--help` work. Install that, and the same settings are read from the line, env vars and the config file.
 - Use a config of your own: put a class that extends `ConfigService` in the container and write its `get`. `app.config` is that one then, and it says the value of every setting that somebody needs. One that leaves `get` out gives each setting the default in the code.
 - Read a text in any format with `Parsers`: `parsers.parse("toml", text)`, and `parsers.list()` says which there are. JSON, TOML and YAML are there, and YAML needs `pyyaml` installed. Bring another with `@parser("xml")` above a class that extends `Parser`, and take one out with `remove(Parser, "yaml")`.

@@ -1,10 +1,10 @@
-"""A provider that core's and mcp's connection tests read through."""
+"""A provider that the tests of connections read through."""
 
 from __future__ import annotations
 
 from typing import Any, ClassVar
 
-from kubed.core import Connection
+from kubed.mcp import Connection
 
 
 class Vault:
