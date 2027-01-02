@@ -11,6 +11,7 @@ import sys
 from typing import Annotated, Any
 
 from .givers import owner_of
+from .hooks import Hook
 from .registry import Recorded
 from .symbols import Label, is_asked, label_of, name_of, symbol_of
 
@@ -28,11 +29,15 @@ class Change(Recorded):
     @classmethod
     def removes(cls, kind: Any, label: str | None, **how: Any) -> Change:
         _check(kind, "remove")
+        if kind is Hook and label is None:
+            raise TypeError("remove takes the name of a hook too: remove(Hook, ...)")
         return cls(_labelled(kind, label), None, sys._getframe(2), **how)
 
     @classmethod
     def moves(cls, kind: Any, old: str | None, new: str | None, **how: Any) -> Change:
         _check(kind, "move")
+        if kind is Hook:
+            raise TypeError("a hook has the name of its function, and isn't moved")
         if label_of(kind) is not None:
             raise TypeError(f"move takes a type and two labels, not {name_of(kind)}")
         if old == new:
@@ -54,6 +59,10 @@ def remove(kind: Any, label: str | None = None) -> None:
     loaded. A module's counts for the core and the other modules. What the same package
     registers under that symbol itself isn't meant, and so takes its place. A command
     goes with those whose names begin with its words.
+
+    A hook goes by its function's name, ``remove(Hook, "connect")``, and a method by its
+    class too, ``remove(Hook, "RabbitModule.connect")``. When two have one name, the
+    file goes before it, as ``container.names(Hook)`` has them.
 
     It is for the top of a file. ``container.remove`` is for one app alone.
     """

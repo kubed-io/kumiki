@@ -24,7 +24,10 @@ _NUMBERS = itertools.count()  # within a file, the order that it is written in
 
 
 class Hook(Recorded):
-    """A function that is called at ``moment``, as it was written or put on a run."""
+    """A function that is called at ``moment``, as it was written or put on a run.
+
+    As the kind of a thing it has the function's name for its label, or a method's with
+    its class: ``remove(Hook, "connect")``, ``remove(Hook, "RabbitModule.connect")``."""
 
     def __init__(
         self,
@@ -76,6 +79,12 @@ def hooked(moment: type, names: Names, said: str) -> Callable[[T], T]:
         return made
 
     return record
+
+
+def called(function: Any) -> str:
+    """What a hook goes by, with the package or file that it is from."""
+    inner = getattr(function, "__func__", function)
+    return f"{inner.__module__}.{inner.__qualname__}"
 
 
 def check_moment(moment: Any, where: str) -> None:

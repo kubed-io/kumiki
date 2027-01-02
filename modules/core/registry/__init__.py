@@ -6,7 +6,7 @@ from .changes import move, remove
 from .clients import Client, client
 from .each import each
 from .given import AppArguments
-from .hooks import hook
+from .hooks import Hook, hook
 from .inputs import Arguments
 from .module import KubedModule
 from .records import record
@@ -36,6 +36,7 @@ __all__ = [
     "Classifier",
     "Client",
     "Command",
+    "Hook",
     "Host",
     "KubedModule",
     "Label",

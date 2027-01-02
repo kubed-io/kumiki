@@ -439,6 +439,8 @@ class Container(_Keeper):
     def names(self, kind: Any) -> list[str]:
         """The labels that there are of ``kind``. Loads and reads nothing, so those that
         an ``@each`` lists aren't among them: ``all_names`` has those too."""
+        if kind is Hook:
+            return [*self.hooks.names(self._there())]
         return self.meanings.labels(kind)
 
     async def all_names(self, kind: Any) -> list[str]:
