@@ -12,7 +12,7 @@ import logging
 import os
 import sys
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 from ..errors import Misconfigured, Miswired
 from ..registry import registry
 from ..registry.annotations import _parameters, file_of, takes_the_rest
-from ..registry.inputs import Arguments, input_of
+from ..registry.inputs import input_of
 from ..registry.references import OWN, Reference, References
 from ..registry.symbols import SINGLETON, Label, Recipe, place_of
 from .definition import (
@@ -408,7 +408,7 @@ class Reading:
             except Refused as error:
                 raise it.refused(error, {}) from None
             if value is not UNSAID:  # and then nothing of it needed pydantic
-                return self._done(_box, _file, it, value, {}, about)
+                return self._done(it, value, {}, about)
         return self._read(_box, _file, it, texts, code, needs, about)
 
     def _read(
@@ -443,7 +443,7 @@ class Reading:
             known = dict.fromkeys([*schemes, *(each.scheme for each in theirs)], read)
             with in_a_line():
                 found = merged.resolved(Resolver(os.environ, Path.cwd(), known))
-            return self._done(box, file, it, finish(found), found.sources, about)
+            return self._done(it, finish(found), found.sources, about)
 
         async def found() -> Any:
             references = await box.resolve(References, (), self)
@@ -454,8 +454,6 @@ class Reading:
 
     def _done(
         self,
-        box: THE_CONTAINER,
-        file: KeyFile,
         it: Bound,
         value: Any,
         sources: Mapping[str, Any],
@@ -464,9 +462,6 @@ class Reading:
         made: Setting[Any] = Setting(it.name, value, _said(sources), about=about)
         if (masks := sys.modules.get("kubed.core.logs.masks")) is not None:
             masks.keep(made)
-        line = box.values.get(Arguments)
-        if line is None or line.running:
-            box.meanings.settings.warn(file)
         return made
 
 
@@ -569,44 +564,15 @@ class KeyFile:
             from kubed.config import ConfigFile
 
             self.file = ConfigFile(path)
-        self._told = False
 
-    def warn(
-        self,
-        known: Iterable[str],
-        moved: Callable[[str], str],
-        closed: Callable[[str], bool],
-    ) -> None:
-        """Says once which of its names are no setting. One that a module brings is
-        known when that is loaded, so it is said when what loads any has had its turn.
-        And which are ``closed`` to the file, which is as good as none."""
-        if self._told or self.file is None:
-            return
-        from kubed.config import ConfigError, unknown_keys
+    def unknown(self, known: Iterable[str]) -> tuple[str, ...]:
+        """Which of its names aren't among ``known``."""
+        if self.file is None:
+            return ()
+        from kubed.config import unknown_keys
 
-        self._told = True
-        with suppress(ConfigError):  # whoever asked for a setting was told
-            names = list(known)
-            unknown = unknown_keys(self.file, names)
-            there = unknown_keys(self.file, unknown)
-            if shut := [each for each in there if closed(each)]:
-                log.warning(
-                    "%s has %s, which the config file can't set",
-                    self.file.path,
-                    ", ".join(map(repr, shut)),
-                )
-            if unknown:
-                said = [
-                    f"{each!r}" + (f" (it is {now!r} by now)" if now != each else "")
-                    for each in unknown
-                    for now in [moved(each)]
-                ]
-                log.warning(
-                    "%s has %s, and there is no such setting. The settings are %s",
-                    self.file.path,
-                    ", ".join(said),
-                    ", ".join(map(repr, names)),
-                )
+        with in_a_line():
+            return unknown_keys(self.file, known)
 
 
 @registry.provide

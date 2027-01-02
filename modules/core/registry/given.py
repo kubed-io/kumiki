@@ -7,7 +7,6 @@ else is left, for the main function to hand to a command, or for nobody.
 
 from __future__ import annotations
 
-import weakref
 from collections.abc import Sequence
 
 from ..errors import Invalid, Miswired
@@ -22,10 +21,9 @@ class AppArguments(Arguments):
         # No setting and no word is one of these.
         self.help = any(each in HELP for each in self.left)
         self.left = [each for each in self.left if each not in HELP]
-        self.told = False  # of what nothing takes
-        self.at_the_end: weakref.finalize[..., AppArguments] | None = None  # the same
         # The words that a run was given too. They are the run's then, and no setting's.
         self._handed: list[str] = []
+        self.runs: list[str] = []  # every word that a run was given
 
     @property
     def flags(self) -> list[str]:
@@ -61,6 +59,21 @@ class AppArguments(Arguments):
     def more_than(self, places: int) -> int:
         """How many words there are after the first ``places``, when no run has them."""
         return 0 if self._handed else max(0, len(self._words()[0]) - places)
+
+    def unused(self, places: int | None) -> list[str]:
+        """What is left when the first words, as many as ``places``, are settings, or
+        all with None, and what a run was given is that one's."""
+        words, _ = self._words()
+        mine = len(words) if places is None else min(places, len(words))
+        left = [*self.left, *self._literal][mine:]
+        theirs = [*self.runs]
+        found = []
+        for each in left:
+            if each in theirs:
+                theirs.remove(each)
+            else:
+                found.append(each)
+        return found
 
     def hand_over(self, words: Sequence[str], number: int, whose: str | None) -> None:
         """A run is given ``words``. An error when the one with this ``number`` is among

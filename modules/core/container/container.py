@@ -74,7 +74,6 @@ from ..registry.symbols import (
 )
 from ..registry.traits import has_trait, make, trait_of
 from ..run import of_the_app
-from ..settings.declared import KeyFile
 from ..settings.held import Setting
 from .all import get_all, get_all_now, shortest, why_not_all
 from .changes import being_built
@@ -423,12 +422,6 @@ class Container(_Keeper):
         elif kind is Setting:
             self.meanings.settings.by_code.got(key)
         return await self.resolve(key, (), asker)
-
-    def warn_of_the_file(self) -> None:
-        """Says which names in the config file are no setting, if it was read."""
-        self.meanings.settings.warn_of_nothing()
-        if (file := self.built.get(KeyFile)) is not None:
-            self.meanings.settings.warn(file)
 
     def names(self, kind: Any) -> list[str]:
         """The labels that there are of ``kind``. Loads and reads nothing, so those that

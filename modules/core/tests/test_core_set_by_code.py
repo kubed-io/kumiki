@@ -96,7 +96,7 @@ def test_what_was_read_stays_as_it_is(app):
     assert (app.config.server.port, app.config.description) == (80, "y")
 
 
-def test_one_that_only_code_sets(app, said, monkeypatch, tmp_path, caplog):
+def test_one_that_only_code_sets(app, said, monkeypatch, tmp_path):
     (tmp_path / "c.yaml").write_text("only: file\nflag: file\nnope: x")
     monkeypatch.setenv("CONFIG_FILE", str(tmp_path / "c.yaml"))
     monkeypatch.setenv("ONLY", "env")
@@ -108,10 +108,7 @@ def test_one_that_only_code_sets(app, said, monkeypatch, tmp_path, caplog):
             _ = app.config.only
     app.config["only"] = "code"
     assert said(app, "need", "--flag", "line") == "code line"
-    told = [each for each in caplog.messages if "c.yaml" in each]
-    assert len(told) == 2
-    assert "has 'only', 'flag', which the config file can't set" in told[0]
-    assert "has 'nope', and there is no such setting" in told[1]
+    assert app.config.unknown.file == ("only", "flag", "nope")
     with pytest.raises(Exception, match="doesn't take --only"):
         again(app).run("need", "--only", "x")
 
@@ -254,9 +251,7 @@ def late(config: ConfigService): config.set("logging.level", "DEBUG")
 # --- A name that nothing declares ----------------------------------------------------------
 
 
-async def test_a_new_name_is_a_key_that_code_alone_sets(
-    make, monkeypatch, tmp_path, caplog
-):
+async def test_a_new_name_is_a_key_that_code_alone_sets(make, monkeypatch, tmp_path):
     (tmp_path / "c.yaml").write_text("greeting: file")
     monkeypatch.setenv("CONFIG_FILE", str(tmp_path / "c.yaml"))
     monkeypatch.setenv("GREETING", "env")
@@ -271,10 +266,7 @@ async def test_a_new_name_is_a_key_that_code_alone_sets(
         config.set("greeting", "late")
     assert app.config.greeting == "hello"
     assert await config.get("server.port") == 80
-    app.container.warn_of_the_file()
-    assert any(
-        "'greeting', which the config file can't set" in m for m in caplog.messages
-    )
+    assert config.unknown.file == ("greeting",)
 
 
 def test_a_key_of_a_module_that_is_not_loaded_is_no_new_one(make, written):

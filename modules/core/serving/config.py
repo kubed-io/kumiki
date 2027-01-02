@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from typing_extensions import Unpack
 
     from ..app import App
+    from ..container.unknown import Unknown
     from ..settings.definition import How
 
 T = TypeVar("T")
@@ -111,15 +112,30 @@ class ConfigService:
         Every setting is read for it, and so is standard input for one that is a dash.
         All that is wrong comes in one error. When nothing is, nothing is said.
         """
+        # Once there are more settings, as after a module was loaded, it can be called
+        # again: what was read stays as it is.
         wrong = []
         for name in self.names():
             try:
                 await self._container.get(Setting, name)
             except SetupError as error:
                 wrong.append(str(error))
-        wrong += self._container.meanings.settings.said_of_nothing()
         if wrong:
             raise Misconfigured("\n  ".join(dict.fromkeys(wrong)))
+
+    @property
+    def unknown(self) -> Unknown:
+        """What the app was given and no setting takes, as of now: the rest of the line
+        that it was started with, and names in the config file. Nothing is said of it
+        anywhere, so what to make of it is for the app, and when:
+
+            await config.validate()
+            if config.unknown:
+                log.warning("unknown: %s", config.unknown)
+        """
+        from ..container.unknown import unknown
+
+        return unknown(self._container)
 
 
 def _in(value: Any, path: str) -> Any:
@@ -176,12 +192,17 @@ class NoSuchKey(Missing, AttributeError):
 class AppConfig:
     """What ``app.config`` is: the app's ``ConfigService``, for a main function, which
     isn't async. ``app.config.server.port`` and ``app.config["server.port"]`` are the
-    same, and ``app.config["server.port"] = 9000`` is ``ConfigService.set``."""
+    same, and ``app.config["server.port"] = 9000`` is ``ConfigService.set``. What is
+    ``unknown`` is the service's too, and a setting of that name is got by its path."""
 
     __slots__ = ("_app",)
 
     def __init__(self, app: App) -> None:
         object.__setattr__(self, "_app", app)
+
+    @property
+    def unknown(self) -> Unknown:
+        return self._app._the_config().unknown
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):  # as Python asks of any object

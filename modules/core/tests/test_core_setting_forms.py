@@ -540,13 +540,11 @@ def test_a_path_that_leads_nowhere(plugged, source, said):
         plugged(source)[0].config.box  # noqa: B018
 
 
-def test_a_path_of_no_setting_is_a_warning_and_no_valid_config(plugged, caplog):
-    app, _ = plugged("setting('bx.size', default=1)\n@command\ndef go(): ...")
-    app.run("go")
-    app.run("go")
-    assert caplog.text.count("about no setting: there is none called 'bx'") == 1
-    with pytest.raises(Misconfigured, match="none called 'bx'"):
-        app.run("validate")
+def test_a_path_of_no_setting_is_unknown(plugged):
+    app, _ = plugged("setting('bx.size', default=1)")
+    (said,) = app.config.unknown.code
+    assert "about no setting: there is none called 'bx'" in said
+    assert app.run("validate") == 0
 
 
 async def test_what_is_moved_has_its_new_name_everywhere(plugged):

@@ -228,7 +228,7 @@ def test_a_wrong_value_ends_the_app_with_2(make, file, capsys, monkeypatch):
     assert again(app).run("idle", "--config-file", "nowhere.yaml") == 0
 
 
-def test_the_file_is_read_once_and_an_unknown_name_is_one_warning(
+def test_the_file_is_read_once_and_only_when_it_is_needed(
     make,
     file,
     caplog,
@@ -248,12 +248,9 @@ def test_the_file_is_read_once_and_an_unknown_name_is_one_warning(
     assert app.run("every") == 0
     assert app.run("show") == 0
     assert len(reads) == 1
-    assert len(caplog.messages) == 1
-    said = caplog.messages[0]
-    assert said.startswith(
-        f"{file} has 'descripton', 'rabbitmq' (it is 'broker' by now), and there is no"
-    )
-    assert "s3cret" not in said
+    assert app.config.unknown.file == ("descripton", "rabbitmq")
+    assert len(reads) == 1
+    assert caplog.messages == []
 
 
 @pytest.mark.parametrize("words", [["url"], ["deep", "url"]])
@@ -262,7 +259,6 @@ def test_a_key_that_a_hook_loads_is_known_to_the_file(
     make,
     written,
     file,
-    caplog,
     monkeypatch,
 ):
     """The config itself can say which modules are loaded."""
@@ -278,20 +274,15 @@ def choose(modules: Setting[list[str]], loader: Modules):
     for name in modules: loader.load(importlib.import_module(name).Plug)
 @command
 async def url(container: Container): return (await container.get(Setting, "rabbitmq")).value.url
-@command
-def fails(): raise LookupError
 @commands
 class Deep:
     @command
     async def url(self, container: Container): return await url(container)
 """
     )
+    assert app.config.unknown.file == ("rabbitmq",)
     assert app.run(*words) == 0
-    assert caplog.messages == []
-    file.write_text("module: [plug]\n")  # it loads nothing, and the command fails
-    with pytest.raises(LookupError):
-        again(app).run("fails")
-    assert len(caplog.messages) == 1 and "'module'" in caplog.messages[0]
+    assert app.config.unknown.file == ()
 
 
 # --- Runs, and no run ----------------------------------------------------------------------

@@ -455,8 +455,6 @@ class App:
             also(error, failed)  # from what the command had for its call
         else:
             return _exit_code(result)
-        finally:
-            box.warn_of_the_file()
         raise failed
 
 

@@ -150,13 +150,7 @@ class Command:
     async def _run(self, given: dict[str, Any]) -> Any:
         """What it gives. While one that isn't async runs, nothing else does, so a
         signal has to break into it."""
-        from ..container.unheard import warn_of_the_line
-
         box = self._container
-        if (line := box.values.get(Arguments)) and not self.stands_in:
-            line.running = True
-            box.warn_of_the_file()
-            warn_of_the_line(box, line)
         function = await self._bind() if self._bind else self.function
         kwargs = await box._arguments(
             function, (), box._refuse_session, given=given, who=self.name

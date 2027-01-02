@@ -173,72 +173,6 @@ def test_the_config_file(started, tmp_path):
         app.run("idle", "--config-file", "other.yaml")
 
 
-# --- What nothing takes ------------------------------------------------------------------
-
-
-def test_a_mistyped_flag_is_told_once_and_without_its_value(started, said, caplog):
-    app = started("--prot=s3cret --tags a --nope 5")
-    assert said(app, "show") == '80 ["a"]'
-    assert said(app, "idle") == "idle"
-    assert caplog.messages == [
-        "the app was started with what it doesn't know: nothing takes --prot, --nope"
-    ]
-
-
-@pytest.mark.parametrize(
-    "line", ["--port 9", "deploy x --wait", "-5", "x y z", "--no-wait --port 1", ""]
-)
-def test_what_something_takes_is_not(started, said, caplog, line):
-    app = started(line)
-    assert said(app, "idle") == "idle"
-    assert caplog.messages == []
-
-
-def test_a_flag_that_is_for_another_app_is_not(started, make, said, caplog):
-    make(
-        "setting('other', str, default='')\n@command\ndef it(x: Annotated[str, Field(arg='--its')] = ''): ...",
-        "two",
-    )
-    assert said(started("--other x --its y"), "idle") == "idle"
-    assert caplog.messages == []
-
-
-def test_nobody_can_tell_when_a_command_reads_the_line(started, said, caplog):
-    source = "@command\ndef idle(): ...\n@command\ndef own(line: __import__('kubed.core').core.Arguments): ...\n"
-    said(started("--mine", source), "idle")
-    assert caplog.messages == []
-
-
-def test_a_module_that_may_come_has_its_time(make, written, caplog, monkeypatch):
-    written.write(
-        "plug", HEAD + "class Plug(KubedModule): ...\nsetting('late', str, default='')"
-    )
-    dist(written.root, "plug", "modules.kubed.io", {"plug": "plug:Plug"})
-    make(
-        "@command\ndef idle(): ...\n@command\ndef init(modules: Modules): modules.load('plug')"
-    )
-    for line, told in [("--late x", []), ("--later x", ["nothing takes --later"])]:
-        app = App("acme", file="acme.main", autoload=False, args=line.split())
-        app.run("idle")
-        assert caplog.messages == []  # it may be for a module
-        app.run("init")
-        app.run("idle")
-        assert [each.partition("know: ")[2] for each in caplog.messages] == told
-    (written.root / "main.py").write_text(
-        "from kubed.core import App, command\n@command\ndef idle(): ...\n"
-        "App('acme', autoload=False).run('idle')\nprint('over', flush=True)"
-    )
-    done = subprocess.run(
-        [sys.executable, "-u", "main.py", "--later"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        cwd=written.root,
-    )
-    over, last = done.stdout.splitlines()  # nothing ever came
-    assert over == "over" and "nothing takes --later" in last
-
-
 # --- Words -------------------------------------------------------------------------------
 
 
@@ -280,17 +214,6 @@ def test_a_word_is_not_used_twice(started, said):
     # A command that doesn't ask for it is none of its business.
     app = started("deploy x", SOURCE + WORDS)
     assert said(app, *app._args.words) == "x False 0"
-
-
-def test_more_words_than_there_are_places(started, said, caplog):
-    app = started(
-        "idle s3cret y",
-        "setting('a', str, default='', arg=1)\n@command\ndef idle(): ...",
-    )
-    said(app, app.config.a)
-    assert [each.partition("know: ")[2] for each in caplog.messages] == [
-        "no setting has a place for the last 2 of its words"
-    ]
 
 
 @pytest.mark.parametrize(
@@ -401,6 +324,6 @@ def test_a_real_process(tmp_path):
 
     assert run().stdout == "breakfast 80\n"
     assert run("dinner", "--port", "9").stdout == "dinner 9\n"
-    assert "nothing takes --prot" in run("dinner", "--prot=9").stderr
+    assert run("dinner", "--prot=9").stderr == ""  # which is for the app to ask
     wrong = run("--port", "x")
     assert (wrong.returncode, wrong.stdout) == (2, "")

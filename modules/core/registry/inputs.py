@@ -131,7 +131,6 @@ class Arguments:
         self.owned: Mapping[str, Owned] = {}  # the flags of settings
         self.settings: dict[str, Any] = {}  # the text of those that were given
         self.behind: Callable[[], Arguments | None] = lambda: None  # the app's own
-        self.running = False  # the hooks before the command were called
 
     def word(self) -> str:
         """Takes the next word, or gives ``""`` when there is none. A flag before it is

@@ -68,7 +68,6 @@ class Settings:
         self._bound: dict[Declared, Bound | Miswired] = {}
         self.read_with: dict[str, Any] = {}  # the text of each flag, when it was read
         self.by_code = ByCode(meanings)
-        self._told = False  # of what was said again of nothing
 
     def changed(self) -> None:
         self._there = (None, self._there[1])
@@ -333,7 +332,10 @@ class Settings:
         """A command is given ``line``. A word of the app's own in it can't be for a
         setting too."""
         given = self.meanings.values.get(AppArguments)
-        if given is None or not given.words or not (words := self.there().words):
+        if given is None or not given.words:
+            return
+        given.runs += line.words
+        if not (words := self.there().words):
             return
         self.given()
         for number, names in words.items():
@@ -429,17 +431,6 @@ class Settings:
                 f"{name_of(asked)} is {_type(its)}, and {who} asks for "
                 f"{_type(wanted)}. It is declared in {declared.place}"
             )
-
-    def warn_of_nothing(self) -> None:
-        """Says it once, when what loads modules has had its turn."""
-        if not self._told and (lost := self.said_of_nothing()):
-            self._told = True
-            log.warning("; ".join(lost))
-
-    def warn(self, file: KeyFile) -> None:
-        names = self.meanings.labels(Setting)
-        moved = lambda name: self.meanings.followed(Setting, name)  # noqa: E731
-        file.warn(names, moved, self.by_code.is_closed)
 
 
 _NONE: Any = object()
