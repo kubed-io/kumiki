@@ -8,34 +8,30 @@ standard input, as for most commands.
 
 from __future__ import annotations
 
-import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, overload
+from typing import TYPE_CHECKING, Any, overload
 
-from ..errors import Misconfigured
+from ..errors import Misconfigured, Missing
 
+if TYPE_CHECKING:
+    from ..serving.parsers import Parsers
 
-def _yaml(text: str) -> Any:
-    import yaml
-
-    return yaml.safe_load(text)
-
-
-def _toml(text: str) -> Any:
-    import tomllib
-
-    return tomllib.loads(text)
+_PARSERS: ContextVar[Callable[[], Parsers]] = ContextVar("kubed_core_parsers")
 
 
-_KINDS: dict[str, Callable[[str], Any]] = {
-    "json": json.loads,
-    "yaml": _yaml,
-    "toml": _toml,
-    "text": str,
-}
-_ENDINGS = {".json": "json", ".yaml": "yaml", ".yml": "yaml", ".toml": "toml"}
+@contextmanager
+def reads_with(parsers: Callable[[], Parsers]) -> Iterator[None]:
+    """Has ``file`` read by these meanwhile. Whoever calls the reader of a setting says
+    so, since a reader is one for all apps, and each app has formats of its own."""
+    token = _PARSERS.set(parsers)
+    try:
+        yield
+    finally:
+        _PARSERS.reset(token)
 
 
 class _Stdin:
@@ -84,8 +80,6 @@ class File:
     """What ``file`` is, and what ``file(kind="text")`` gives."""
 
     def __init__(self, kind: str | None = None) -> None:
-        if kind is not None and kind not in _KINDS:
-            raise ValueError(f"no kind of file is {kind!r}: it is {', '.join(_KINDS)}")
         self.kind = kind
 
     @overload
@@ -93,22 +87,29 @@ class File:
     @overload
     def __call__(self, /, *, kind: str) -> File: ...
     def __call__(self, name: str | None = None, /, *, kind: str | None = None) -> Any:
-        """What is in the file ``name``, by what that ends with: JSON, YAML or TOML, and
-        otherwise its text. A dash is standard input, read as YAML, which JSON is too.
-        ``kind`` states another. For a setting that is a text it is always the text."""
+        """What is in the file ``name``, by what that ends with: JSON, YAML, TOML, or
+        what else the app has a ``Parser`` for, and otherwise its text. A dash is
+        standard input, read as YAML, which JSON is too. ``kind`` states another, or
+        ``"text"``. For a setting that is a text it is always the text."""
         if name is None:
             return File(kind)
-        kind = kind or self.kind or _ENDINGS.get(Path(name).suffix.lower())
+        kind, ends = kind or self.kind, Path(name).suffix.lower().lstrip(".")
         if name == "-":
             said, kind = "standard input", kind or "yaml"
             text = STDIN.read(getattr(name, "path", "a setting"))
         else:
-            said, kind = name, kind or "text"
-            text = _text_of(name)
+            said, text = name, _text_of(name)
+        if kind == "text" or not (kind or ends):
+            return text
+        parsers = _PARSERS.get(_of_the_core)()
+        if kind is None and ends not in parsers.list():
+            return text
         try:
-            return _KINDS[kind](text)
-        except Exception as error:  # noqa: BLE001 - what it says can quote the file
-            raise ValueError(f"{said} isn't {kind.upper()}{_place(error)}") from None
+            return parsers.parse(kind or ends, text)
+        except Missing as error:
+            raise ValueError(f"{said} can't be read: {error}") from None
+        except ValueError as error:
+            raise ValueError(f"{said} {str(error).removeprefix('it ')}") from None
 
     def for_a(self, kind: Any) -> File:
         """The same for a setting of the type ``kind``."""
@@ -132,12 +133,13 @@ def _text_of(name: str) -> str:
         raise ValueError(f"{name} is no text in UTF-8") from None
 
 
-def _place(error: Any) -> str:
-    """Where it goes wrong, without what is there."""
-    mark = getattr(error, "problem_mark", None)
-    line = mark.line + 1 if mark else getattr(error, "lineno", None)
-    column = mark.column + 1 if mark else getattr(error, "colno", None)
-    return f": line {line}, column {column}" if line else ""
+def _of_the_core() -> Parsers:
+    """Those for whoever reads with no app."""
+    from .. import parsers  # noqa: F401 - which brings them
+    from ..container import Container
+    from ..serving.parsers import Parsers
+
+    return Parsers(Container())
 
 
 file = File()

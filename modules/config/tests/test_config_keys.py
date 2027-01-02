@@ -246,7 +246,7 @@ def test_a_file_is_read_once_and_late(tmp_path, monkeypatch):
     reads = []
     parse = file_module._parse_file
     monkeypatch.setattr(
-        file_module, "_parse_file", lambda p: reads.append(p) or parse(p)
+        file_module, "_parse_file", lambda *a: reads.append(a[0]) or parse(*a)
     )
     a, b = Key("a", int), Key("b", int)
     threads = [threading.Thread(target=read, args=(a, file)) for _ in range(8)]

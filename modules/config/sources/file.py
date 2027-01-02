@@ -1,10 +1,10 @@
-"""Reading the YAML config file."""
+"""Reading the config file, which is YAML unless somebody reads it in another way."""
 
 from __future__ import annotations
 
 import os
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -33,11 +33,21 @@ def _unblank(data: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _parse_file(path: str) -> tuple[dict[Any, Any], str | None]:
+Parse = Callable[[str, str], Any]  # takes a format, such as "yaml", and a text
+
+
+def _as_yaml(format: str, text: str) -> Any:
+    return yaml.safe_load(text)
+
+
+def _parse_file(
+    path: str, parse: Parse = _as_yaml
+) -> tuple[dict[Any, Any], str | None]:
     """What the file at ``path`` holds, or the one line saying why it can't be read.
 
     The path is used as given. The line names the path and the trouble, never the
-    file's text nor the parser's message, which quotes it.
+    file's text nor the parser's message, which quotes it. Only a ``ConfigError`` of
+    ``parse`` is said as it is.
     """
     file = Path(path)
     data: Any = None
@@ -54,14 +64,19 @@ def _parse_file(path: str) -> tuple[dict[Any, Any], str | None]:
         trouble = f"cannot be read: {type(exc).__name__}"
     if text is not None:
         try:
-            data = yaml.safe_load(text)
+            data = parse(format := file.suffix.lstrip(".").lower() or "yaml", text)
+        except ConfigError as exc:
+            trouble = f"can't be read: {exc}"
         # Whatever the loader raises: a constructor's ValueError, such as a bad date,
         # quotes the value, and a bad tag's value can end in an AttributeError.
         except Exception as exc:  # noqa: BLE001  # CFG-9: never the exception's text
             mark = getattr(exc, "problem_mark", None)
-            trouble = "is not valid YAML"
-            if mark is not None:
-                trouble += f" at line {mark.line + 1}, column {mark.column + 1}"
+            line = mark.line + 1 if mark else getattr(exc, "lineno", None)
+            column = mark.column + 1 if mark else getattr(exc, "colno", None)
+            written = "YAML" if parse is _as_yaml or format == "yml" else format.upper()
+            trouble = f"is not valid {written}"
+            if line is not None:
+                trouble += f" at line {line}, column {column}"
     if trouble is None:
         if data is None:
             data = {}
@@ -88,11 +103,12 @@ def _read_file(path: str) -> tuple[_Layer | None, str | None]:
 class ConfigFile:
     """A config file. It is read when the first key is, and only once.
 
-    A file that can't be read is an error for each key that is read from it.
+    A file that can't be read is an error for each key that is read from it. It is read
+    as YAML, or by ``parse``, which is called with what its name ends with and its text.
     """
 
-    def __init__(self, path: str | os.PathLike[str]) -> None:
-        self.path = os.fspath(path)
+    def __init__(self, path: str | os.PathLike[str], parse: Parse = _as_yaml) -> None:
+        self.path, self._parse = os.fspath(path), parse
         self._lock = threading.Lock()
         self._read: tuple[dict[Any, Any], str | None] | None = None
 
@@ -102,7 +118,7 @@ class ConfigFile:
     def _data(self) -> dict[Any, Any]:
         with self._lock:
             if self._read is None:
-                self._read = _parse_file(self.path)
+                self._read = _parse_file(self.path, self._parse)
         data, trouble = self._read
         if trouble is not None:
             raise ConfigError("the config did not load:\n" + trouble)

@@ -19,6 +19,7 @@ All notable changes to `kubed-config` are listed here, in the format of
 - Read a text by a function of your own, in a key that is one value: `Key("names", list[str], marks=[Reader(split)])`. A `ValueError` of it is said with what sets the key, and without a secret.
 - See every way to set a key that is missing.
 - Write the schema of many keys with `keys_schema`, and find the names in a file that no key has with `unknown_keys`.
+- Read a config file in another format than YAML: `ConfigFile(path, parse)` calls `parse` with what the file's name ends with and its text.
 - Bring your own reference schemes, such as `op://`, with `Resolver`.
 - Wait for what a reference stands for: `Key.merged` gives a key's `references` before any is read, and `resolved` takes what you found. `reference_of(secret)` says what a secret was given as.
 - Run beside a Kubernetes Service named `redis`: the `REDIS_PORT` that Kubernetes writes isn't taken for `redis.port`. A name that you state is always read.

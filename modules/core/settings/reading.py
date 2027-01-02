@@ -8,14 +8,17 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..errors import Misconfigured, Miswired
 from ..interfaces.setting import Setting
 from ..registry.references import OWN, Reference, References
+from ..serving.parsers import Parsers
 from .declared import Bound, Described, done
 from .definition import UNSAID
+from .files import reads_with
 from .make import Refused, coded, taken_apart
 
 if TYPE_CHECKING:
@@ -111,7 +114,8 @@ def read(
 
         # A scheme that was moved is still answered, and isn't listed.
         known = dict.fromkeys([*schemes, *(each.scheme for each in theirs)], answer)
-        with in_a_line():
+        parsers = partial(box._now, Parsers, (), None)
+        with in_a_line(), reads_with(parsers):
             found: Found = merged.resolved(Resolver(os.environ, Path.cwd(), known))
         return finish(lambda: as_its_own(found.value, needs, (it.name,)), found.sources)
 

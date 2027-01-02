@@ -17,6 +17,7 @@ from ..registry.inputs import Arguments, Input, flag_of, is_flag
 from ..registry.registry import provide
 from ..registry.running import command
 from ..run import Run
+from ..serving.parsers import Parsers
 from .by_code import ByCode
 from .declared import Bound, declared_of, of, symbol
 from .places import CONFIG_FILE, CONFIG_FLAG, FILE, Places
@@ -216,7 +217,7 @@ class KubedConfig(ConfigService):
                 if path:
                     from kubed.config import ConfigFile
 
-                    self._file = ConfigFile(path)
+                    self._file = ConfigFile(path, self._parsed_by)
         if self._file is not None:
             try:
                 with in_a_line():
@@ -224,6 +225,14 @@ class KubedConfig(ConfigService):
             except Misconfigured as error:
                 raise Misconfigured(f"{error}. It is named by {self._named}") from None
         return self._file
+
+    def _parsed_by(self, format: str, text: str) -> Any:
+        from kubed.config import ConfigError
+
+        try:
+            return self._container._now(Parsers, (), None).parse(format, text)
+        except SetupError as error:  # nobody reads that format
+            raise ConfigError(str(error)) from None
 
     def _path(self) -> tuple[str, str]:
         """Where the file is, and what says so: the flag, or the env var that has the

@@ -238,7 +238,7 @@ def test_the_file_is_read_once_and_only_when_it_is_needed(
 
     reads, parse = [], file_module._parse_file
     monkeypatch.setattr(
-        file_module, "_parse_file", lambda p: reads.append(p) or parse(p)
+        file_module, "_parse_file", lambda *a: reads.append(a[0]) or parse(*a)
     )
     file.write_text("descripton: s3cret\nrabbitmq: {}\ndebug: true\n")
     monkeypatch.setenv("CONFIG_FILE", str(file))

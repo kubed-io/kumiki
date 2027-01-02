@@ -32,7 +32,7 @@ if TYPE_CHECKING:
         known,
     )
     from .extensions import Group, Implementations
-    from .interfaces import ConfigService, Setting, Worker
+    from .interfaces import ConfigService, Parser, Setting, Worker
     from .logs.loggers import hold, quiet
     from .logs.section import Logging
     from .modules import Modules
@@ -72,6 +72,7 @@ if TYPE_CHECKING:
         wrap,
     )
     from .registry.access import public, requires
+    from .registry.parsers import parser
     from .resources import Connection, ConnectionProvider, Connections
     from .run import Run
     from .serving import (
@@ -79,6 +80,7 @@ if TYPE_CHECKING:
         Clients,
         Health,
         Live,
+        Parsers,
         Ready,
         RoundEnded,
         RoundStarting,
@@ -126,6 +128,8 @@ __all__ = [
     "Logging",
     "Modules",
     "NotFound",
+    "Parser",
+    "Parsers",
     "Principal",
     "Ready",
     "Recipe",
@@ -154,6 +158,7 @@ __all__ = [
     "known",
     "move",
     "name_of",
+    "parser",
     "place_of",
     "provide",
     "public",
@@ -186,18 +191,19 @@ _HOMES = {
     **dict.fromkeys(__all__, "registry"),
     **dict.fromkeys(("App", "CommandEnded", "CommandStarting", "Exit"), "app"),
     **dict.fromkeys(("Checks", "Live", "Ready", "Started"), "serving"),
-    **dict.fromkeys(("Clients", "Health"), "serving"),
+    **dict.fromkeys(("Clients", "Health", "Parsers"), "serving"),
     **dict.fromkeys(("RoundEnded", "RoundStarting", "Workers"), "serving"),
     "Background": "background",
     "Modules": "modules",
     **dict.fromkeys(("Principal", "acting_as"), "principal"),
     **dict.fromkeys(("public", "requires"), "registry.access"),
+    "parser": "registry.parsers",
     "Run": "run",
     "setting": "settings.definition",
     "file": "settings.files",
     "Setting": "settings",
     "SecretStr": "settings.secret",
-    **dict.fromkeys(("ConfigService", "Worker"), "interfaces"),
+    **dict.fromkeys(("ConfigService", "Parser", "Worker"), "interfaces"),
     "Logging": "logs.section",
     **dict.fromkeys(("hold", "quiet"), "logs.loggers"),
     **dict.fromkeys(_ERRORS, "errors"),

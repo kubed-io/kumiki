@@ -338,8 +338,10 @@ def test_what_is_wrong_with_a_file_is_said_without_its_text(started, tmp_path):
     assert "no text in UTF-8" in refused(
         started(FILES, APPLY_TEXT=str(tmp_path / "b")), "apply"
     )
-    with pytest.raises(ValueError, match="no kind of file"):
-        file(kind="pdf")
+    with pytest.raises(
+        ValueError, match=r"nothing reads the format 'pdf'. There is json"
+    ):
+        file(kind="pdf")(str(tmp_path / "a.yaml"))
 
 
 def test_a_dash_is_standard_input_and_only_there(started, stdin):
