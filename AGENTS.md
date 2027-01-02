@@ -3,7 +3,7 @@
 Agent context for Kumiki. Read this before working in this repository.
 
 Kumiki is a Python framework for kubed-io apps. Its libraries began as a copy of quick-mcp, and are being
-rebuilt part by part, in the order that [the plan](docs/superpowers/plans/2026-12-29-kumiki.md#the-order-of-the-rebuild)
+rebuilt part by part, in the order that [the plan](docs/superpowers/plans/2026-12-29-kumiki.md#next)
 gives. Don't start on a part unless the maintainer asks.
 
 ## The libraries
@@ -14,7 +14,7 @@ one.
 | Library | Import | Holds |
 | --- | --- | --- |
 | `modules/config` | `kubed.config` | the config loader, from quick-mcp |
-| `modules/core` | `kubed.core` | the container, hooks, the modules that an app loads, workers, and `App`, which runs the commands of an app |
+| `modules/core` | `kubed.core` | `App`, which runs the commands of an app, the container, hooks, the modules that an app loads, workers and clients, and the interfaces of the config |
 | `modules/devtools` | `kubed.devtools` | the dev tools, and the MCP server that serves [`plugin/`](plugin) |
 | `modules/http` | `kubed.http` | endpoints on FastAPI, the server for them and the answers to errors; and from quick-mcp routes' records, their OpenAPI document and the probes |
 | `modules/server` | `kubed.server` | the interface `Server`, and the commands that start, stop and serve one |
